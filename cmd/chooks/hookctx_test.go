@@ -494,20 +494,19 @@ func TestHookRequestRejectsRelativeCWD(t *testing.T) {
 func TestRequestRelativeDirectoriesParallel(t *testing.T) {
 	const count = 50
 	root := t.TempDir()
-	var pids [count]int
-	for i := range pids {
-		child := exec.Command("/bin/sleep", "600")
-		child.Env = []string{}
-		child.Dir = root
-		if err := child.Start(); err != nil {
-			t.Fatal(err)
-		}
-		pids[i] = child.Process.Pid
-		t.Cleanup(func() {
-			_, _ = proc.StopChild(child.Process.Pid, 0, func() error { return child.Process.Kill() })
-			_ = child.Wait()
-		})
+	// Один отравленный процесс на все запросы: пустой env и cwd в корне.
+	// Откат на /proc процесса вместо данных запроса даст другой исход
+	child := exec.Command("/bin/sleep", "600")
+	child.Env = []string{}
+	child.Dir = root
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		_, _ = proc.StopChild(child.Process.Pid, 0, func() error { return child.Process.Kill() })
+		_ = child.Wait()
+	})
+	pid := child.Process.Pid
 	const config = "logger:\n  level: error\ntools:\n  jira_style: {enabled: true}\n  wide_search_hint: {enabled: false}\n"
 	for i := range count {
 		dir := filepath.Join(root, fmt.Sprint(i))
@@ -531,7 +530,6 @@ func TestRequestRelativeDirectoriesParallel(t *testing.T) {
 			dir := filepath.Join(root, fmt.Sprint(i))
 			var out, stderr bytes.Buffer
 			input := `{"cwd":"work","tool_name":"Bash","tool_input":{"command":"curl -X POST -d @body.json https://x.atlassian.net/rest/api/3/issue/PROJ-1/comment"}}`
-			pid := pids[i]
 			req := hookctx.New(strings.NewReader(input), &out, &stderr, []string{"HOME=" + dir, "CLAUDE_CONFIG_DIR=" + filepath.Join(dir, "claude"), "CLAUDE_PID=" + fmt.Sprint(pid), "XDG_RUNTIME_DIR=" + filepath.Join(dir, "run")}, dir, pid, os.Getpid())
 			req.ConfigPath = filepath.Join(dir, "config.yaml")
 			code := executeHook(context.Background(), req, hookPreToolUse)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -125,9 +126,16 @@ func compareWithScripts(t *testing.T, cliScript, proxyScript string, c eqCase) (
 }
 
 func TestCompareCasesChecksExpectedBranchLabel(t *testing.T) {
-	_, mismatches := compareWithScripts(t, "exit 0", "exit 0", eqCase{name: "wrong branch", suite: "equal", cmd: "understand-check", branch: "judge-deny"})
+	_, mismatches := compareWithScripts(t, "exit 0", "exit 0", eqCase{name: "wrong branch", suite: "equal2", cmd: "understand-check", branch: "judge-deny", transcript: []byte("transcript")})
 	if mismatches != 1 {
 		t.Fatalf("mismatches = %d, want the incorrect branch label detected", mismatches)
+	}
+}
+
+func TestCompareCasesIgnoresCorpusBranchLabelWithoutTranscript(t *testing.T) {
+	_, mismatches := compareWithScripts(t, "exit 0", "exit 0", eqCase{name: "legacy branch label", suite: "equal", cmd: "understand-check", branch: "judge-deny", transcript: []byte("transcript")})
+	if mismatches != 0 {
+		t.Fatalf("mismatches = %d, want legacy corpus label ignored", mismatches)
 	}
 }
 
@@ -214,6 +222,24 @@ func TestSnapshotKeepsGitIndexAndUnderstandKey(t *testing.T) {
 	}
 	if got, want := snapshot[filepath.Join("home", ".local", "state", "chooks", "understand-check.jsonl")], `{"key":"0123456789abcdef0123456789abcdef","tool":"Write"}`; got != want {
 		t.Fatalf("understand key = %q, want %q", got, want)
+	}
+}
+
+func TestSnapshotOmitsInputTranscript(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "work", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("large input"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := snapshot(root, os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files[filepath.Join("work", "transcript.jsonl")]; ok {
+		t.Fatal("input transcript was included in sandbox output snapshot")
 	}
 }
 
@@ -376,6 +402,165 @@ func TestDiffObserved(t *testing.T) {
 		if d := diffObserved(a, b); len(d) != 1 {
 			t.Errorf("%s: %q", name, d)
 		}
+	}
+}
+
+func TestRepeatUntilStableStopsAtEOFOrStalledCursor(t *testing.T) {
+	tests := []struct {
+		name    string
+		initial int64
+		eof     int64
+		steps   []int64
+		wantN   int
+	}{
+		{name: "eof", initial: 2, eof: 8, steps: []int64{5, 8}, wantN: 2},
+		{name: "stalled", initial: 2, eof: 8, steps: []int64{5, 5}, wantN: 2},
+		{name: "already at eof", initial: 8, eof: 8, wantN: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			i := 0
+			n, err := repeatUntilStable(tc.initial, tc.eof, 4, func() (int64, error) {
+				if i >= len(tc.steps) {
+					t.Fatal("repeat callback exceeded expected steps")
+				}
+				step := tc.steps[i]
+				i++
+				return step, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n != tc.wantN || i != tc.wantN {
+				t.Fatalf("repeatUntilStable() = %d repeats, callback called %d times; want %d", n, i, tc.wantN)
+			}
+		})
+	}
+}
+
+func TestRepeatUntilStableFailsWhenRepeatLimitIsReached(t *testing.T) {
+	next := int64(0)
+	calls := 0
+	n, err := repeatUntilStable(0, 10, 3, func() (int64, error) {
+		calls++
+		next += 1
+		return next, nil
+	})
+	if err == nil || n != 3 || calls != 3 {
+		t.Fatalf("repeatUntilStable() = %d repeats, %d calls, %v; want exactly 3 calls and capped error", n, calls, err)
+	}
+}
+
+func TestNormalizeTranscriptLogKeepsFirstCallDuplicates(t *testing.T) {
+	first := "event-a\nevent-a\n"
+	p := casePair{wantFirst: observed{files: map[string]string{"home/.claude/logs/chooks-hooks.tsv": first}}, want: observed{files: map[string]string{"home/.claude/logs/chooks-hooks.tsv": first + "event-a\nevent-b\nevent-b\n"}, hookLogCalls: [][]string{{"event-a", "event-a"}, {"event-a", "event-a", "event-a", "event-b", "event-b"}, {"event-a", "event-a", "event-a", "event-b", "event-b"}}}, gotFirst: observed{files: map[string]string{}}, got: observed{files: map[string]string{"home/.claude/logs/chooks-hooks.tsv": "event-b\n"}, hookLogCalls: [][]string{{"event-b"}, {"event-b", "event-b"}}}}
+	p.normalizeTranscriptLog(&eqCase{transcript: []byte("transcript")})
+	if got, want := p.want.files["home/.claude/logs/chooks-hooks.tsv"], "event-a\nevent-a\nevent-b\nevent-b"; got != want {
+		t.Fatalf("final TSV = %q, want per-call duplicate counts %q", got, want)
+	}
+	if _, ok := p.got.files["home/.claude/logs/chooks-hooks.tsv"]; ok {
+		t.Fatal("repeat-only TSV row remained in final snapshot")
+	}
+}
+
+func TestDedupeTSVCallsDoesNotDeduplicateAcrossCases(t *testing.T) {
+	firstCase := dedupeTSVCalls([][]string{{"same-row"}})
+	secondCase := dedupeTSVCalls([][]string{{"same-row"}})
+	if len(firstCase) != 1 || len(secondCase) != 1 {
+		t.Fatalf("per-case rows = %v / %v; each case should retain its own record", firstCase, secondCase)
+	}
+}
+
+func TestSkillReloadOffset(t *testing.T) {
+	files := map[string]string{
+		"home/.local/state/chooks/skill-reload/session.json": `{"offset":12345,"last_assistant":77}`,
+		"home/.local/state/chooks/skill-reload/texts/hash":   "not state",
+	}
+	got, found, err := skillReloadOffset(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 12345 || !found {
+		t.Fatalf("skillReloadOffset() = %d, found %t; want 12345, true", got, found)
+	}
+}
+
+func TestInvokeConvergedRepeatsOnlyForIncompleteSkillReload(t *testing.T) {
+	root := t.TempDir()
+	c := &eqCase{name: "transcript", suite: "equal2", cmd: "post-tool-batch", transcript: []byte("1234567890")}
+	r := &equalRun{sandbox: root}
+	var cursors []int64
+	var setups []bool
+	r.invokeAtFunc = func(_ string, _ *eqCase, _ string, setup, cleanup bool) (observed, string, error) {
+		setups = append(setups, setup)
+		cursor := int64(4)
+		if !setup {
+			cursor = cursors[len(cursors)-1] + 3
+		}
+		cursors = append(cursors, cursor)
+		return observed{files: map[string]string{"home/.local/state/chooks/skill-reload/s.json": fmt.Sprintf(`{"offset":%d}`, cursor)}}, "", nil
+	}
+	first, final, _, repeats, err := r.invokeConverged("cli", c, filepath.Join(root, "sandbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repeats != 2 || len(cursors) != 3 || first.files["home/.local/state/chooks/skill-reload/s.json"] == final.files["home/.local/state/chooks/skill-reload/s.json"] {
+		t.Fatalf("convergence: repeats=%d cursors=%v", repeats, cursors)
+	}
+	if len(setups) != 3 || !setups[0] || setups[1] || setups[2] {
+		t.Fatalf("setup flags = %v, want [true false false]", setups)
+	}
+
+	noStateCalls := 0
+	r.invokeAtFunc = func(_ string, _ *eqCase, _ string, setup, _ bool) (observed, string, error) {
+		noStateCalls++
+		return observed{files: map[string]string{}}, "", nil
+	}
+	_, _, _, repeats, err = r.invokeConverged("cli", c, filepath.Join(root, "without-state"))
+	if err != nil || repeats != 0 || noStateCalls != 1 {
+		t.Fatalf("missing skill_reload state: repeats=%d calls=%d err=%v", repeats, noStateCalls, err)
+	}
+}
+
+func TestInvokePairConvergesTranscriptForBothSides(t *testing.T) {
+	root := t.TempDir()
+	c := &eqCase{name: "transcript", suite: "equal2", cmd: "post-tool-batch", transcript: []byte("123456")}
+	r := &equalRun{sandbox: filepath.Join(root, "sandboxes")}
+	counts := map[string]int{}
+	r.invokeAtFunc = func(binary string, _ *eqCase, _ string, setup, _ bool) (observed, string, error) {
+		counts[binary]++
+		offset := int64(2)
+		if !setup {
+			offset = int64(counts[binary] * 2)
+		}
+		return observed{files: map[string]string{"home/.local/state/chooks/skill-reload/s.json": fmt.Sprintf(`{"offset":%d}`, offset)}}, "", nil
+	}
+	pair, err := r.invokePair("cli", "daemon", c, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pair.cliRepeats != 2 || pair.proxyRepeats != 2 || counts["cli"] != 3 || counts["daemon"] != 3 {
+		t.Fatalf("pair repeat counts=%d/%d calls=%v", pair.cliRepeats, pair.proxyRepeats, counts)
+	}
+}
+
+func TestDiffCaseComparesFirstOutputAndConvergedStateForTranscript(t *testing.T) {
+	c := &eqCase{name: "transcript", transcript: []byte("input"), branch: "skip"}
+	pair := casePair{
+		wantFirst: observed{code: 0, stdout: "first-cli", files: map[string]string{"state": "first"}},
+		gotFirst:  observed{code: 0, stdout: "first-daemon", files: map[string]string{"state": "first"}},
+		want:      observed{code: 0, stdout: "final-cli", files: map[string]string{"state": "converged"}},
+		got:       observed{code: 0, stdout: "final-daemon", files: map[string]string{"state": "converged"}},
+	}
+	lines, mismatches := diffCase(c, pair, "skip", "skip", false)
+	if mismatches != 1 || len(lines) == 0 || !strings.Contains(strings.Join(lines, "\n"), "first-cli") {
+		t.Fatalf("first-call output difference not detected: mismatches=%d lines=%q", mismatches, lines)
+	}
+	pair.wantFirst.stdout, pair.gotFirst.stdout = "same", "same"
+	pair.want.files["state"], pair.got.files["state"] = "cli-final", "daemon-final"
+	lines, mismatches = diffCase(c, pair, "skip", "skip", false)
+	if mismatches != 1 || !strings.Contains(strings.Join(lines, "\n"), "daemon-final") {
+		t.Fatalf("converged state difference not detected: mismatches=%d lines=%q", mismatches, lines)
 	}
 }
 

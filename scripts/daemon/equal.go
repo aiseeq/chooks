@@ -508,6 +508,12 @@ func snapshot(root string, pid int) (map[string]string, error) {
 		if err != nil {
 			return fmt.Errorf("rel: %w", err)
 		}
+		if rel == filepath.Join("work", "transcript.jsonl") {
+			// The transcript is input data shared by both invocations, not a
+			// sandbox output. Reading and normalizing a multi-hundred-MB input
+			// for every event dominates the scan being measured.
+			return nil
+		}
 
 		switch {
 		case d.Type()&fs.ModeSymlink != 0:
@@ -553,6 +559,7 @@ type observed struct {
 	stdout, stderr string
 	files          map[string]string
 	elapsed        time.Duration
+	hookLogCalls   [][]string
 }
 
 type equalRun struct {
@@ -561,20 +568,35 @@ type equalRun struct {
 	fallbackLog     string
 	invocations     int
 	timingLines     []string
+	invokeAtFunc    func(string, *eqCase, string, bool, bool) (observed, string, error)
 }
 
 func (r *equalRun) invoke(binary string, c *eqCase) (result observed, reason string, retErr error) {
 	root := filepath.Join(r.sandbox, fmt.Sprintf("case-%06d", r.invocations))
 	r.invocations++
-	s, err := prepare(root, c.suite)
-	if err != nil {
-		return observed{}, "", fmt.Errorf("prepare sandbox: %w", err)
-	}
-	defer func() {
-		if err := removeSandbox(s.root); err != nil && retErr == nil {
-			retErr = fmt.Errorf("cleanup sandbox: %w", err)
+	return r.invokeAt(binary, c, root, true, true)
+}
+
+// invokeAt запускает событие в указанной песочнице. При повторных событиях
+// setup=false сохраняет state skill_reload между вызовами.
+func (r *equalRun) invokeAt(binary string, c *eqCase, root string, setup, cleanup bool) (result observed, reason string, retErr error) {
+	var s sandbox
+	if setup {
+		var err error
+		s, err = prepare(root, c.suite)
+		if err != nil {
+			return observed{}, "", fmt.Errorf("prepare sandbox: %w", err)
 		}
-	}()
+	} else {
+		s = sandbox{root: root, home: filepath.Join(root, "home"), work: filepath.Join(root, "work"), run: filepath.Join(root, "run")}
+	}
+	if cleanup {
+		defer func() {
+			if err := removeSandbox(s.root); err != nil && retErr == nil {
+				retErr = fmt.Errorf("cleanup sandbox: %w", err)
+			}
+		}()
+	}
 	if err := installTranscript(s, c.transcript); err != nil {
 		return observed{}, "", err
 	}
@@ -626,6 +648,13 @@ func (r *equalRun) invoke(binary string, c *eqCase) (result observed, reason str
 		return observed{}, "", err
 	}
 	return observed{code: o.code, stdout: string(normalizeSandbox(o.stdout, o.pid, s.root)), stderr: string(normalizeSandbox(o.stderr, o.pid, s.root)), files: files, elapsed: o.elapsed}, reason, nil
+}
+
+func (r *equalRun) invokeAtCall(binary string, c *eqCase, root string, setup, cleanup bool) (observed, string, error) {
+	if r.invokeAtFunc != nil {
+		return r.invokeAtFunc(binary, c, root, setup, cleanup)
+	}
+	return r.invokeAt(binary, c, root, setup, cleanup)
 }
 
 func installFixtures(s sandbox, fixtures map[string]string) error {
@@ -787,6 +816,270 @@ func decisionBranch(hook string, result observed) string {
 	}
 }
 
+const scanRepeatLimit = 64
+
+// skillReloadOffset reads the byte cursor persisted by skill_reload.
+func skillReloadOffset(files map[string]string) (int64, bool, error) {
+	var offset int64
+	found := false
+	for name, body := range files {
+		if !strings.Contains(name, "/skill-reload/") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		var state struct {
+			Offset int64 `json:"offset"`
+		}
+		if err := json.Unmarshal([]byte(body), &state); err != nil {
+			return 0, false, fmt.Errorf("decode skill_reload progress %s: %w", name, err)
+		}
+		found = true
+		if state.Offset > offset {
+			offset = state.Offset
+		}
+	}
+	return offset, found, nil
+}
+
+// repeatUntilStable replays an event while its scan cursor advances. EOF or a
+// stalled cursor is convergence; exhausting the cap is an error.
+func repeatUntilStable(initial, eof int64, limit int, step func() (int64, error)) (int, error) {
+	offset := initial
+	if offset >= eof {
+		return 0, nil
+	}
+	for repeated := 0; repeated < limit && offset < eof; repeated++ {
+		next, err := step()
+		if err != nil {
+			return repeated, err
+		}
+		if next <= offset || next >= eof {
+			return repeated + 1, nil
+		}
+		offset = next
+	}
+	return limit, fmt.Errorf("skill_reload scan did not converge after %d repeated events (offset %d of %d)", limit, offset, eof)
+}
+
+// invokeConverged keeps one side's sandbox between events so each invocation
+// resumes reading at the cursor saved by its previous event.
+func (r *equalRun) invokeConverged(binary string, c *eqCase, root string) (first, final observed, reason string, repeats int, retErr error) {
+	final, reason, retErr = r.invokeAtCall(binary, c, root, true, false)
+	if retErr != nil {
+		if cleanupErr := removeSandbox(root); cleanupErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("cleanup failed invocation sandbox: %w", cleanupErr))
+		}
+		return observed{}, observed{}, "", 0, retErr
+	}
+	first = final
+	logCalls := [][]string{splitTSV(final.files["home/.claude/logs/chooks-hooks.tsv"])}
+	defer func() {
+		if err := removeSandbox(root); err != nil && retErr == nil {
+			retErr = fmt.Errorf("cleanup converged sandbox: %w", err)
+		}
+	}()
+	initial, found, err := skillReloadOffset(final.files)
+	if err != nil {
+		return first, observed{}, "", 0, err
+	}
+	marks := strings.NewReplacer(homeMark, filepath.Join(root, "home"), workMark, filepath.Join(root, "work"))
+	eof := int64(len(marks.Replace(string(c.transcript))))
+	if !found || initial >= eof {
+		return first, first, reason, 0, nil
+	}
+	previous := initial
+	var elapsed time.Duration
+	elapsed += final.elapsed
+	repeats, err = repeatUntilStable(initial, eof, scanRepeatLimit, func() (int64, error) {
+		var nextReason string
+		final, nextReason, retErr = r.invokeAtCall(binary, c, root, false, false)
+		if retErr != nil {
+			return previous, retErr
+		}
+		if nextReason != "" {
+			reason = nextReason
+		}
+		logCalls = append(logCalls, splitTSV(final.files["home/.claude/logs/chooks-hooks.tsv"]))
+		elapsed += final.elapsed
+		offset, _, err := skillReloadOffset(final.files)
+		if err != nil {
+			return previous, err
+		}
+		previous = offset
+		return offset, nil
+	})
+	if err != nil {
+		return first, observed{}, "", repeats, err
+	}
+	final.elapsed = elapsed
+	final.hookLogCalls = logCalls
+	return first, final, reason, repeats, nil
+}
+
+type casePair struct {
+	want, wantFirst, got, gotFirst observed
+	reason                         string
+	cliRepeats, proxyRepeats       int
+}
+
+func (r *equalRun) invokePair(cli, proxy string, c *eqCase, index int) (casePair, error) {
+	var pair casePair
+	var err error
+	r.invocations = index * 2
+	if len(c.transcript) > 0 {
+		root := filepath.Join(r.sandbox, fmt.Sprintf("case-%06d", index*2))
+		pair.wantFirst, pair.want, _, pair.cliRepeats, err = r.invokeConverged(cli, c, root)
+		if err != nil {
+			return pair, err
+		}
+		pair.gotFirst, pair.got, pair.reason, pair.proxyRepeats, err = r.invokeConverged(proxy, c, root)
+		return pair, err
+	}
+	pair.want, _, err = r.invoke(cli, c)
+	pair.wantFirst = pair.want
+	if err != nil {
+		return pair, err
+	}
+	r.invocations = index * 2
+	pair.got, pair.reason, err = r.invoke(proxy, c)
+	pair.gotFirst = pair.got
+	return pair, err
+}
+
+func (p *casePair) normalizeTranscriptLog(c *eqCase) {
+	if len(c.transcript) == 0 {
+		return
+	}
+	const hookLog = "home/.claude/logs/chooks-hooks.tsv"
+	for _, side := range []struct {
+		first, final *observed
+	}{{&p.wantFirst, &p.want}, {&p.gotFirst, &p.got}} {
+		firstRows, exists := side.first.files[hookLog]
+		if !exists {
+			delete(side.final.files, hookLog)
+			continue
+		}
+		rows := side.final.hookLogCalls
+		if len(rows) == 0 {
+			rows = [][]string{splitTSV(firstRows)}
+		}
+		side.final.files[hookLog] = strings.Join(dedupeTSVCalls(rows), "\n")
+	}
+}
+
+func splitTSV(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
+}
+
+// dedupeTSVCalls preserves first-call multiplicity and removes only rows
+// repeated across invocations. Duplicate rows within one invocation survive.
+func dedupeTSVCalls(snapshots [][]string) []string {
+	if len(snapshots) == 0 {
+		return nil
+	}
+	first := snapshots[0]
+	out := append([]string(nil), first...)
+	maxPerCall := map[string]int{}
+	for _, row := range first {
+		maxPerCall[row]++
+	}
+	previous := map[string]int{}
+	for _, row := range first {
+		previous[row]++
+	}
+	for _, snapshot := range snapshots[1:] {
+		current := map[string]int{}
+		deltaCounts := map[string]int{}
+		for _, row := range snapshot {
+			current[row]++
+			if current[row] <= previous[row] {
+				continue
+			}
+			deltaCounts[row]++
+			if deltaCounts[row] > maxPerCall[row] {
+				out = append(out, row)
+				maxPerCall[row] = deltaCounts[row]
+			}
+		}
+		previous = current
+	}
+	return out
+}
+
+func initializeHookStats(stats hookEqualStats) hookEqualStats {
+	stats.inputs++
+	if stats.branches == nil {
+		stats.branches = map[string]int{}
+		stats.branchPayloads = map[string]map[string]bool{}
+		stats.branchSessions = map[string]map[string]bool{}
+		stats.branchProjects = map[string]map[string]bool{}
+	}
+	return stats
+}
+
+func recordBranchStats(stats *hookEqualStats, c *eqCase, payload, branch string) {
+	stats.branches[branch]++
+	payloadMap, ok := c.data.(map[string]any)
+	if !ok {
+		return
+	}
+	session, ok := payloadMap["session_id"].(string)
+	if !ok || session == "" {
+		return
+	}
+	if stats.branchSessions[branch] == nil {
+		stats.branchSessions[branch] = map[string]bool{}
+	}
+	stats.branchSessions[branch][session] = true
+	project := c.project
+	if project == "" {
+		project, _ = payloadMap["cwd"].(string)
+	}
+	if stats.branchProjects[branch] == nil {
+		stats.branchProjects[branch] = map[string]bool{}
+	}
+	stats.branchProjects[branch][project] = true
+	if stats.branchPayloads[branch] == nil {
+		stats.branchPayloads[branch] = map[string]bool{}
+	}
+	stats.branchPayloads[branch][payload] = true
+}
+
+func branchMismatch(c *eqCase, cli, daemon observed) (string, string, bool) {
+	branch := decisionBranch(c.cmd, cli)
+	gotBranch := decisionBranch(c.cmd, daemon)
+	checkCorpusBranch := c.suite == "equal2" && len(c.transcript) > 0 && c.branch != ""
+	return branch, gotBranch, (checkCorpusBranch && c.branch != branch) || branch != gotBranch
+}
+
+func diffCase(c *eqCase, pair casePair, branch, gotBranch string, mismatch bool) ([]string, int) {
+	var lines []string
+	count := 0
+	if mismatch {
+		wantBranch := c.branch
+		if wantBranch == "" {
+			wantBranch = branch
+		}
+		lines = append(lines, fmt.Sprintf("### %s (branch: want %s, CLI %s, daemon %s)", c.name, wantBranch, branch, gotBranch))
+		count++
+	}
+	want, got := pair.wantFirst, pair.gotFirst
+	want.files, got.files = pair.want.files, pair.got.files
+	diff := diffObserved(want, got)
+	if len(diff) == 0 {
+		return lines, count
+	}
+	path := "daemon"
+	if pair.reason != "" {
+		path = "CLI: " + pair.reason
+	}
+	lines = append(lines, fmt.Sprintf("### %s (path: %s)", c.name, path))
+	lines = append(lines, diff...)
+	return lines, count + 1
+}
+
 func compareCases(r *equalRun, cli, proxy string, cases []eqCase) ([]string, int, int, map[string][]string, map[string]hookEqualStats, error) {
 	var lines []string
 	mismatches, served := 0, 0
@@ -794,78 +1087,30 @@ func compareCases(r *equalRun, cli, proxy string, cases []eqCase) ([]string, int
 	byHook := map[string]hookEqualStats{}
 	for i := range cases {
 		c := &cases[i]
-		// Reuse the exact absolute root for both executions. invoke cleans the CLI
-		// sandbox before the daemon prepares it, so path-derived keys are compared as written.
-		r.invocations = i * 2
-		stats := byHook[c.cmd]
-		stats.inputs++
-		if stats.branches == nil {
-			stats.branches = map[string]int{}
-			stats.branchPayloads = map[string]map[string]bool{}
-			stats.branchSessions = map[string]map[string]bool{}
-			stats.branchProjects = map[string]map[string]bool{}
-		}
+		stats := initializeHookStats(byHook[c.cmd])
 		payload, err := distinctPayload(c)
 		if err != nil {
 			return nil, mismatches, served, fallbacks, byHook, err
 		}
-		want, _, err := r.invoke(cli, c)
+		pair, err := r.invokePair(cli, proxy, c, i)
 		if err != nil {
 			return nil, mismatches, served, fallbacks, byHook, err
 		}
-		r.invocations = i * 2
-		got, reason, err := r.invoke(proxy, c)
-		if err != nil {
-			return nil, mismatches, served, fallbacks, byHook, err
-		}
-		r.timingLines = append(r.timingLines, fmt.Sprintf("timing %s: CLI %.3f ms, proxy+daemon %.3f ms", c.name, float64(want.elapsed.Microseconds())/1000, float64(got.elapsed.Microseconds())/1000))
-		if reason == "" {
+		pair.normalizeTranscriptLog(c)
+		r.timingLines = append(r.timingLines, fmt.Sprintf("timing %s: CLI first %.3f ms, repeats %d, sum %.3f ms; proxy+daemon first %.3f ms, repeats %d, sum %.3f ms", c.name, float64(pair.wantFirst.elapsed.Microseconds())/1000, pair.cliRepeats, float64(pair.want.elapsed.Microseconds())/1000, float64(pair.gotFirst.elapsed.Microseconds())/1000, pair.proxyRepeats, float64(pair.got.elapsed.Microseconds())/1000))
+		if pair.reason == "" {
 			served++
 			stats.served++
 		} else {
-			fallbacks[reason] = append(fallbacks[reason], c.name)
+			fallbacks[pair.reason] = append(fallbacks[pair.reason], c.name)
 		}
-		branch := decisionBranch(c.cmd, want)
-		if c.branch != "" && c.branch != branch {
-			lines = append(lines, fmt.Sprintf("### %s (branch: want %s, got %s)", c.name, c.branch, branch))
-			mismatches++
-			stats.mismatches++
-		}
-		stats.branches[branch]++
-		if payloadMap, ok := c.data.(map[string]any); ok {
-			if session, ok := payloadMap["session_id"].(string); ok && session != "" {
-				if stats.branchSessions[branch] == nil {
-					stats.branchSessions[branch] = map[string]bool{}
-				}
-				stats.branchSessions[branch][session] = true
-				project := c.project
-				if project == "" {
-					project, _ = payloadMap["cwd"].(string)
-				}
-				if stats.branchProjects[branch] == nil {
-					stats.branchProjects[branch] = map[string]bool{}
-				}
-				stats.branchProjects[branch][project] = true
-				if stats.branchPayloads[branch] == nil {
-					stats.branchPayloads[branch] = map[string]bool{}
-				}
-				stats.branchPayloads[branch][payload] = true
-			}
-		}
-		diff := diffObserved(want, got)
-		if len(diff) == 0 {
-			byHook[c.cmd] = stats
-			continue
-		}
-		mismatches++
-		stats.mismatches++
+		branch, gotBranch, branchDiff := branchMismatch(c, pair.wantFirst, pair.gotFirst)
+		recordBranchStats(&stats, c, payload, branch)
+		caseLines, caseMismatches := diffCase(c, pair, branch, gotBranch, branchDiff)
+		lines = append(lines, caseLines...)
+		mismatches += caseMismatches
+		stats.mismatches += caseMismatches
 		byHook[c.cmd] = stats
-		path := "daemon"
-		if reason != "" {
-			path = "CLI: " + reason
-		}
-		lines = append(lines, fmt.Sprintf("### %s (path: %s)", c.name, path))
-		lines = append(lines, diff...)
 	}
 	return lines, mismatches, served, fallbacks, byHook, nil
 }

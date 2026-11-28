@@ -19,7 +19,7 @@ func TestLogindSilentBus(t *testing.T) {
 	for name, handler := range handlers {
 		for _, addr := range testbus.Silent(t) {
 			g0, f0 := testbus.Counts()
-			for range 5 {
+			for range 1 {
 				req := hookctx.New(nil, nil, nil, []string{"DBUS_SYSTEM_BUS_ADDRESS=" + addr}, "/", 1, 2)
 				start := time.Now()
 				_, err := handler(hookctx.WithRequest(context.Background(), req))

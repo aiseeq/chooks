@@ -406,10 +406,10 @@ func TestConsecutiveFailuresNotifyOnce(t *testing.T) {
 	}
 }
 
-// 16 одновременных Stop с судьёй на 2 с: не больше 4 судей сразу; ожидание
+// 16 одновременных Stop с судьёй на 500 мс: не больше 4 судей сразу; ожидание
 // места — в журнале. Бюджет меньше очереди — queue_timeout
 func TestStopSlotsLimitConcurrency(t *testing.T) {
-	judge := &stubJudge{answer: answerOf(okClaim), delay: 2 * time.Second}
+	judge := &stubJudge{answer: answerOf(okClaim), delay: 500 * time.Millisecond}
 	h := testHook(t, judge)
 	h.Budget = 30 * time.Second
 	run := func(h Hook) {
@@ -468,9 +468,9 @@ func TestStopSlotsLimitConcurrency(t *testing.T) {
 		<-completed
 	}
 
-	judge2 := &stubJudge{answer: answerOf(okClaim), delay: 2 * time.Second}
+	judge2 := &stubJudge{answer: answerOf(okClaim), delay: 500 * time.Millisecond}
 	h2 := testHook(t, judge2)
-	h2.Budget = 3 * time.Second
+	h2.Budget = time.Second
 	run(h2)
 	counts := map[string]int{}
 	for _, e := range journal(t, h2) {
@@ -480,7 +480,7 @@ func TestStopSlotsLimitConcurrency(t *testing.T) {
 		counts[OutcomePass] < 1 || judge2.maxSeen.Load() > DefaultSlots {
 		t.Fatalf("outcomes %v, max %d", counts, judge2.maxSeen.Load())
 	}
-	t.Logf("budget 3 s: outcomes %v", counts)
+	t.Logf("budget 1 s: outcomes %v", counts)
 
 	// Пока первый судья держит единственное место, второй Stop неизбежно
 	// исчерпывает свой бюджет в очереди. После освобождения места новый Stop
@@ -504,9 +504,9 @@ func TestStopSlotsLimitConcurrency(t *testing.T) {
 		t.Fatal("held judge did not start before timeout")
 	}
 	// Бюджет ждущего — на весь Stop, включая чтение транскрипта до очереди:
-	// 2 с хватает на вход под нагрузкой гейта, а место держит канал, не часы
+	// 1 с хватает на вход при допуске гейта, а место держит канал, не часы
 	waiting := h3
-	waiting.Budget = 2 * time.Second
+	waiting.Budget = time.Second
 	queued := waiting.Stop(context.Background(), stopEvent(t))
 	if queued.Result != OutcomeQueueTimeout {
 		close(held.release)

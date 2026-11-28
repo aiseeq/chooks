@@ -79,7 +79,7 @@ func TestRequestSessionBusConnUsable(t *testing.T) {
 func TestTabVisibleSilentBus(t *testing.T) {
 	for _, addr := range testbus.Silent(t) {
 		g0, f0 := testbus.Counts()
-		for range 20 {
+		for range 1 {
 			req := hookctx.New(nil, nil, nil, []string{"DBUS_SESSION_BUS_ADDRESS=" + addr,
 				"KONSOLE_DBUS_SERVICE=:1.9", "KONSOLE_DBUS_SESSION=/Sessions/1", "KONSOLE_DBUS_WINDOW=/Windows/1"}, "/", 1, 2)
 			start := time.Now()

@@ -26,74 +26,75 @@ func run(t *testing.T, args ...string) (string, int) {
 	return "", -1
 }
 
-func writeTranscript(t *testing.T, root string, lines ...string) {
+func writeJournal(t *testing.T, path string, lines ...string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(root, "session.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func stopSummary(ts string, entries ...string) string {
-	return fmt.Sprintf(`{"type":"system","subtype":"stop_hook_summary","timestamp":%q,"hookInfos":[%s]}`, ts, strings.Join(entries, ","))
-}
-
-func hookInfo(command string, duration int) string {
-	return fmt.Sprintf(`{"command":%q,"durationMs":%d}`, command, duration)
+func journalRow(ts, subcommand string, duration int, status string) string {
+	return fmt.Sprintf("%s\t%s\tsession\t%d\t\t%s\tdaemon\t", ts, subcommand, duration, status)
 }
 
 func TestHookMSPercentileAndFiltering(t *testing.T) {
-	root := t.TempDir()
+	journal := filepath.Join(t.TempDir(), "chooks-hooks.tsv")
 	now := time.Now().UTC().Truncate(time.Second)
 	lines := make([]string, 0, 28)
 	for i := 1; i <= 25; i++ {
-		lines = append(lines, stopSummary(now.Add(-time.Hour).Format(time.RFC3339Nano), hookInfo("/home/test/bin/chooks stop", i)))
+		lines = append(lines, journalRow(now.Add(-time.Hour).Format(time.RFC3339), "stop", i, "ok"))
 	}
 	lines = append(lines,
-		stopSummary(now.Add(-time.Hour).Format(time.RFC3339Nano), hookInfo("/bin/chooks stop-failure", 9999)),
-		stopSummary(now.Add(time.Second).Format(time.RFC3339Nano), hookInfo("/bin/chooks stop", 9999)),
+		journalRow(now.Add(-time.Hour).Format(time.RFC3339), "stop-failure", 9999, "ok"),
+		journalRow(now.Add(time.Second).Format(time.RFC3339), "stop", 9999, "ok"),
+		journalRow(now.Add(-48*time.Hour).Format(time.RFC3339), "stop", 9999, "ok"),
 	)
-	writeTranscript(t, root, lines...)
-	out, code := run(t, "./hook-ms.sh", "--root", root, "--until", strconv.FormatInt(now.Unix(), 10), "--q", "95", "stop")
+	writeJournal(t, journal, lines...)
+	out, code := run(t, "./hook-ms.sh", "--journal", journal, "--since", "24h", "--until", strconv.FormatInt(now.Unix(), 10), "--q", "95", "stop")
 	if code != 0 || strings.TrimSpace(out) != "24" {
 		t.Fatalf("p95: stdout+stderr=%q code=%d, ожидалось 24 и 0", out, code)
 	}
 }
 
 func TestHookMSLowCountAndMedian(t *testing.T) {
-	root := t.TempDir()
+	journal := filepath.Join(t.TempDir(), "chooks-hooks.tsv")
 	now := time.Now().UTC().Truncate(time.Second)
-	ts := now.Add(-time.Hour).Format(time.RFC3339Nano)
-	writeTranscript(t, root,
-		stopSummary(ts, hookInfo("/bin/chooks stop", 80)),
-		stopSummary(ts, hookInfo("/bin/chooks stop", 10)),
-		stopSummary(ts, hookInfo("/bin/chooks stop", 30)),
-		stopSummary(ts, hookInfo("/bin/chooks stop", 50)),
-		stopSummary(ts, hookInfo("/bin/chooks stop", 90)),
+	ts := now.Add(-time.Hour).Format(time.RFC3339)
+	writeJournal(t, journal,
+		journalRow(ts, "stop", 80, "ok"),
+		journalRow(ts, "stop", 10, "ok"),
+		journalRow(ts, "stop", 30, "ok"),
+		journalRow(ts, "stop", 50, "ok"),
+		journalRow(ts, "stop", 90, "ok"),
 	)
-	out, code := run(t, "./hook-ms.sh", "--root", root, "--until", strconv.FormatInt(now.Unix(), 10), "stop")
+	out, code := run(t, "./hook-ms.sh", "--journal", journal, "--until", strconv.FormatInt(now.Unix(), 10), "stop")
 	if code != 3 || strings.TrimSpace(out) != "" {
 		t.Fatalf("малое число: stdout+stderr=%q code=%d, ожидалось пусто и 3", out, code)
 	}
-	out, code = run(t, "./hook-ms.sh", "--root", root, "--until", strconv.FormatInt(now.Unix(), 10), "--q", "50", "stop")
+	out, code = run(t, "./hook-ms.sh", "--journal", journal, "--until", strconv.FormatInt(now.Unix(), 10), "--q", "50", "stop")
 	if code != 0 || strings.TrimSpace(out) != "50" {
 		t.Fatalf("медиана: stdout+stderr=%q code=%d, ожидалось 50 и 0", out, code)
 	}
 }
 
-func TestHookMSLegacyAndHookSuccess(t *testing.T) {
-	root := t.TempDir()
+func TestHookMSRotationAndMalformedRows(t *testing.T) {
+	journal := filepath.Join(t.TempDir(), "chooks-hooks.tsv")
 	now := time.Now().UTC().Truncate(time.Second)
-	ts := now.Add(-time.Hour).Format(time.RFC3339Nano)
-	lines := []string{
-		fmt.Sprintf(`{"type":"attachment","timestamp":%q,"attachment":{"type":"hook_success","command":"/x/claude-hooks stop","durationMs":14}}`, ts),
-		fmt.Sprintf(`{"type":"attachment","timestamp":%q,"attachment":{"type":"hook_success","command":"/x/chooks stop","durationMs":25}}`, ts),
-		stopSummary(ts, hookInfo("/x/chooks stop", 36)),
-		stopSummary(ts, hookInfo("$HOME/bin/chooks-hook stop", 5)),
-	}
-	writeTranscript(t, root, lines...)
-	out, code := run(t, "./hook-ms.sh", "--q", "50", "--root", root, "--until", strconv.FormatInt(now.Unix(), 10), "stop")
-	if code != 0 || strings.TrimSpace(out) != "14" {
-		t.Fatalf("legacy/hook_success/chooks-hook: stdout+stderr=%q code=%d, ожидалось 14 и 0", out, code)
+	oldTS := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	newTS := now.Add(-time.Hour).Format(time.RFC3339)
+	writeJournal(t, journal+".1",
+		journalRow(oldTS, "webfetch-fallback", 10, "ok"),
+		"\twebfetch-fallback\t\t999\t\t\tok\t",
+		"broken row",
+	)
+	writeJournal(t, journal,
+		journalRow(newTS, "webfetch-fallback", 30, "error"),
+		journalRow(newTS, "webfetch-fallback", 50, "killed"),
+		strings.Replace(journalRow(newTS, "webfetch-fallback", 70, "ok"), "\t70\t", "\tbad\t", 1),
+	)
+	out, code := run(t, "./hook-ms.sh", "--q", "50", "--journal", journal, "--until", strconv.FormatInt(now.Unix(), 10), "webfetch-fallback")
+	if code != 0 || strings.TrimSpace(out) != "30" {
+		t.Fatalf("ротация, пустые/битые строки: stdout+stderr=%q code=%d, ожидалось 30 и 0", out, code)
 	}
 }
 

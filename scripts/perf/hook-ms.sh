@@ -2,17 +2,17 @@
 set -euo pipefail
 
 usage() {
-  echo "Использование: hook-ms.sh [--q N] [--since ДЛИТ] [--until EPOCH] [--root КАТАЛОГ] <подкоманда>" >&2
+  echo "Использование: hook-ms.sh [--q N] [--since ДЛИТ] [--until EPOCH] [--journal ПУТЬ] <подкоманда>" >&2
   exit 2
 }
 
 q=95
 since=24h
 until_epoch=$(date +%s)
-root="${HOME}/.claude/projects"
+journal="${HOME}/.claude/logs/chooks-hooks.tsv"
 while (($#)); do
   case "$1" in
-    --q|--since|--until|--root)
+    --q|--since|--until|--journal)
       (($# >= 2)) || usage
       key=$1
       value=$2
@@ -21,7 +21,7 @@ while (($#)); do
         --q) q=$value ;;
         --since) since=$value ;;
         --until) until_epoch=$value ;;
-        --root) root=$value ;;
+        --journal) journal=$value ;;
       esac
       ;;
     --) shift; break ;;
@@ -34,8 +34,8 @@ subcommand=$1
 [[ $q =~ ^[1-9][0-9]?$|^100$ ]] || usage
 [[ $until_epoch =~ ^[0-9]+$ ]] || usage
 [[ $since =~ ^[0-9]+(s|m|h|d)$ ]] || usage
-[[ -d $root ]] || { echo "Нет каталога транскриптов: $root" >&2; exit 2; }
-command -v jq >/dev/null && command -v rg >/dev/null || { echo "Требуются jq и rg" >&2; exit 2; }
+[[ -f $journal || -f $journal.1 ]] || { echo "Нет журнала: $journal" >&2; exit 2; }
+command -v gawk >/dev/null || { echo "Требуется gawk" >&2; exit 2; }
 
 case ${since: -1} in
   s) factor=1 ;;
@@ -49,42 +49,30 @@ threshold=20
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-find "$root" -type f -name '*.jsonl' -newermt "@$since_epoch" -print0 >"$tmp/files"
-if [[ ! -s $tmp/files ]]; then
-  echo "Мало событий: найдено 0, нужно $threshold" >&2
-  exit 3
-fi
+files=()
+[[ ! -f $journal.1 ]] || files+=("$journal.1")
+[[ ! -f $journal ]] || files+=("$journal")
 
-# rg без совпадений в части файлов даёт xargs код 123, поэтому сбой rg
-# виден по его stderr
-xargs -0 -r rg -F -e 'stop_hook_summary' -e '"hook_success"' --no-heading --no-filename <"$tmp/files" >"$tmp/lines" 2>"$tmp/rg.err" || true
-if [[ -s $tmp/rg.err ]]; then
-  cat "$tmp/rg.err" >&2
-  exit 2
-fi
+# Время в поле 1 хранится с часовым поясом; gawk разбирает его без процесса
+# date на каждую строку. Пустые необязательные поля TSV не сдвигают колонки.
+gawk -F '\t' -v wanted_cmd="$subcommand" -v from="$since_epoch" -v until="$until_epoch" '
+  function epoch(ts,    p, year, month, day, hour, minute, second, zone, sign, offset) {
+    if (!match(ts, /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$/, p)) return -1
+    year=p[1]; month=p[2]; day=p[3]; hour=p[4]; minute=p[5]; second=p[6]; zone=p[8]
+    offset=0
+    if (zone != "Z") {
+      sign=substr(zone,1,1) == "+" ? 1 : -1
+      offset=sign * (substr(zone,2,2)*3600 + substr(zone,5,2)*60)
+    }
+    return mktime(sprintf("%d %d %d %d %d %d", year, month, day, hour, minute, second), 1) - offset
+  }
+  $2 == wanted_cmd && $4 ~ /^[0-9]+$/ {
+    t=epoch($1)
+    if (t > from && t <= until) print $4
+  }
+' "${files[@]}" >"$tmp/durations" || { echo "Ошибка чтения журнала: $journal" >&2; exit 2; }
 
-# Записи обоих форматов; фильтр оставляет точное имя исполняемого файла
-# (chooks, прокси chooks-hook или старый claude-hooks) и подкоманды. Недописанная последняя строка транскрипта, который пишется
-# прямо сейчас, — не JSON: такие строки пропускаются
-jq -R -r --arg sub "$subcommand" --argjson from "$since_epoch" --argjson until "$until_epoch" '
-  def event($cmd; $duration; $ts):
-    select(($cmd | type) == "string" and ($duration | type) == "number" and ($ts | type) == "string")
-    | select($cmd | endswith(" " + $sub))
-    | ($cmd | rtrimstr(" " + $sub) | split("/") | .[-1]) as $bin
-    | select($bin == "chooks" or $bin == "chooks-hook" or $bin == "claude-hooks")
-    | ($ts | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) as $t
-    | select($t > $from and $t <= $until)
-    | $duration;
-  fromjson? | . as $row |
-  if ($row.type == "system" and $row.subtype == "stop_hook_summary") then
-    $row.hookInfos[]? | event(.command; .durationMs; $row.timestamp)
-  elif $row.attachment.type? == "hook_success" then
-    event($row.attachment.command; $row.attachment.durationMs; $row.timestamp)
-  else empty end
-' "$tmp/lines" >"$tmp/durations"
-
-count=0
-[[ -f $tmp/durations ]] && count=$(wc -l <"$tmp/durations")
+count=$(wc -l <"$tmp/durations")
 if ((count < threshold)); then
   echo "Мало событий: найдено $count, нужно $threshold" >&2
   exit 3

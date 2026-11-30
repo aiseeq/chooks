@@ -384,7 +384,7 @@ graft commit -m "fix: ..."  # гейт (сборка и тесты), комми�
 `~/.claude/improve/state/perf/chooks.tsv`. Подробности — в `chooks.md` рядом.
 
 ```bash
-scripts/perf/hook-ms.sh --q 95 stop      # p95 хука за 24 ч по транскриптам Claude Code, мс; мало событий — код 3
+scripts/perf/hook-ms.sh --q 95 stop      # p95 хука за 24 ч по chooks-hooks.tsv, мс; мало событий — код 3
 scripts/perf/exec-ms.sh statusline scripts/perf/testdata/statusline.json  # медиана до 5 запусков за 45 с в пустом HOME, мс
 ```
 
@@ -396,8 +396,7 @@ scripts/perf/exec-ms.sh statusline scripts/perf/testdata/statusline.json  # ме
 echo '{"session_id":"probe"}' | scripts/probe/hook-probe.sh user-prompt-submit   # --bin свой бинарь, --dir готовая папка (например, с занятой блокировкой)
 ```
 
-`hook-ms.sh` видит Stop-хуки всегда. У остальных хуков он видит только вызовы, в которых хук что-то вывел:
-Claude Code пишет время тихого вызова в транскрипт только для Stop-хуков.
+`hook-ms.sh` читает `~/.claude/logs/chooks-hooks.tsv` и его ротацию `.1`; `--journal` задаёт другой путь.
 
 ## Требования
 

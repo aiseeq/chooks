@@ -63,15 +63,15 @@ if [[ -s $tmp/rg.err ]]; then
   exit 2
 fi
 
-# Записи обоих форматов; фильтр оставляет точное имя исполняемого файла и
-# подкоманды. Недописанная последняя строка транскрипта, который пишется
+# Записи обоих форматов; фильтр оставляет точное имя исполняемого файла
+# (chooks, прокси chooks-hook или старый claude-hooks) и подкоманды. Недописанная последняя строка транскрипта, который пишется
 # прямо сейчас, — не JSON: такие строки пропускаются
 jq -R -r --arg sub "$subcommand" --argjson from "$since_epoch" --argjson until "$until_epoch" '
   def event($cmd; $duration; $ts):
     select(($cmd | type) == "string" and ($duration | type) == "number" and ($ts | type) == "string")
     | select($cmd | endswith(" " + $sub))
     | ($cmd | rtrimstr(" " + $sub) | split("/") | .[-1]) as $bin
-    | select($bin == "chooks" or $bin == "claude-hooks")
+    | select($bin == "chooks" or $bin == "chooks-hook" or $bin == "claude-hooks")
     | ($ts | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) as $t
     | select($t > $from and $t <= $until)
     | $duration;

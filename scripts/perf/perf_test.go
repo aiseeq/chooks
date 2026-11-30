@@ -88,11 +88,12 @@ func TestHookMSLegacyAndHookSuccess(t *testing.T) {
 		fmt.Sprintf(`{"type":"attachment","timestamp":%q,"attachment":{"type":"hook_success","command":"/x/claude-hooks stop","durationMs":14}}`, ts),
 		fmt.Sprintf(`{"type":"attachment","timestamp":%q,"attachment":{"type":"hook_success","command":"/x/chooks stop","durationMs":25}}`, ts),
 		stopSummary(ts, hookInfo("/x/chooks stop", 36)),
+		stopSummary(ts, hookInfo("$HOME/bin/chooks-hook stop", 5)),
 	}
 	writeTranscript(t, root, lines...)
 	out, code := run(t, "./hook-ms.sh", "--q", "50", "--root", root, "--until", strconv.FormatInt(now.Unix(), 10), "stop")
-	if code != 0 || strings.TrimSpace(out) != "25" {
-		t.Fatalf("legacy/hook_success: stdout+stderr=%q code=%d, ожидалось 25 и 0", out, code)
+	if code != 0 || strings.TrimSpace(out) != "14" {
+		t.Fatalf("legacy/hook_success/chooks-hook: stdout+stderr=%q code=%d, ожидалось 14 и 0", out, code)
 	}
 }
 

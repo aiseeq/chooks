@@ -56,6 +56,23 @@ func TestHookMSPercentileAndFiltering(t *testing.T) {
 	}
 }
 
+func TestHookMSTimezoneOffsetsAtWindowEdges(t *testing.T) {
+	journal := filepath.Join(t.TempDir(), "chooks-hooks.tsv")
+	until := time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC)
+	from := until.Add(-24 * time.Hour)
+	plusOne := time.FixedZone("plus-one", 60*60)
+	minusOne := time.FixedZone("minus-one", -60*60)
+	writeJournal(t, journal,
+		journalRow(until.Add(-time.Hour).In(plusOne).Format(time.RFC3339), "stop", 10, "ok"),
+		journalRow(from.Add(time.Hour).In(minusOne).Format(time.RFC3339), "stop", 20, "ok"),
+		journalRow(from.Add(12*time.Hour).Format(time.RFC3339), "stop", 30, "ok"),
+	)
+	out, code := run(t, "./hook-ms.sh", "--journal", journal, "--since", "24h", "--until", strconv.FormatInt(until.Unix(), 10), "--q", "50", "stop")
+	if code != 0 || strings.TrimSpace(out) != "20" {
+		t.Fatalf("смещения пояса на границах окна: stdout+stderr=%q code=%d, ожидалось 20 и 0", out, code)
+	}
+}
+
 func TestHookMSLowCountAndMedian(t *testing.T) {
 	journal := filepath.Join(t.TempDir(), "chooks-hooks.tsv")
 	now := time.Now().UTC().Truncate(time.Second)
@@ -84,7 +101,7 @@ func TestHookMSRotationAndMalformedRows(t *testing.T) {
 	newTS := now.Add(-time.Hour).Format(time.RFC3339)
 	writeJournal(t, journal+".1",
 		journalRow(oldTS, "webfetch-fallback", 10, "ok"),
-		"\twebfetch-fallback\t\t999\t\t\tok\t",
+		"\twebfetch-fallback\t\t1\t\t\tok\t",
 		"broken row",
 	)
 	writeJournal(t, journal,

@@ -173,13 +173,8 @@ func environmentHazard(command string, client bool) (bool, error) {
 	if !tmuxClientWord.MatchString(command) {
 		return false, nil
 	}
+	// незакрытый heredoc mvdan.cc/sh с v3.15 дочитывает до конца текста, как bash: обрезка до «<<» не нужна
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
-	// error-string-compare: safe — the parser exposes no sentinel for an unclosed here-document.
-	if err != nil && strings.Contains(err.Error(), "unclosed here-document") {
-		if before, _, ok := strings.Cut(command, "<<"); ok {
-			file, err = syntax.NewParser().Parse(strings.NewReader(before), "")
-		}
-	}
 	if err != nil {
 		return false, fmt.Errorf("parse environment: %w", err)
 	}

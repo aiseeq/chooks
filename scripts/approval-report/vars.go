@@ -809,18 +809,7 @@ func (w *walker) call(c *syntax.CallExpr, env *shellEnv) {
 		}
 		return
 	}
-	pe := env.clone()
-	var prefix []string
-	for _, a := range c.Assigns {
-		if v, ok := w.value(a, pe); ok {
-			v.exported = true
-			pe.vars[a.Name.Value] = v
-			prefix = append(prefix, a.Name.Value)
-			if w.ro[a.Name.Value] {
-				w.obscure(&pe, map[string]bool{a.Name.Value: true})
-			}
-		}
-	}
+	pe, prefix := w.prefixEnv(c.Assigns, *env)
 	lits := env.lits()
 	words := make([]wordRec, len(c.Args))
 	for i, a := range c.Args {
@@ -1051,9 +1040,35 @@ func (w *walker) assign(a *syntax.Assign, env *shellEnv, export int) {
 	w.set(env, name, v)
 }
 
+// prefixEnv — окружение вызова с префиксными присваиваниями (`X=1 cmd`, `X=1 export A`) и имена
+// префиксов, чьё значение видно; префикс поверх readonly не удаётся — в окружении вызова он неясен.
+func (w *walker) prefixEnv(assigns []*syntax.Assign, env shellEnv) (shellEnv, []string) {
+	pe := env.clone()
+	var prefix []string
+	for _, a := range assigns {
+		if v, ok := w.value(a, pe); ok {
+			v.exported = true
+			pe.vars[a.Name.Value] = v
+			prefix = append(prefix, a.Name.Value)
+			if w.ro[a.Name.Value] {
+				w.obscure(&pe, map[string]bool{a.Name.Value: true})
+			}
+		}
+	}
+	return pe, prefix
+}
+
 // decl — export, declare, typeset, local, readonly: присваивания и флаг экспорта (-x, +x, export -n).
-// local, а в функции и declare/typeset без -g, — до конца вызова функции.
+// local, а в функции и declare/typeset без -g, — до конца вызова функции. Префикс объявления
+// (`X=1 export A`, DeclClause.Assigns с mvdan.cc/sh v3.15) — как у вызова: без posix он виден только
+// встроенной и пропадает, в posix (специальная встроенная) остаётся в оболочке.
 func (w *walker) decl(d *syntax.DeclClause, env *shellEnv) {
+	for _, a := range d.Assigns {
+		w.subs(a, env)
+	}
+	if _, prefix := w.prefixEnv(d.Assigns, *env); w.posix {
+		defer w.obscure(env, nameSet(prefix))
+	}
 	for _, a := range d.Args {
 		w.subs(a, env)
 	}

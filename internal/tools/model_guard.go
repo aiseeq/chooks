@@ -515,6 +515,11 @@ func shellEnvDeclarations(file *syntax.File, command, name string) ([]string, bo
 		case *syntax.CallExpr:
 			dynamic = shellEnvCallDeclaration(n, command, name, add, addAssign) || dynamic
 		case *syntax.DeclClause:
+			// префикс объявления (`HOME=/x export A`, DeclClause.Assigns с
+			// mvdan.cc/sh v3.15) — как префикс вызова: в posix он остаётся
+			for _, assign := range n.Assigns {
+				addAssign(assign)
+			}
 			if !declarers[n.Variant.Value] {
 				return true
 			}

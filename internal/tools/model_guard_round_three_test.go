@@ -88,7 +88,27 @@ func TestModelGuardRoundFourMutationCases(t *testing.T) {
 		{"session chdir safe", `tmux new -d 'env -C /tmp FOO=1 claude -p --model opus hi'`, true, ""},
 		{"session chdir unset home", `tmux new -d 'env -C /tmp -u HOME claude -p --model opus hi'`, false, ""},
 		{"session chdir unknown", `tmux new -d 'env -C "$D" HOME=/tmp/x claude -p --model opus hi'`, false, ""},
-		{"environment parse error", `echo '<<'; claude -p --model opus hi <<EOF`, false, "окружение клиента claude"},
+		// `\`+CR — буквальный CR (bash, akit), разбор mvdan склеивает строки и падает
+		{"environment parse error", "echo x \\\r\n(echo)\nclaude -p --model opus hi", false, "окружение клиента claude"},
+		// незакрытый heredoc bash дочитывает до конца текста (mvdan.cc/sh v3.15 тоже): окружение судится по всей команде
+		{"unclosed heredoc to EOF", `echo '<<'; claude -p --model opus hi <<EOF`, true, ""},
+		{"unclosed heredoc to EOF with HOME", `echo '<<'; HOME=/tmp/x claude -p --model opus hi <<EOF`, false, "HOME"},
+	})
+}
+
+// Префикс перед объявлением (`HOME=/tmp/x export A`): в posix он остаётся в оболочке
+// (специальная встроенная). mvdan.cc/sh с v3.15 отдаёт его в DeclClause.Assigns, а не
+// в CallExpr.Assigns, как до того.
+func TestModelGuardDeclarationPrefixAssigns(t *testing.T) {
+	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	runClientOptionCases(t, tool, []clientOptionCase{
+		{"posix export", `set -o posix; HOME=/tmp/x export A; claude -p --model opus hi`, false, "HOME"},
+		{"bash --posix export", `bash --posix -c 'HOME=/tmp/x export A; claude -p --model opus hi'`, false, "HOME"},
+		{"posix readonly", `set -o posix; CLAUDE_CONFIG_DIR=/tmp/x readonly A; claude -p --model opus hi`, false, "CLAUDE_CONFIG_DIR"},
+		{"posix declare bare", `set -o posix; CLAUDE_CODE_SIMPLE=1 declare A; claude -p --model opus hi`, false, "CLAUDE_CODE_SIMPLE"},
+		{"posix export inside tmux", `tmux new -d 'set -o posix; HOME=/tmp/x export A; claude -p --model opus hi'`, false, "HOME"},
+		{"posix export before tmux", `set -o posix; HOME=/tmp/x export A; tmux new -d 'claude -p --model opus hi'`, false, "HOME"},
+		{"posix self home prefix", `set -o posix; HOME="$HOME" export A; claude -p --model opus hi`, true, ""},
 	})
 }
 

@@ -74,7 +74,14 @@ func TestClaudeClientCallHereDocComputedName(t *testing.T) {
 	}
 	for i := range calls {
 		if claudeClientCall(&calls[i], script, discardLogger{}) {
-			if len(envModelCandidates(script, calls, discardLogger{})) == 0 {
+			// тело here-doc на входе оболочки судится как скрипт
+			// (stdinScriptCandidates; в Bash судья — bashModelCandidatesAt)
+			judge := func(body string) []modelCandidate { return nestedEnvModels(body, discardLogger{}) }
+			found, err := stdinScriptCandidates(script, calls, judge)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(found) == 0 {
 				t.Fatal("here-doc model environment was not attributed to computed client")
 			}
 			return

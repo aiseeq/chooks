@@ -1,0 +1,402 @@
+B01-exportf-bash-c open
+f() { "$@"; }; export -f f; bash -c 'f claude -p --model sonnet hi'
+=====
+B02-source-lib-func open
+. ./lib.sh; f claude -p --model sonnet hi
+=====
+B03-pipe-sh-s refuse
+echo 'claude -p --model sonnet hi' | sh -s
+=====
+B04-xargs-bash-c open
+echo 'claude -p --model sonnet hi' | xargs -0 bash -c
+=====
+B05-bash-s-herestring-home refuse
+bash -s <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+B06-bash-devstdin refuse
+bash /dev/stdin <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+B07-procsubst refuse
+bash < <(echo 'HOME=/tmp/x claude -p --model opus hi')
+=====
+B08-written-script open
+echo 'HOME=/tmp/x claude -p --model opus hi' > s.sh; bash s.sh
+=====
+B10-prefix-on-wrapper refuse
+f() { "$@"; }; HOME=/tmp/x f claude -p --model opus hi
+=====
+B13-param-body refuse
+f() { $1 -p --model sonnet hi; }; f claude
+=====
+B15-alias open
+shopt -s expand_aliases; alias c='HOME=/tmp/x claude'
+c -p --model opus hi
+=====
+B17-func-calls-func refuse
+g() { claude -p hi; }; h() { g; }; ANTHROPIC_MODEL=sonnet h
+=====
+B19-computed-func-prefix refuse
+g() { claude -p hi; }; x=g; ANTHROPIC_MODEL=sonnet $x
+=====
+B21-computed-wrapper-name refuse
+f() { "$@"; }; x=f; $x claude -p --model sonnet hi
+=====
+B22-backslash-wrapper-name refuse
+f() { "$@"; }; \f claude -p --model sonnet hi
+=====
+B22b-backslash-func-prefix refuse
+g() { claude -p hi; }; ANTHROPIC_MODEL=sonnet \g
+=====
+B23-quoted-wrapper-name refuse
+f() { "$@"; }; 'f' claude -p --model sonnet hi
+=====
+B24-subshell-body refuse
+f() ( "$@" ); f claude -p --model sonnet hi
+=====
+B26-wrapper-chain refuse
+f() { "$@"; }; g() { f "$@"; }; g claude -p --model sonnet hi
+=====
+B27-wrapper-in-heredoc refuse
+bash <<'EOF'
+f() { "$@"; }; f claude -p --model sonnet hi
+EOF
+=====
+B27b-wrapper-in-bash-c refuse
+bash -c 'f() { "$@"; }; f claude -p --model sonnet hi'
+=====
+B28-wrapper-in-pipe refuse
+echo 'f() { "$@"; }; f claude -p --model sonnet hi' | bash
+=====
+B29-wrapper-in-eval refuse
+eval 'f() { "$@"; }; f claude -p --model sonnet hi'
+=====
+B31-printf-format refuse
+printf '%s=%s claude -p --model opus hi\n' HOME /tmp/x | bash
+=====
+B31b-echo-two-args refuse
+echo HOME=/tmp/x 'claude -p --model opus hi' | bash
+=====
+B31c-echo-e-tab refuse
+echo -e 'HOME=/tmp/x\tclaude -p --model opus hi' | bash
+=====
+B31d-printf-b refuse
+printf '%b\n' 'HOME=/tmp/x\x20claude -p --model opus hi' | bash
+=====
+B34-group-echo refuse
+{ echo 'HOME=/tmp/x claude -p --model opus hi'; } | bash
+=====
+B36-heredoc-dash refuse
+bash <<-EOF
+	HOME=/tmp/x claude -p --model opus hi
+	EOF
+=====
+B37-heredoc-backslash-continuation refuse
+bash <<EOF
+HOME=/tmp/x \\
+claude -p --model opus hi
+EOF
+=====
+B38-unquoted-heredoc-escaped-dollar refuse
+bash <<EOF
+m=sonnet; claude -p --model \$m hi
+EOF
+=====
+B39-heredoc-model-var-outer refuse
+m=sonnet; bash <<EOF
+claude -p --model $m hi
+EOF
+=====
+B40-redefined-wrapper refuse
+f() { "$@"; }; f() { HOME=/tmp/x "$@"; }; f claude -p --model opus hi
+=====
+B41-wrapper-defined-later-in-if refuse
+if true; then f() { HOME=/tmp/x "$@"; }; fi; f claude -p --model opus hi
+=====
+B42-posix-computed-readonly-cmdsubst refuse
+set -o posix; ANTHROPIC_MODEL=sonnet $(echo :); claude -p hi
+=====
+B43-posix-function-prefix-persist allow
+set -o posix; g() { :; }; ANTHROPIC_MODEL=sonnet g; claude -p hi
+=====
+B44-wrapper-exec-env refuse
+f() { "$@"; }; f exec env HOME=/tmp/x claude -p --model opus hi
+=====
+B45-herestring-double-quoted-literal refuse
+bash <<<"HOME=/tmp/x claude -p --model opus hi"
+=====
+B46-pipe-then-wrapper-in-script refuse
+printf 'g() { HOME=/tmp/x "$@"; }\ng claude -p --model opus hi\n' | bash
+=====
+B47-stdin-two-heredocs-same-body refuse
+bash <<EOF; bash <<EOF2
+echo hi
+EOF
+HOME=/tmp/x claude -p --model opus hi
+EOF2
+=====
+B48-sudo-bash-heredoc refuse
+sudo -n bash <<'EOF'
+HOME=/tmp/x claude -p --model opus hi
+EOF
+=====
+B49-bash-x-herestring refuse
+bash -x <<<'claude -p --model sonnet hi'
+=====
+B50-wrapper-name-with-dash refuse
+run-it() { "$@"; }; run-it claude -p --model sonnet hi
+=====
+B51-wrapper-name-claude refuse
+claude() { command claude --model sonnet "$@"; }; claude -p hi
+=====
+B52-wrapper-args-quoted refuse
+f() { "$@"; }; f "claude" -p --model sonnet hi
+=====
+B53-heredoc-to-wrapper-bash refuse
+f() { "$@"; }; f bash <<'EOF'
+HOME=/tmp/x claude -p --model opus hi
+EOF
+=====
+A01-log-tee-wrapper allow
+log() { "$@" 2>&1 | tee -a run.log; }; log claude -p --model opus hi
+=====
+A02-echo-run-wrapper allow
+run() { echo "+ $*" >&2; "$@"; }; run claude -p --model opus hi
+=====
+A03-opaque-wrapper-subst-claude-elsewhere any
+run() { echo "+ $*" >&2; "$@"; }; run cp "$src" dst; claude -p --model opus hi
+=====
+A04-opaque-wrapper-plain-claude-elsewhere any
+run() { echo "+ $*" >&2; "$@"; }; run make build; claude -p --model opus hi
+=====
+A05-retry-wrapper-subst any
+retry() { for i in 1 2 3; do "$@" && return; sleep 1; done; }; retry curl -s "$URL"; claude -p --model opus hi
+=====
+A06-log-printf-date allow
+log() { printf '%s %s\n' "$(date +%T)" "$*" >> x.log; }; log start; claude -p --model opus hi
+=====
+A07-log-echo-subst allow
+log() { echo "[$(date)] $*"; }; log "run $f"; claude -p --model opus hi
+=====
+A08-echo-pipe-bash-harmless allow
+echo 'echo hi' | bash; claude -p --model opus hi
+=====
+A09-heredoc-script-approved allow
+bash <<'EOF'
+set -e
+cd /tmp
+claude -p --model opus "summarize"
+EOF
+=====
+A10-heredoc-pwd-approved allow
+bash <<EOF
+cd $PWD && claude -p --model opus hi
+EOF
+=====
+A11-printf-pipe-claude allow
+printf '%s\n' "$PROMPT" | claude -p --model opus
+=====
+A12-cmdsubst-client-pipe-tee allow
+"$(command -v claude)" -p --model opus hi | tee out.txt
+=====
+A12b-cmdsubst-client-pipe-head allow
+$(command -v claude) -p --model opus hi 2>&1 | head -5
+=====
+A13-herestring-to-claude allow
+claude -p --model opus <<<"$prompt"
+=====
+A14-heredoc-prompt-mentions-home allow
+claude -p --model opus <<'EOF'
+Explain why HOME=/tmp/x claude breaks things
+EOF
+=====
+A15-heredoc-harmless-then-claude allow
+bash <<'EOF'
+dnf list installed jq
+EOF
+claude -p --model opus hi
+=====
+A16-ssh-bash-s allow
+ssh host 'bash -s' <<'EOF'
+uptime
+EOF
+claude -p --model opus hi
+=====
+A17-loop-cmdsubst any
+for f in *.md; do claude -p --model opus "$(cat "$f")"; done
+=====
+A18-cmdsubst-bash-c allow
+x=$(printf '%s' "$a" | bash -c 'cat'); claude -p --model opus hi
+=====
+A19-var-client allow
+cmd=claude; $cmd -p --model opus hi
+=====
+A20-timeout-tee allow
+timeout 600 claude -p --model opus hi 2>&1 | tee out
+=====
+A21-timeout-wrapper allow
+t() { timeout 600 "$@"; }; t claude -p --model opus hi
+=====
+A22-quiet-wrapper allow
+q() { "$@" >/dev/null 2>&1; }; q claude -p --model opus hi
+=====
+A23-transparent-cmdsubst-arg any
+f() { "$@"; }; f claude -p --model opus "$(cat prompt.txt)"
+=====
+A24-die-helper allow
+die() { echo "$*" >&2; exit 1; }; [ -f x ] || die "no x for claude"; claude -p --model opus hi
+=====
+A25-cat-heredoc-to-file allow
+cat <<'EOF' > s.sh
+HOME=/tmp/x claude -p --model sonnet
+EOF
+chmod +x s.sh
+=====
+A26-transparent-echo-subst allow
+wrap() { "$@"; }; wrap echo "claude $x"
+=====
+A27-capture-wrapper allow
+run() { local out; out=$("$@" 2>&1) || echo "$out"; }; run claude -p --model opus hi
+=====
+A28-opaque-wrapper-path-claude allow
+run() { echo "+ $*"; "$@"; }; run ls /tmp/claude
+=====
+A29-opaque-wrapper-no-claude allow
+run() { echo "+ $*"; "$@"; }; run graft test ./...
+=====
+A30-opaque-wrapper-subst-no-claude allow
+run() { echo "+ $*"; "$@"; }; run cp "$a" "$b"
+=====
+A31-opaque-wrapper-subst-claude-dir allow
+run() { echo "+ $*"; "$@"; }; run cat "$HOME/.claude/logs/chooks.log"
+=====
+A32-sudo-wrapper allow
+as_root() { sudo "$@"; }; as_root dnf install -y jq; claude -p --model opus hi
+=====
+A33-pipe-bash-cmdsubst-text allow
+echo "cd $dir && make" | bash; claude -p --model opus hi
+=====
+A34-pipe-bash-claude-cmdsubst-text allow
+echo "cd $dir && claude -p --model opus hi" | bash
+=====
+A35-git-log-format-cl allow
+git log -1 --format=%cl; claude -p --model opus hi
+=====
+A36-heredoc-to-python allow
+python3 <<'EOF'
+import subprocess; subprocess.run(["claude","-p","--model","opus","hi"])
+EOF
+=====
+A37-computed-true-prefix allow
+c=true; FOO=1 $c; claude -p --model opus hi
+=====
+A38-function-prefix-other-var allow
+g() { echo hi; }; LANG=C g; claude -p --model opus hi
+=====
+A39-mapfile-procsubst allow
+mapfile -t xs < <(ls); claude -p --model opus hi
+=====
+A40-heredoc-bash-unquoted-subst any
+bash <<EOF
+claude -p --model opus "$(cat prompt.txt)"
+EOF
+=====
+A41-sh-c-then-claude allow
+sh -c 'echo hi' && claude -p --model opus hi
+=====
+A42-xargs-claude any
+ls *.md | xargs -I{} claude -p --model opus "review {}"
+=====
+A43-wrapper-with-timer allow
+timed() { local s=$SECONDS; "$@"; echo "took $((SECONDS-s))s"; }; timed claude -p --model opus hi
+=====
+A44-wrapper-set-x allow
+trace() { set -x; "$@"; set +x; }; trace claude -p --model opus hi
+=====
+A45-transparent-wrapper-two-calls allow
+f() { "$@"; }; f claude -p --model opus a; f claude -p --model opus b
+=====
+A46-wrapper-cd any
+indir() { (cd "$1" && shift && "$@"); }; indir /tmp ls; claude -p --model opus hi
+=====
+A47-printf-pipe-bash-approved allow
+printf '%s\n' 'cd /tmp' 'claude -p --model opus hi' | bash
+=====
+A48-ssh-heredoc-claude allow
+ssh host bash <<'EOF'
+claude -p --model opus hi
+EOF
+=====
+A49-function-prefix-model-approved allow
+g() { claude -p hi; }; ANTHROPIC_MODEL=opus g
+=====
+A50-graft-wrapper-claude allow
+gx() { graft exec --heavy -- "$@"; }; gx claude -p --model opus hi
+=====
+C01-subshell-echo-pipe refuse
+(echo 'HOME=/tmp/x claude -p --model opus hi') | bash
+=====
+C02-backslash-bash-herestring refuse
+\bash <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+C03-command-bash-herestring refuse
+command bash <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+C04-eval-defined-wrapper refuse
+eval 'f() { "$@"; }'; f claude -p --model sonnet hi
+=====
+C05-source-procsubst-wrapper refuse
+. <(echo 'f() { "$@"; }'); f claude -p --model sonnet hi
+=====
+C06-time-wrapper refuse
+f() { "$@"; }; time f claude -p --model sonnet hi
+=====
+C07-subshell-wrapper refuse
+f() { "$@"; }; ( f claude -p --model sonnet hi )
+=====
+C08-ansi-c-arg refuse
+f() { "$@"; }; f $'claude' -p --model sonnet hi
+=====
+C09-pipe-tee-bash refuse
+echo 'HOME=/tmp/x claude -p --model opus hi' | tee /dev/null | bash
+=====
+C10-sh-herestring refuse
+sh <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+C11-wrapper-of-bash-c refuse
+f() { "$@"; }; f bash -c 'HOME=/tmp/x claude -p --model opus hi'
+=====
+C12-wrapper-heredoc-in-body refuse
+f() { bash <<EOF
+HOME=/tmp/x $1 -p --model opus hi
+EOF
+}; f claude
+=====
+C13-export-model-then-wrapper refuse
+f() { "$@"; }; export ANTHROPIC_MODEL=sonnet; f claude -p hi
+=====
+C14-unset-f-redefine refuse
+f() { "$@"; }; unset -f f; f() { HOME=/tmp/x "$@"; }; f claude -p --model opus hi
+=====
+D01-opaque-subst-claude-word-only allow
+run() { echo "+ $*"; "$@"; }; run cp "$a" b; echo "see claude docs"
+=====
+D02-opaque-subst-after-claude allow
+run() { echo "+ $*"; "$@"; }; claude -p --model opus hi > out.md; run cp out.md "$dest"
+=====
+D03-opaque-commit-msg-claude allow
+run() { echo "+ $*"; "$@"; }; run git commit -m "fix claude hook"
+=====
+D04-opaque-plain-no-claude-in-call allow
+log() { "$@" 2>&1 | tee -a run.log; }; log make; git log --grep claude
+=====
+D05-opaque-rg-claude allow
+run() { echo "+ $*"; "$@"; }; run rg -n claude notes
+=====
+D06-subshell-echo-model refuse
+(echo 'claude -p --model sonnet hi') | bash
+=====
+D07-group-echo-model refuse
+{ echo 'claude -p --model sonnet hi'; } | bash
+=====
+D08-procsubst-model refuse
+bash < <(echo 'claude -p --model sonnet hi')

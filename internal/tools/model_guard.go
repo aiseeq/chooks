@@ -269,8 +269,12 @@ func commandModelCandidates(ctx context.Context, input *core.ToolInput, logger c
 	settingsAt := func(cwd string, includeProject bool) []modelCandidate {
 		return settingsForCWD(ctx, cwd, homes, configs, logger, includeProject)
 	}
-	files := modelFiles{settings: readSettings, agent: agentModels, envValues: clientWordValues(input.Command, request, logger), tempDirs: clientTempDirs(request)}
-	candidates := bashModelCandidatesAt(input.Command, input.CWD, home, cwdCandidates, homes, configs, files, settingsAt, func(name, cwd string, extra []string) []modelCandidate {
+	// значения слов клиента — по команде с раскрытыми функциями: вызов
+	// функции `log claude … "$P"` иначе считается командой, что может
+	// переписать P
+	inlined, functionUnknown := inlineShellFunctions(input.Command, logger)
+	files := modelFiles{settings: readSettings, agent: agentModels, envValues: clientWordValues(inlined, request, logger), tempDirs: clientTempDirs(request)}
+	candidates := inlinedModelCandidatesAt(inlined, functionUnknown, input.CWD, home, cwdCandidates, homes, configs, files, settingsAt, func(name, cwd string, extra []string) []modelCandidate {
 		var found []modelCandidate
 		for _, commandHome := range homes.paths {
 			agentExtra := append([]string(nil), extra...)
@@ -1294,17 +1298,29 @@ func usableDirectory(path string, logger core.Logger) bool {
 // (--model, -m, присваивание переменной модели). readSettings возвращает все
 // прочитанные варианты файла --settings.
 func bashModelCandidatesAt(command, initialCWD, home string, cwdCandidates []string, homes, configs pathSet, files modelFiles, settingsAt func(string, bool) []modelCandidate, agentAt func(string, string, []string) []modelCandidate, logger core.Logger) []modelCandidate {
+	// `f() { "$@"; }; f claude …` исполняет `claude …`: команда с телами
+	// функций на месте вызовов судится дальше вместо исходной
+	inlined, functionUnknown := inlineShellFunctions(command, logger)
+	return inlinedModelCandidatesAt(inlined, functionUnknown, initialCWD, home, cwdCandidates, homes, configs, files, settingsAt, agentAt, logger)
+}
+
+// inlinedModelCandidatesAt — bashModelCandidatesAt для команды, где функции
+// уже раскрыты (inlineShellFunctions); functionUnknown — почему вызов
+// функции не раскрыт
+func inlinedModelCandidatesAt(command, functionUnknown, initialCWD, home string, cwdCandidates []string, homes, configs pathSet, files modelFiles, settingsAt func(string, bool) []modelCandidate, agentAt func(string, string, []string) []modelCandidate, logger core.Logger) []modelCandidate {
 	calls, err := shellcmd.Calls(command)
 	if calls == nil && err != nil {
-		if blanked, changed := blankLiteralSubscripts(command); changed {
-			if _, blankErr := shellcmd.Calls(blanked); blankErr == nil {
-				return bashModelCandidatesAt(blanked, initialCWD, home, cwdCandidates, homes, configs, files, settingsAt, agentAt, logger)
-			}
+		blanked, unknown, reparsed := reinlinedBlankedSubscripts(command, functionUnknown, logger)
+		if reparsed {
+			return inlinedModelCandidatesAt(blanked, unknown, initialCWD, home, cwdCandidates, homes, configs, files, settingsAt, agentAt, logger)
 		}
 		logger.Warn("model_guard: shellcmd не разобрал команду, модели ищутся в тексте", "error", err)
 		return append(textModelCandidates(command), unparsedClientCandidates(command)...)
 	}
 	var found []modelCandidate
+	if functionUnknown != "" {
+		found = append(found, clientOptionCandidate("окружение не разобрано: вызов функции со словами claude или оболочки (или с префиксом окружения) не раскрыт — "+functionUnknown+"; вызови claude напрямую или обёрткой вида f() { \"$@\"; }"))
+	}
 	claude := false
 	cwd := initialCWD
 	for i := range calls {
@@ -1350,17 +1366,8 @@ func bashModelCandidatesAt(command, initialCWD, home string, cwdCandidates []str
 		found = append(found, clientOptionCandidate("окружение клиента claude задано через вычисляемое имя или обёртку: HOME и CLAUDE_CONFIG_DIR могут изменить настройки и хуки; укажи имена переменных литералами, убери присваивания HOME, его снятие через env -u, CLAUDE_CONFIG_DIR и переменные вроде CLAUDE_CODE_SIMPLE, затем вызови claude напрямую"))
 	}
 	if err != nil {
-		// вызовы найдены не все: вложенный скрипт, который akit не разобрал
-		// (fish вне простого подмножества: and, set -x, подстановка), отдаёт
-		// только вызов оболочки — модели ищутся в тексте этого скрипта (set
-		// -x в fish -c не задаёт модель claude за ним), без него — команды
-		text := command
-		if nested, ok := errors.AsType[*shellcmd.NestedError](err); ok {
-			text = nested.Script
-		}
 		logger.Warn("model_guard: shellcmd разобрал команду не целиком, модели ищутся и в тексте", "error", err)
-		found = append(found, textModelCandidates(text)...)
-		found = append(found, unparsedClientCandidates(text)...)
+		found = append(found, partlyParsedCandidates(command, err)...)
 	}
 	if whichClaudeSubstitution.MatchString(command) {
 		// модели в тексте, где $(which claude) стоит вместо claude: и в
@@ -1368,7 +1375,53 @@ func bashModelCandidatesAt(command, initialCWD, home string, cwdCandidates []str
 		// который судит сам вызов)
 		found = append(found, textModelCandidates(whichClaudeSubstitution.ReplaceAllString(command, "claude"))...)
 	}
-	return found
+	// скрипт на stdin оболочки — после всех cd команды; вызовы claude в нём
+	// shellcmd отдал и циклу выше: повтор причины снимается
+	stdinFound, stdinErr := stdinScriptCandidates(command, calls, func(script string) []modelCandidate {
+		return bashModelCandidatesAt(script, cwd, home, []string{cwd}, homes, configs, files, settingsAt, agentAt, logger)
+	})
+	if stdinErr != nil {
+		// команду, которую mvdan/sh не разобрал, а shellcmd разобрал, судят
+		// вызовы shellcmd выше
+		logger.Warn("model_guard: скрипт на stdin оболочки не судится", "error", stdinErr)
+		return found
+	}
+	return append(found, withoutRepeats(stdinFound, found)...)
+}
+
+// partlyParsedCandidates — вызовы найдены не все (err от shellcmd):
+// вложенный скрипт, который akit не разобрал (fish вне простого
+// подмножества: and, set -x, подстановка), отдаёт только вызов оболочки —
+// модели ищутся в тексте этого скрипта (set -x в fish -c не задаёт модель
+// claude за ним), без него — в тексте команды
+func partlyParsedCandidates(command string, err error) []modelCandidate {
+	text := command
+	if nested, ok := errors.AsType[*shellcmd.NestedError](err); ok {
+		text = nested.Script
+	}
+	return append(textModelCandidates(text), unparsedClientCandidates(text)...)
+}
+
+// reinlinedBlankedSubscripts — команда, которую shellcmd не разобрал из-за
+// ключа ассоциативного массива с `:` или `#`: текст с затёртыми ключами
+// (blankLiteralSubscripts) и раскрытыми заново функциями — mvdan не
+// разобрал исходный текст и функции не раскрыл; unknown — причина
+// нераскрытого вызова (иначе прежняя functionUnknown); false — затирание не
+// помогло
+func reinlinedBlankedSubscripts(command, functionUnknown string, logger core.Logger) (string, string, bool) {
+	blanked, changed := blankLiteralSubscripts(command)
+	if !changed {
+		return "", "", false
+	}
+	if _, err := shellcmd.Calls(blanked); err != nil {
+		logger.Warn("model_guard: shellcmd не разобрал и команду с затёртыми ключами массивов", "error", err)
+		return "", "", false
+	}
+	reinlined, unknown := inlineShellFunctions(blanked, logger)
+	if unknown == "" {
+		unknown = functionUnknown
+	}
+	return reinlined, unknown, true
 }
 
 func nestedShellModelCandidates(command string, call *shellcmd.Call, cwd, home string, homes, configs pathSet, files modelFiles, settingsAt func(string, bool) []modelCandidate, agentAt func(string, string, []string) []modelCandidate, logger core.Logger) ([]modelCandidate, error) {
@@ -2157,6 +2210,32 @@ var posixSpecialBuiltins = map[string]bool{
 	"times": true, "trap": true, "unset": true,
 }
 
+// specialBuiltinCall — вызов может быть специальной встроенной POSIX: имя
+// литералом из posixSpecialBuiltins или вычисляемое (`c=:; A=x $c`: bash
+// решает, встроенная ли это, после подстановки), если shellcmd не назвал
+// его другой командой или клиентом модели ($(type -P codex)). Вызов с
+// именем из переменной shellcmd отдаёт без смещения — он узнаётся по
+// тексту слов (Raw); несколько таких с разными именами или без имени —
+// может быть встроенной
+func specialBuiltinCall(script string, n *syntax.CallExpr, calls []shellcmd.Call, logger core.Logger) bool {
+	if name, ok := literalValue(n.Args[0]); ok {
+		// `\readonly A`: literalValue оставляет обратную косую черту
+		// буквы, имени встроенной она не меняет
+		return posixSpecialBuiltins[strings.ReplaceAll(name, `\`, "")]
+	}
+	if computedClient(script, n.Args[0], logger) != "" {
+		return false
+	}
+	named := false
+	for _, c := range matchingCalls(script, n, calls) {
+		if c.Name == "" || strings.ContainsAny(c.Name, "$`") || posixSpecialBuiltins[c.Name] {
+			return true
+		}
+		named = true
+	}
+	return !named
+}
+
 // envModelCandidates — модели из присваиваний переменных modelEnvNames, что
 // действуют на claude: префиксом вызова, за которым (и за обёртками вроде
 // timeout) claude или оболочка, присваиванием env перед claude,
@@ -2194,10 +2273,9 @@ func envModelCandidates(script string, calls []shellcmd.Call, logger core.Logger
 				// A=x :, A=x set -e, A=x exec 3>f — префикс специальной
 				// встроенной в posix остаётся в оболочке и доходит до claude
 				// за ней; `A=x exec claude` цепочка callEnvModels уже нашла.
-				//
-				// `\readonly A`: literalValue оставляет обратную косую черту
-				// буквы, имени встроенной она не меняет
-				if name, ok := literalValue(n.Args[0]); ok && posixSpecialBuiltins[strings.ReplaceAll(name, `\`, "")] && len(callFound) == 0 {
+				// Префикс вызова функции здесь не судится: тело функции
+				// стоит на месте вызова (inlineShellFunctions)
+				if specialBuiltinCall(script, n, calls, logger) && len(callFound) == 0 {
 					found = append(found, assignedModels(script, n.Assigns)...)
 				}
 			} else {
@@ -2208,9 +2286,8 @@ func envModelCandidates(script string, calls []shellcmd.Call, logger core.Logger
 		}
 		return true
 	})
-	// тело here-doc, в котором shellcmd нашёл claude, исполняет оболочка;
-	// снятая обёртка несёт те же перенаправления — тело читается один раз
-	found = append(found, hereDocEnvCandidates(calls, logger)...)
+	// скрипт на stdin оболочки (here-doc, echo | bash) судит целиком
+	// bashModelCandidatesAt (stdinScriptCandidates)
 	// `script` не относится к оболочкам shellcmd и его командная строка
 	// не попадает в callEnvModels; разбираем её здесь.
 	for i := range calls {
@@ -2222,56 +2299,6 @@ func envModelCandidates(script string, calls []shellcmd.Call, logger core.Logger
 		}
 	}
 	return found
-}
-
-func hereDocEnvCandidates(calls []shellcmd.Call, logger core.Logger) []modelCandidate {
-	shellOffsets := make([]int, 0, len(calls))
-	for i := range calls {
-		call := &calls[i]
-		if isShellName(call.Name) || slices.ContainsFunc(call.Via, isShellName) {
-			shellOffsets = append(shellOffsets, call.Offset)
-		}
-	}
-	slices.Sort(shellOffsets)
-	bodies := map[int]bool{}
-	var found []modelCandidate
-	for i := range calls {
-		c := &calls[i]
-		for _, r := range c.Redirs {
-			if r.BodyStart < 0 || bodies[r.BodyStart] {
-				continue
-			}
-			if !isShellName(c.Name) && !shellInputInRange(shellOffsets, r.BodyStart, r.BodyEnd) {
-				continue
-			}
-			foundClient := hereDocHasClaudeClient(r.Body, logger)
-			if !foundClient {
-				continue
-			}
-			bodies[r.BodyStart] = true
-			found = append(found, nestedEnvModels(r.Body, logger)...)
-		}
-	}
-	return found
-}
-
-func shellInputInRange(offsets []int, start, end int) bool {
-	i, _ := slices.BinarySearch(offsets, start)
-	return i < len(offsets) && offsets[i] < end
-}
-
-func hereDocHasClaudeClient(body string, logger core.Logger) bool {
-	calls, err := shellcmd.Calls(body)
-	if err != nil {
-		logger.Warn("model_guard: shellcmd не разобрал тело here-doc", "error", err)
-		return false
-	}
-	for i := range calls {
-		if claudeClientCall(&calls[i], body, logger) {
-			return true
-		}
-	}
-	return false
 }
 
 func shellCommandStrings(args []string) []string {

@@ -132,7 +132,7 @@ func TestModelGuardWordValuesSecondReview(t *testing.T) {
 		{"dynamic command before", `G=git; $G status; claude -p --model opus hi; ls $HOME`, true, ""},
 		{"unknown command before", `$CHOOKS_UNKNOWN status; claude -p --model opus hi`, false, "окружение"},
 		{"trap before", `trap 'export HOME=/tmp' DEBUG; claude -p --model opus hi`, false, "окружение"},
-		{"git function", `G=git; git() { export HOME=/tmp; }; $G status; claude -p --model opus hi`, false, "окружение"},
+		{"git function", `G=git; git() { export HOME=/tmp; }; $G status; claude -p --model opus hi`, false, "переменная HOME"},
 		{"export after client", `claude -p --model opus hi | grep -e foo; export N$X=1`, false, "окружение"},
 		{"mention after export", `claude -p --model opus hi; export N$X=1; echo claude`, false, "окружение"},
 		{"read home after client", `claude -p --model opus hi; read -r HOME <<< /tmp`, false, "HOME"},

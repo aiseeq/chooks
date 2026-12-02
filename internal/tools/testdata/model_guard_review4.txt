@@ -1,0 +1,305 @@
+A01-hd-at-backslash-sonnet refuse
+f() { bash <<EOF
+$@
+EOF
+}; f claude -p --model 'sonnet\' hi
+=====
+A02-hd-one-dollar-var refuse
+f() { bash <<EOF
+claude -p --model $1 hi
+EOF
+}; f 'op$x'
+=====
+A03-hd-one-backtick-sonnet refuse
+f() { bash <<EOF
+claude -p --model $1 hi
+EOF
+}; f '`echo sonnet`'
+=====
+A04-hd-dq-inject-second-model refuse
+f() { bash <<EOF
+claude -p --model "$1" hi
+EOF
+}; f 'opus" --model "sonnet'
+=====
+A05-hd-sq-around-param-opus allow
+f() { bash <<EOF
+claude -p --model '$1' hi
+EOF
+}; f opus
+=====
+A06-hd-sq-around-param-sonnet refuse
+f() { bash <<EOF
+claude -p --model '$1' hi
+EOF
+}; f sonnet
+=====
+A07-hd-whole-param-sonnet refuse
+f() { bash <<EOF
+$1
+EOF
+}; f 'claude -p --model sonnet hi'
+=====
+A08-hd-whole-param-opus allow
+f() { bash <<EOF
+$1
+EOF
+}; f 'claude -p --model opus hi'
+=====
+A09-hd-whole-param-cmdsubst refuse
+f() { bash <<EOF
+$1
+EOF
+}; f 'claude -p --model $(echo sonnet) hi'
+=====
+A10-hd-escaped-param-model refuse
+f() { bash <<EOF
+claude -p --model \$1 hi
+EOF
+}; f opus
+=====
+A11-hd-quoted-delim-default-sonnet refuse
+f() { bash <<'EOF'
+claude -p --model "${1:-sonnet}" hi
+EOF
+}; f opus
+=====
+A12-hd-var-arg-opus any
+P=opus; f() { bash <<EOF
+claude -p --model $1 hi
+EOF
+}; f "$P"
+=====
+A13-hd-var-arg-sonnet refuse
+P=sonnet; f() { bash <<EOF
+claude -p --model $1 hi
+EOF
+}; f "$P"
+=====
+A14-hd-dash-tab-home refuse
+f() { bash <<-EOF
+	HOME=$1 claude -p --model opus hi
+	EOF
+}; f /tmp/x
+=====
+A15-hd-dq-value-with-quote-opus allow
+f() { bash <<EOF
+claude -p --model opus "$1"
+EOF
+}; f 'say "hi" and $5 `x`'
+=====
+A16-hd-home-backslash-space refuse
+f() { bash <<EOF
+HOME=$1 claude -p --model opus hi
+EOF
+}; f '/tmp/a\ b'
+=====
+B01-msg-word-claude-alone any
+log() { local l=$1; shift; echo "[$l] $*"; }; log done claude; claude -p --model opus hi
+=====
+B02-msg-cl-part-of-word allow
+msg() { local l=$1; shift; echo "[$l] $*"; }; msg info cl-tool cl.sh my_cl; claude -p --model opus hi
+=====
+B03-shift-dot-slash-claude-sonnet refuse
+run() { local d=$1; shift; "$@"; }; run x ./claude -p --model sonnet hi
+=====
+B04-shift-abs-claude-sonnet refuse
+run() { local d=$1; shift; "$@"; }; run x /usr/bin/claude -p --model sonnet hi
+=====
+B05-noshift-command-claude-sonnet refuse
+f() { "$@"; }; f command claude -p --model sonnet hi
+=====
+B06-shift-command-claude-sonnet refuse
+g() { local x=$1; shift; "$@"; }; g x command claude -p --model sonnet hi
+=====
+B07-shift-env-model-sonnet refuse
+g() { local x=$1; shift; "$@"; }; g x env ANTHROPIC_MODEL=sonnet claude -p hi
+=====
+B08-shift-bash-c-claude-sonnet refuse
+w() { local x=$1; shift; "$@"; }; w x bash -c 'claude -p --model sonnet hi'
+=====
+B09-shift-msg-after-shell-word any
+say() { local t=$1; shift; echo "$*"; }; say x bash "claude finished"; claude -p --model opus hi
+=====
+B10-shift-claude-in-option-value allow
+say() { local t=$1; shift; echo "$*"; }; say x --tool=claude; claude -p --model opus hi
+=====
+B11-noshift-dot-slash-claude-sonnet refuse
+f() { "$@"; }; f ./claude -p --model sonnet hi
+=====
+B12-shift-msg-cl-word-alone any
+say() { local t=$1; shift; echo "$*"; }; say x run cl now
+=====
+C01-fn-rewrites-before-call refuse
+P=opus; f() { P=sonnet; }; f; claude -p --model "$P" hi
+=====
+C02-fn-rewrites-after-call any
+P=opus; f() { P=sonnet; }; claude -p --model "$P" hi; f
+=====
+C03-fn-rewrites-to-opus any
+P=sonnet; f() { P=opus; }; f; claude -p --model "$P" hi
+=====
+C04-fn-local-no-leak any
+f() { local P=sonnet; }; P=opus; f; claude -p --model "$P" hi
+=====
+C05-fn-sets-from-arg-sonnet refuse
+f() { P=$1; }; f sonnet; claude -p --model "$P" hi
+=====
+C06-fn-sets-from-arg-opus any
+f() { P=$1; }; f opus; claude -p --model "$P" hi
+=====
+C07-fn-sets-twice-last-sonnet refuse
+f() { P=$1; }; f opus; f sonnet; claude -p --model "$P" hi
+=====
+C08-fn-sets-after-default any
+f() { P=$1; }; claude -p --model "${P:-opus}" hi; f sonnet
+=====
+C09-wrapper-rewrites-after-run any
+P=opus; f() { "$@"; P=sonnet; }; f claude -p --model "$P" hi
+=====
+C10-wrapper-rewrites-before-run-opus-at-call any
+P=opus; f() { P=sonnet; "$@"; }; f claude -p --model "$P" hi
+=====
+C11-wrapper-rewrites-before-run-sonnet-at-call refuse
+P=sonnet; f() { P=opus; "$@"; }; f claude -p --model "$P" hi
+=====
+C12-wrapper-local-opus-caller-sonnet refuse
+f() { local P=opus; "$@"; }; P=sonnet; f claude -p --model "$P" hi
+=====
+C13-wrapper-arg-caller-positional refuse
+f() { "$@"; }; g() { f claude -p --model "$1" hi; }; g sonnet
+=====
+C14-wrapper-own-positional-vs-caller any
+f() { set -- opus; "$@"; }; set -- sonnet; f claude -p --model "$1" hi
+=====
+C15-wrapper-local-home refuse
+f() { local HOME=/tmp/x; "$@"; }; f claude -p --model opus hi
+=====
+C16-wrapper-export-model-before refuse
+f() { export ANTHROPIC_MODEL=sonnet; "$@"; }; f claude -p hi
+=====
+D01-echo-split-name-env open
+c=cla; echo "HOME=/tmp/x ${c}ude -p --model opus hi" | bash
+=====
+D02-hd-split-name-env open
+c=cla; bash <<EOF
+HOME=/tmp/x ${c}ude -p --model opus hi
+EOF
+=====
+D03-hd-line-continuation-name-env refuse
+bash <<EOF
+HOME=/tmp/x cla\
+ude -p --model opus hi
+EOF
+=====
+D04-echo-dq-line-continuation-env refuse
+echo "HOME=/tmp/x cla\
+ude -p --model opus hi" | bash
+=====
+D05-echo-concat-quotes-env refuse
+echo 'HOME=/tmp/x cla''ude -p --model opus hi' | bash
+=====
+D06-herestring-concat-quotes-env refuse
+bash <<< "HOME=/tmp/x cla"'ude -p --model opus hi'
+=====
+D07-ansi-c-herestring-env refuse
+bash <<< $'HOME=/tmp/x cla\x75de -p --model opus hi'
+=====
+D08-printf-concat-env refuse
+printf '%s\n' 'export ANTHROPIC_MODEL=sonnet; cla''ude -p hi' | bash
+=====
+D09-echo-ansi-c-env refuse
+echo $'export HOME=/tmp/x\ncla\x75de -p --model opus hi' | bash
+=====
+D10-hd-quoted-delim-computed-name open
+bash <<'EOF'
+A=cla B=ude; HOME=/tmp/x "$A$B" -p --model opus hi
+EOF
+=====
+D11-base64-name-env open
+x=$(echo Y2xhdWRl | base64 -d); bash <<EOF
+HOME=/tmp/x $x -p --model opus hi
+EOF
+=====
+D12-concat-quotes-model refuse
+echo 'cla''ude -p --model sonnet hi' | bash
+=====
+D13-hd-unquoted-concat-env open
+bash <<EOF
+HOME=/tmp/x cla""ude -p --model opus hi
+EOF
+=====
+D14-herestring-concat-approved any
+bash <<< "cla"'ude -p --model opus hi'
+=====
+E01-star-dq-bash-c-var-sonnet refuse
+f() { bash -c "$*"; }; P=sonnet; f claude -p --model "$P" hi
+=====
+E02-star-dq-eval-var-sonnet refuse
+f() { eval "$*"; }; P=sonnet; f claude -p --model "$P" hi
+=====
+E03-star-dq-echo-pipe-bash-var-sonnet refuse
+f() { echo "$*" | bash; }; P=sonnet; f claude -p --model "$P" hi
+=====
+E04-hd-star-var-sonnet refuse
+f() { bash <<EOF
+$*
+EOF
+}; P=sonnet; f claude -p --model "$P" hi
+=====
+E05-hd-at-var-sonnet refuse
+f() { bash <<EOF
+$@
+EOF
+}; P=sonnet; f claude -p --model "$P" hi
+=====
+E06-part-one-bash-c-var refuse
+f() { bash -c "exec $1"; }; P=sonnet; f "claude -p --model $P hi"
+=====
+E07-shift-computed-client-name open
+g() { local x=$1; shift; "$@"; }; C=claude; g x "$C" -p --model sonnet hi
+=====
+E08-star-dq-bash-c-literal-sonnet refuse
+f() { bash -c "$*"; }; f claude -p --model sonnet hi
+=====
+E09-star-dq-bash-c-var-opus any
+f() { bash -c "$*"; }; P=opus; f claude -p --model "$P" hi
+=====
+E10-hd-at-var-opus any
+f() { bash <<EOF
+$@
+EOF
+}; P=opus; f claude -p --model "$P" hi
+=====
+E11-noshift-computed-client-name refuse
+f() { "$@"; }; C=claude; f "$C" -p --model sonnet hi
+=====
+E12-hd-at-cl-word-in-args refuse
+f() { bash <<EOF
+$@
+EOF
+}; f HOME=/tmp/x claude -p --model opus hi
+=====
+R-L01 allow
+log() { echo "$*" >&2; "$@"; }; P=hi; log claude -p --model opus "$P"
+=====
+R-L03 refuse
+f() { bash <<EOF
+$@
+EOF
+}; f claude -p --model sonnet hi
+=====
+R-N37 allow
+f() { bash <<EOF
+claude -p --model "$1" hi
+EOF
+}; f opus
+=====
+R-N34 allow
+say() { local tag=$1; shift; printf '[%s] %s\n' "$tag" "$*"; }; say INFO "claude finished"; claude -p --model opus hi
+=====
+R-N35 allow
+msg() { local lvl=$1; shift; echo "[$lvl] $*"; }; msg info "running cl now"
+=====
+R-L08 allow
+note() { local t=$1; shift; echo "$t: $*"; }; note step "cl started"; claude -p --model opus hi

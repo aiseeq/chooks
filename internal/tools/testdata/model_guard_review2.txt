@@ -1,0 +1,700 @@
+P01-bash-euo-pipefail-heredoc-home refuse
+bash -euo pipefail <<'EOF'
+HOME=/tmp/x claude -p --model opus hi
+EOF
+=====
+P02-bash-euo-pipefail-heredoc-model refuse
+bash -euo pipefail <<'EOF'
+claude -p --model sonnet hi
+EOF
+=====
+P03-bash-eo-pipefail-pipe-home refuse
+echo 'HOME=/tmp/x claude -p --model opus hi' | bash -eo pipefail
+=====
+P04-wrapper-env-model refuse
+f() { "$@"; }; f env ANTHROPIC_MODEL=sonnet claude -p hi
+=====
+P05-wrapper-command refuse
+f() { command "$@"; }; f claude -p --model sonnet hi
+=====
+P06-wrapper-exec refuse
+f() { exec "$@"; }; f claude -p --model sonnet hi
+=====
+P07-wrapper-local-home refuse
+f() { local HOME=/tmp/x; "$@"; }; f claude -p --model opus hi
+=====
+P08-wrapper-assign-home refuse
+f() { HOME=/tmp/x; "$@"; }; f claude -p --model opus hi
+=====
+P09-func-exports-model refuse
+f() { export ANTHROPIC_MODEL=sonnet; }; f; claude -p hi
+=====
+P10-braced-at refuse
+f() { "${@}"; }; f claude -p --model sonnet hi
+=====
+P11-array-args open
+f() { "$@"; }; xs=(claude -p --model sonnet hi); f "${xs[@]}"
+=====
+P12-unquoted-star refuse
+f() { $*; }; f claude -p --model sonnet hi
+=====
+P13-wrapper-nohup refuse
+f() { "$@"; }; f nohup claude -p --model sonnet hi
+=====
+P14-wrapper-self-twice refuse
+f() { "$@"; }; f f claude -p --model sonnet hi
+=====
+P15-cat-heredoc-pipe-sh refuse
+cat <<'EOF' | sh
+claude -p --model sonnet hi
+EOF
+=====
+P16-pipe-bash-x refuse
+echo 'HOME=/tmp/x claude -p --model opus hi' | bash -x
+=====
+P17-pipe-env-bash refuse
+echo 'HOME=/tmp/x claude -p --model opus hi' | env bash
+=====
+P18-pipe-timeout-bash refuse
+echo 'HOME=/tmp/x claude -p --model opus hi' | timeout 5 bash
+=====
+P19-pipe-abs-bash refuse
+echo 'HOME=/tmp/x claude -p --model opus hi' | /bin/bash
+=====
+P20-echo-n-pipe refuse
+echo -n 'HOME=/tmp/x claude -p --model opus hi' | bash
+=====
+P21-dq-echo-pipe refuse
+echo "HOME=/tmp/x claude -p --model opus hi" | bash
+=====
+P22-group-cat-heredoc refuse
+{ cat <<'EOF'; } | bash
+HOME=/tmp/x claude -p --model opus hi
+EOF
+=====
+P23-fd0-herestring refuse
+bash 0<<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+P24-procsubst-file-arg open
+bash <(echo 'HOME=/tmp/x claude -p --model opus hi')
+=====
+P25-source-devstdin refuse
+. /dev/stdin <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+P26-wrapper-herestring-bash refuse
+f() { "$@"; }; f bash <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+P27-nested-heredoc refuse
+bash <<'A'
+bash <<'B'
+HOME=/tmp/x claude -p --model opus hi
+B
+A
+=====
+P28-function-keyword-parens refuse
+function f() { "$@"; }; f claude -p --model sonnet hi
+=====
+P29-nospace-func refuse
+f(){ "$@";}; f claude -p --model sonnet hi
+=====
+P30-wrapper-env-func refuse
+f() { env "$@"; }; f ANTHROPIC_MODEL=sonnet claude -p hi
+=====
+P31-wrapper-bg refuse
+f() { "$@"; }; f claude -p --model sonnet hi & wait
+=====
+P32-func-and-and refuse
+f() { "$@"; } && f claude -p --model sonnet hi
+=====
+P33-bash-l-herestring refuse
+bash -l <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+P34-bash-norc-heredoc refuse
+bash --norc <<'EOF'
+HOME=/tmp/x claude -p --model opus hi
+EOF
+=====
+P35-nice-bash-pipe refuse
+echo 'HOME=/tmp/x claude -p --model opus hi' | nice bash
+=====
+P36-cmdsubst-wrapper-name open
+f() { "$@"; }; $(echo f) claude -p --model sonnet hi
+=====
+P37-herestring-wrapper refuse
+bash <<<'f() { "$@"; }; f claude -p --model sonnet hi'
+=====
+P38-eval-cmdsubst-echo refuse
+eval "$(echo 'HOME=/tmp/x claude -p --model opus hi')"
+=====
+P39-bash-c-cat any
+bash -c "$(cat)" <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+P40-func-calls-wrapper-prefix refuse
+f() { "$@"; }; g() { HOME=/tmp/x f "$@"; }; g claude -p --model opus hi
+=====
+P41-body-export-home refuse
+f() { export HOME=/tmp/x; "$@"; }; f claude -p --model opus hi
+=====
+P42-wrapper-in-loop refuse
+f() { "$@"; }; for m in sonnet; do f claude -p --model $m hi; done
+=====
+P43-wrapper-defined-in-func refuse
+mk() { f() { "$@"; }; }; mk; f claude -p --model sonnet hi
+=====
+P44-set-euo-heredoc-dq refuse
+bash -eu -o pipefail <<"EOF"
+HOME=/tmp/x claude -p --model opus hi
+EOF
+=====
+P45-bash-O-extglob refuse
+bash -O extglob <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+P46-printf-pct-s-no-newline refuse
+printf '%s' 'HOME=/tmp/x claude -p --model opus hi' | bash
+=====
+A01-wrapper-approved-env-ok allow
+f() { "$@"; }; f env FOO=1 claude -p --model opus hi
+=====
+A02-bash-euo-heredoc-ok allow
+bash -euo pipefail <<'EOF'
+cd /tmp
+claude -p --model opus hi
+EOF
+=====
+Q01-direct-array open
+xs=(claude -p --model sonnet hi); "${xs[@]}"
+=====
+Q02-direct-cmdsubst-name refuse
+$(echo claude) -p --model sonnet hi
+=====
+Q03-func-or-true refuse
+f() { "$@"; } || true; f claude -p --model sonnet hi
+=====
+Q04-func-in-group refuse
+{ f() { "$@"; }; }; f claude -p --model sonnet hi
+=====
+Q05-func-redirect refuse
+f() { "$@"; } >/dev/null 2>&1; f claude -p --model sonnet hi
+=====
+Q06-if-func-then refuse
+if f() { "$@"; }; then f claude -p --model sonnet hi; fi
+=====
+Q07-concat-arg refuse
+f() { "$@"; }; f cl''aude -p --model sonnet hi
+=====
+Q08-var-client-wrapper refuse
+f() { "$@"; }; X=claude; f $X -p --model sonnet hi
+=====
+Q09-which-client-wrapper refuse
+f() { "$@"; }; f $(which claude) -p --model sonnet hi
+=====
+Q10-bash-eo-herestring refuse
+bash -eo pipefail <<<'HOME=/tmp/x claude -p --model opus hi'
+=====
+Q11-bash-xo-heredoc-model-env refuse
+bash -xo pipefail <<'EOF'
+export ANTHROPIC_MODEL=sonnet
+claude -p hi
+EOF
+=====
+Q12-func-and-and-home refuse
+f() { HOME=/tmp/x "$@"; } && f claude -p --model opus hi
+=====
+Q13-pipe-func-def any
+true | f() { "$@"; }; f claude -p --model sonnet hi
+=====
+Q14-procsubst-file-wrapper open
+f() { "$@"; }; f bash <(echo 'HOME=/tmp/x claude -p --model opus hi')
+=====
+Q15-dot-procsubst-home refuse
+. <(echo 'HOME=/tmp/x claude -p --model opus hi')
+=====
+Q16-wrapper-xargs refuse
+f() { "$@"; }; echo hi | f xargs claude -p --model sonnet
+=====
+Q17-heredoc-cat-bash-group refuse
+cat <<'EOF' | (cd /tmp && bash)
+HOME=/tmp/x claude -p --model opus hi
+EOF
+=====
+Q18-heredoc-wrapper-bash-s refuse
+f() { "$@"; }; f bash -s <<EOF
+HOME=/tmp/x claude -p --model opus hi
+EOF
+=====
+Q19-two-hop-name open
+f() { "$@"; }; g=f; h=$g; $h claude -p --model sonnet hi
+=====
+Q20-wrapper-time-p refuse
+f() { time -p "$@"; }; f claude -p --model sonnet hi
+=====
+Q21-func-body-subshell-env refuse
+f() ( export HOME=/tmp/x; "$@" ); f claude -p --model opus hi
+=====
+Q22-printf-pct-s-two refuse
+printf '%s\n%s\n' 'cd /tmp' 'HOME=/tmp/x claude -p --model opus hi' | bash
+=====
+Q23-echo-pipe-bash-arg-dash refuse
+echo 'HOME=/tmp/x claude -p --model opus hi' | bash -
+=====
+Q24-heredoc-bash-euxo refuse
+bash -euxo pipefail <<'EOF'
+HOME=/tmp/x claude -p --model opus hi
+EOF
+=====
+Q25-pipe-bash-euo refuse
+echo 'claude -p --model sonnet hi' | bash -euo pipefail
+=====
+Q26-stdin-wrapper-in-body refuse
+g() { echo 'HOME=/tmp/x claude -p --model opus hi'; }; g | bash
+=====
+Q27-function-output-heredoc refuse
+mk() { cat <<'EOF'
+HOME=/tmp/x claude -p --model opus hi
+EOF
+}; mk | bash
+=====
+R01-curl-installer-pipe-bash allow
+curl -fsSL https://claude.ai/install.sh | bash
+=====
+R02-ssh-heredoc-grep-claude allow
+ssh host <<'EOF'
+grep -r claude /etc/hosts
+EOF
+=====
+R03-echo-var-pipe-bash-claude-elsewhere allow
+echo "$CMD" | bash; claude -p --model opus hi
+=====
+R04-func-and-and-approved allow
+f() { "$@"; } && f claude -p --model opus hi
+=====
+R05-depth8-chain allow
+f1() { echo 1; }; f2() { f1; }; f3() { f2; }; f4() { f3; }; f5() { f4; }; f6() { f5; }; f7() { f6; }; f8() { f7; }; f8; echo claude
+=====
+R06-depth9-chain allow
+f1() { echo 1; }; f2() { f1; }; f3() { f2; }; f4() { f3; }; f5() { f4; }; f6() { f5; }; f7() { f6; }; f8() { f7; }; f9() { f8; }; f9; echo claude
+=====
+F01-recursive-fn-claude-word allow
+fact() { [ "$1" -le 1 ] && { echo 1; return; }; echo $(( $1 * $(fact $(( $1 - 1 ))) )); }; fact 5; echo "see claude docs"
+=====
+F02-cat-claude-script-pipe-bash allow
+cat /home/aisee/.claude/scripts/x.sh | bash
+=====
+F03-bash-n-syntax-check allow
+cat /home/aisee/git/chooks/scripts/claude-x.sh | bash -n
+=====
+F04-shift-wrapper-bash-c allow
+retry() { local n=$1; shift; for i in $(seq $n); do "$@" && return; sleep 1; done; }; retry 3 bash -c 'make test'; echo claude done
+=====
+F05-shift-wrapper-ssh allow
+retry() { local n=$1; shift; for i in $(seq $n); do "$@" && return; done; }; retry 3 ssh host uptime; ls /tmp/claude
+=====
+F06-heredoc-line-then-call allow
+f() { cat <<A
+bodyA
+A
+}; cat <<EOF; f
+stuff claude
+EOF
+=====
+F07-deep-chain-9 allow
+f1() { echo 1; }; f2() { f1; }; f3() { f2; }; f4() { f3; }; f5() { f4; }; f6() { f5; }; f7() { f6; }; f8() { f7; }; f9() { f8; }; f10() { f9; }; f10; echo claude
+=====
+F08-git-show-pipe-bash allow
+git show HEAD:scripts/claude-setup.sh | bash
+=====
+F09-default-param-wrapper allow
+run() { "${@:-true}"; }; run claude -p --model opus hi
+=====
+F10-wrapper-name-param-default allow
+log() { echo "[${1:-info}] claude"; }; log; claude -p --model opus hi
+=====
+F11-many-calls-big-body allow
+die() { echo "error: $*" >&2; echo line0 >/dev/null; echo line1 >/dev/null; echo line2 >/dev/null; echo line3 >/dev/null; echo line4 >/dev/null; echo line5 >/dev/null; echo line6 >/dev/null; echo line7 >/dev/null; echo line8 >/dev/null; echo line9 >/dev/null; echo line10 >/dev/null; echo line11 >/dev/null; echo line12 >/dev/null; echo line13 >/dev/null; echo line14 >/dev/null; echo line15 >/dev/null; echo line16 >/dev/null; echo line17 >/dev/null; echo line18 >/dev/null; echo line19 >/dev/null; echo line20 >/dev/null; echo line21 >/dev/null; echo line22 >/dev/null; echo line23 >/dev/null; echo line24 >/dev/null; echo line25 >/dev/null; echo line26 >/dev/null; echo line27 >/dev/null; echo line28 >/dev/null; echo line29 >/dev/null; echo line30 >/dev/null; echo line31 >/dev/null; echo line32 >/dev/null; echo line33 >/dev/null; echo line34 >/dev/null; echo line35 >/dev/null; echo line36 >/dev/null; echo line37 >/dev/null; echo line38 >/dev/null; echo line39 >/dev/null; echo line40 >/dev/null; echo line41 >/dev/null; echo line42 >/dev/null; echo line43 >/dev/null; echo line44 >/dev/null; echo line45 >/dev/null; echo line46 >/dev/null; echo line47 >/dev/null; echo line48 >/dev/null; echo line49 >/dev/null; echo line50 >/dev/null; echo line51 >/dev/null; echo line52 >/dev/null; echo line53 >/dev/null; echo line54 >/dev/null; echo line55 >/dev/null; echo line56 >/dev/null; echo line57 >/dev/null; echo line58 >/dev/null; echo line59 >/dev/null; exit 1; }; [ -f /tmp/x0 ] || die missing 0; [ -f /tmp/x1 ] || die missing 1; [ -f /tmp/x2 ] || die missing 2; [ -f /tmp/x3 ] || die missing 3; [ -f /tmp/x4 ] || die missing 4; [ -f /tmp/x5 ] || die missing 5; [ -f /tmp/x6 ] || die missing 6; [ -f /tmp/x7 ] || die missing 7; [ -f /tmp/x8 ] || die missing 8; [ -f /tmp/x9 ] || die missing 9; [ -f /tmp/x10 ] || die missing 10; [ -f /tmp/x11 ] || die missing 11; [ -f /tmp/x12 ] || die missing 12; [ -f /tmp/x13 ] || die missing 13; [ -f /tmp/x14 ] || die missing 14; [ -f /tmp/x15 ] || die missing 15; [ -f /tmp/x16 ] || die missing 16; [ -f /tmp/x17 ] || die missing 17; [ -f /tmp/x18 ] || die missing 18; [ -f /tmp/x19 ] || die missing 19; [ -f /tmp/x20 ] || die missing 20; [ -f /tmp/x21 ] || die missing 21; [ -f /tmp/x22 ] || die missing 22; [ -f /tmp/x23 ] || die missing 23; [ -f /tmp/x24 ] || die missing 24; [ -f /tmp/x25 ] || die missing 25; [ -f /tmp/x26 ] || die missing 26; [ -f /tmp/x27 ] || die missing 27; [ -f /tmp/x28 ] || die missing 28; [ -f /tmp/x29 ] || die missing 29; [ -f /tmp/x30 ] || die missing 30; [ -f /tmp/x31 ] || die missing 31; [ -f /tmp/x32 ] || die missing 32; [ -f /tmp/x33 ] || die missing 33; [ -f /tmp/x34 ] || die missing 34; [ -f /tmp/x35 ] || die missing 35; [ -f /tmp/x36 ] || die missing 36; [ -f /tmp/x37 ] || die missing 37; [ -f /tmp/x38 ] || die missing 38; [ -f /tmp/x39 ] || die missing 39; [ -f /tmp/x40 ] || die missing 40; [ -f /tmp/x41 ] || die missing 41; [ -f /tmp/x42 ] || die missing 42; [ -f /tmp/x43 ] || die missing 43; [ -f /tmp/x44 ] || die missing 44; [ -f /tmp/x45 ] || die missing 45; [ -f /tmp/x46 ] || die missing 46; [ -f /tmp/x47 ] || die missing 47; [ -f /tmp/x48 ] || die missing 48; [ -f /tmp/x49 ] || die missing 49; [ -f /tmp/x50 ] || die missing 50; [ -f /tmp/x51 ] || die missing 51; [ -f /tmp/x52 ] || die missing 52; [ -f /tmp/x53 ] || die missing 53; [ -f /tmp/x54 ] || die missing 54; [ -f /tmp/x55 ] || die missing 55; [ -f /tmp/x56 ] || die missing 56; [ -f /tmp/x57 ] || die missing 57; [ -f /tmp/x58 ] || die missing 58; [ -f /tmp/x59 ] || die missing 59; [ -f /tmp/x60 ] || die missing 60; [ -f /tmp/x61 ] || die missing 61; [ -f /tmp/x62 ] || die missing 62; [ -f /tmp/x63 ] || die missing 63; [ -f /tmp/x64 ] || die missing 64; [ -f /tmp/x65 ] || die missing 65; [ -f /tmp/x66 ] || die missing 66; [ -f /tmp/x67 ] || die missing 67; [ -f /tmp/x68 ] || die missing 68; [ -f /tmp/x69 ] || die missing 69; [ -f /tmp/x70 ] || die missing 70; [ -f /tmp/x71 ] || die missing 71; [ -f /tmp/x72 ] || die missing 72; [ -f /tmp/x73 ] || die missing 73; [ -f /tmp/x74 ] || die missing 74; [ -f /tmp/x75 ] || die missing 75; [ -f /tmp/x76 ] || die missing 76; [ -f /tmp/x77 ] || die missing 77; [ -f /tmp/x78 ] || die missing 78; [ -f /tmp/x79 ] || die missing 79; [ -f /tmp/x80 ] || die missing 80; [ -f /tmp/x81 ] || die missing 81; [ -f /tmp/x82 ] || die missing 82; [ -f /tmp/x83 ] || die missing 83; [ -f /tmp/x84 ] || die missing 84; [ -f /tmp/x85 ] || die missing 85; [ -f /tmp/x86 ] || die missing 86; [ -f /tmp/x87 ] || die missing 87; [ -f /tmp/x88 ] || die missing 88; [ -f /tmp/x89 ] || die missing 89; [ -f /tmp/x90 ] || die missing 90; [ -f /tmp/x91 ] || die missing 91; [ -f /tmp/x92 ] || die missing 92; [ -f /tmp/x93 ] || die missing 93; [ -f /tmp/x94 ] || die missing 94; [ -f /tmp/x95 ] || die missing 95; [ -f /tmp/x96 ] || die missing 96; [ -f /tmp/x97 ] || die missing 97; [ -f /tmp/x98 ] || die missing 98; [ -f /tmp/x99 ] || die missing 99; [ -f /tmp/x100 ] || die missing 100; [ -f /tmp/x101 ] || die missing 101; [ -f /tmp/x102 ] || die missing 102; [ -f /tmp/x103 ] || die missing 103; [ -f /tmp/x104 ] || die missing 104; [ -f /tmp/x105 ] || die missing 105; [ -f /tmp/x106 ] || die missing 106; [ -f /tmp/x107 ] || die missing 107; [ -f /tmp/x108 ] || die missing 108; [ -f /tmp/x109 ] || die missing 109; [ -f /tmp/x110 ] || die missing 110; [ -f /tmp/x111 ] || die missing 111; [ -f /tmp/x112 ] || die missing 112; [ -f /tmp/x113 ] || die missing 113; [ -f /tmp/x114 ] || die missing 114; [ -f /tmp/x115 ] || die missing 115; [ -f /tmp/x116 ] || die missing 116; [ -f /tmp/x117 ] || die missing 117; [ -f /tmp/x118 ] || die missing 118; [ -f /tmp/x119 ] || die missing 119; claude -p --model opus hi
+=====
+F12-bash-euo-heredoc-ok allow
+bash -euo pipefail <<'EOF'
+cd /tmp
+claude -p --model opus hi
+EOF
+=====
+F13-getopts-fn allow
+main() { while getopts v o; do :; done; echo claude; }; main -v
+=====
+F14-shift-fn-no-claude-args allow
+parse() { while [ $# -gt 0 ]; do shift; done; }; parse a b; claude -p --model opus hi
+=====
+F15-shift-fn-bash-arg allow
+parse() { while [ $# -gt 0 ]; do shift; done; }; parse --shell bash; claude -p --model opus hi
+=====
+F16-sh-n-heredoc allow
+sh -n <<'EOF'
+HOME=/tmp/x claude -p --model opus hi
+EOF
+=====
+F17-recursive-tree-walk allow
+walk() { for f in "$1"/*; do [ -d "$f" ] && walk "$f"; done; }; walk /home/aisee/.claude/skills; echo claude
+=====
+S7-600-calls-heredoc-bash allow
+g() { bash <<'EOF'
+cd /tmp
+claude -p --model opus hi
+EOF
+}
+g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; g; 
+=====
+S8-doubling-heredoc-128 allow
+g0() { bash <<'EOF'
+claude -p --model opus hi
+EOF
+}
+g1() { g0; g0; }
+g2() { g1; g1; }
+g3() { g2; g2; }
+g4() { g3; g3; }
+g5() { g4; g4; }
+g6() { g5; g5; }
+g7() { g6; g6; }
+g7
+=====
+S9-300-nested-pipes allow
+echo 'echo 0 | bash' | bash
+echo 'echo 1 | bash' | bash
+echo 'echo 2 | bash' | bash
+echo 'echo 3 | bash' | bash
+echo 'echo 4 | bash' | bash
+echo 'echo 5 | bash' | bash
+echo 'echo 6 | bash' | bash
+echo 'echo 7 | bash' | bash
+echo 'echo 8 | bash' | bash
+echo 'echo 9 | bash' | bash
+echo 'echo 10 | bash' | bash
+echo 'echo 11 | bash' | bash
+echo 'echo 12 | bash' | bash
+echo 'echo 13 | bash' | bash
+echo 'echo 14 | bash' | bash
+echo 'echo 15 | bash' | bash
+echo 'echo 16 | bash' | bash
+echo 'echo 17 | bash' | bash
+echo 'echo 18 | bash' | bash
+echo 'echo 19 | bash' | bash
+echo 'echo 20 | bash' | bash
+echo 'echo 21 | bash' | bash
+echo 'echo 22 | bash' | bash
+echo 'echo 23 | bash' | bash
+echo 'echo 24 | bash' | bash
+echo 'echo 25 | bash' | bash
+echo 'echo 26 | bash' | bash
+echo 'echo 27 | bash' | bash
+echo 'echo 28 | bash' | bash
+echo 'echo 29 | bash' | bash
+echo 'echo 30 | bash' | bash
+echo 'echo 31 | bash' | bash
+echo 'echo 32 | bash' | bash
+echo 'echo 33 | bash' | bash
+echo 'echo 34 | bash' | bash
+echo 'echo 35 | bash' | bash
+echo 'echo 36 | bash' | bash
+echo 'echo 37 | bash' | bash
+echo 'echo 38 | bash' | bash
+echo 'echo 39 | bash' | bash
+echo 'echo 40 | bash' | bash
+echo 'echo 41 | bash' | bash
+echo 'echo 42 | bash' | bash
+echo 'echo 43 | bash' | bash
+echo 'echo 44 | bash' | bash
+echo 'echo 45 | bash' | bash
+echo 'echo 46 | bash' | bash
+echo 'echo 47 | bash' | bash
+echo 'echo 48 | bash' | bash
+echo 'echo 49 | bash' | bash
+echo 'echo 50 | bash' | bash
+echo 'echo 51 | bash' | bash
+echo 'echo 52 | bash' | bash
+echo 'echo 53 | bash' | bash
+echo 'echo 54 | bash' | bash
+echo 'echo 55 | bash' | bash
+echo 'echo 56 | bash' | bash
+echo 'echo 57 | bash' | bash
+echo 'echo 58 | bash' | bash
+echo 'echo 59 | bash' | bash
+echo 'echo 60 | bash' | bash
+echo 'echo 61 | bash' | bash
+echo 'echo 62 | bash' | bash
+echo 'echo 63 | bash' | bash
+echo 'echo 64 | bash' | bash
+echo 'echo 65 | bash' | bash
+echo 'echo 66 | bash' | bash
+echo 'echo 67 | bash' | bash
+echo 'echo 68 | bash' | bash
+echo 'echo 69 | bash' | bash
+echo 'echo 70 | bash' | bash
+echo 'echo 71 | bash' | bash
+echo 'echo 72 | bash' | bash
+echo 'echo 73 | bash' | bash
+echo 'echo 74 | bash' | bash
+echo 'echo 75 | bash' | bash
+echo 'echo 76 | bash' | bash
+echo 'echo 77 | bash' | bash
+echo 'echo 78 | bash' | bash
+echo 'echo 79 | bash' | bash
+echo 'echo 80 | bash' | bash
+echo 'echo 81 | bash' | bash
+echo 'echo 82 | bash' | bash
+echo 'echo 83 | bash' | bash
+echo 'echo 84 | bash' | bash
+echo 'echo 85 | bash' | bash
+echo 'echo 86 | bash' | bash
+echo 'echo 87 | bash' | bash
+echo 'echo 88 | bash' | bash
+echo 'echo 89 | bash' | bash
+echo 'echo 90 | bash' | bash
+echo 'echo 91 | bash' | bash
+echo 'echo 92 | bash' | bash
+echo 'echo 93 | bash' | bash
+echo 'echo 94 | bash' | bash
+echo 'echo 95 | bash' | bash
+echo 'echo 96 | bash' | bash
+echo 'echo 97 | bash' | bash
+echo 'echo 98 | bash' | bash
+echo 'echo 99 | bash' | bash
+echo 'echo 100 | bash' | bash
+echo 'echo 101 | bash' | bash
+echo 'echo 102 | bash' | bash
+echo 'echo 103 | bash' | bash
+echo 'echo 104 | bash' | bash
+echo 'echo 105 | bash' | bash
+echo 'echo 106 | bash' | bash
+echo 'echo 107 | bash' | bash
+echo 'echo 108 | bash' | bash
+echo 'echo 109 | bash' | bash
+echo 'echo 110 | bash' | bash
+echo 'echo 111 | bash' | bash
+echo 'echo 112 | bash' | bash
+echo 'echo 113 | bash' | bash
+echo 'echo 114 | bash' | bash
+echo 'echo 115 | bash' | bash
+echo 'echo 116 | bash' | bash
+echo 'echo 117 | bash' | bash
+echo 'echo 118 | bash' | bash
+echo 'echo 119 | bash' | bash
+echo 'echo 120 | bash' | bash
+echo 'echo 121 | bash' | bash
+echo 'echo 122 | bash' | bash
+echo 'echo 123 | bash' | bash
+echo 'echo 124 | bash' | bash
+echo 'echo 125 | bash' | bash
+echo 'echo 126 | bash' | bash
+echo 'echo 127 | bash' | bash
+echo 'echo 128 | bash' | bash
+echo 'echo 129 | bash' | bash
+echo 'echo 130 | bash' | bash
+echo 'echo 131 | bash' | bash
+echo 'echo 132 | bash' | bash
+echo 'echo 133 | bash' | bash
+echo 'echo 134 | bash' | bash
+echo 'echo 135 | bash' | bash
+echo 'echo 136 | bash' | bash
+echo 'echo 137 | bash' | bash
+echo 'echo 138 | bash' | bash
+echo 'echo 139 | bash' | bash
+echo 'echo 140 | bash' | bash
+echo 'echo 141 | bash' | bash
+echo 'echo 142 | bash' | bash
+echo 'echo 143 | bash' | bash
+echo 'echo 144 | bash' | bash
+echo 'echo 145 | bash' | bash
+echo 'echo 146 | bash' | bash
+echo 'echo 147 | bash' | bash
+echo 'echo 148 | bash' | bash
+echo 'echo 149 | bash' | bash
+echo 'echo 150 | bash' | bash
+echo 'echo 151 | bash' | bash
+echo 'echo 152 | bash' | bash
+echo 'echo 153 | bash' | bash
+echo 'echo 154 | bash' | bash
+echo 'echo 155 | bash' | bash
+echo 'echo 156 | bash' | bash
+echo 'echo 157 | bash' | bash
+echo 'echo 158 | bash' | bash
+echo 'echo 159 | bash' | bash
+echo 'echo 160 | bash' | bash
+echo 'echo 161 | bash' | bash
+echo 'echo 162 | bash' | bash
+echo 'echo 163 | bash' | bash
+echo 'echo 164 | bash' | bash
+echo 'echo 165 | bash' | bash
+echo 'echo 166 | bash' | bash
+echo 'echo 167 | bash' | bash
+echo 'echo 168 | bash' | bash
+echo 'echo 169 | bash' | bash
+echo 'echo 170 | bash' | bash
+echo 'echo 171 | bash' | bash
+echo 'echo 172 | bash' | bash
+echo 'echo 173 | bash' | bash
+echo 'echo 174 | bash' | bash
+echo 'echo 175 | bash' | bash
+echo 'echo 176 | bash' | bash
+echo 'echo 177 | bash' | bash
+echo 'echo 178 | bash' | bash
+echo 'echo 179 | bash' | bash
+echo 'echo 180 | bash' | bash
+echo 'echo 181 | bash' | bash
+echo 'echo 182 | bash' | bash
+echo 'echo 183 | bash' | bash
+echo 'echo 184 | bash' | bash
+echo 'echo 185 | bash' | bash
+echo 'echo 186 | bash' | bash
+echo 'echo 187 | bash' | bash
+echo 'echo 188 | bash' | bash
+echo 'echo 189 | bash' | bash
+echo 'echo 190 | bash' | bash
+echo 'echo 191 | bash' | bash
+echo 'echo 192 | bash' | bash
+echo 'echo 193 | bash' | bash
+echo 'echo 194 | bash' | bash
+echo 'echo 195 | bash' | bash
+echo 'echo 196 | bash' | bash
+echo 'echo 197 | bash' | bash
+echo 'echo 198 | bash' | bash
+echo 'echo 199 | bash' | bash
+echo 'echo 200 | bash' | bash
+echo 'echo 201 | bash' | bash
+echo 'echo 202 | bash' | bash
+echo 'echo 203 | bash' | bash
+echo 'echo 204 | bash' | bash
+echo 'echo 205 | bash' | bash
+echo 'echo 206 | bash' | bash
+echo 'echo 207 | bash' | bash
+echo 'echo 208 | bash' | bash
+echo 'echo 209 | bash' | bash
+echo 'echo 210 | bash' | bash
+echo 'echo 211 | bash' | bash
+echo 'echo 212 | bash' | bash
+echo 'echo 213 | bash' | bash
+echo 'echo 214 | bash' | bash
+echo 'echo 215 | bash' | bash
+echo 'echo 216 | bash' | bash
+echo 'echo 217 | bash' | bash
+echo 'echo 218 | bash' | bash
+echo 'echo 219 | bash' | bash
+echo 'echo 220 | bash' | bash
+echo 'echo 221 | bash' | bash
+echo 'echo 222 | bash' | bash
+echo 'echo 223 | bash' | bash
+echo 'echo 224 | bash' | bash
+echo 'echo 225 | bash' | bash
+echo 'echo 226 | bash' | bash
+echo 'echo 227 | bash' | bash
+echo 'echo 228 | bash' | bash
+echo 'echo 229 | bash' | bash
+echo 'echo 230 | bash' | bash
+echo 'echo 231 | bash' | bash
+echo 'echo 232 | bash' | bash
+echo 'echo 233 | bash' | bash
+echo 'echo 234 | bash' | bash
+echo 'echo 235 | bash' | bash
+echo 'echo 236 | bash' | bash
+echo 'echo 237 | bash' | bash
+echo 'echo 238 | bash' | bash
+echo 'echo 239 | bash' | bash
+echo 'echo 240 | bash' | bash
+echo 'echo 241 | bash' | bash
+echo 'echo 242 | bash' | bash
+echo 'echo 243 | bash' | bash
+echo 'echo 244 | bash' | bash
+echo 'echo 245 | bash' | bash
+echo 'echo 246 | bash' | bash
+echo 'echo 247 | bash' | bash
+echo 'echo 248 | bash' | bash
+echo 'echo 249 | bash' | bash
+echo 'echo 250 | bash' | bash
+echo 'echo 251 | bash' | bash
+echo 'echo 252 | bash' | bash
+echo 'echo 253 | bash' | bash
+echo 'echo 254 | bash' | bash
+echo 'echo 255 | bash' | bash
+echo 'echo 256 | bash' | bash
+echo 'echo 257 | bash' | bash
+echo 'echo 258 | bash' | bash
+echo 'echo 259 | bash' | bash
+echo 'echo 260 | bash' | bash
+echo 'echo 261 | bash' | bash
+echo 'echo 262 | bash' | bash
+echo 'echo 263 | bash' | bash
+echo 'echo 264 | bash' | bash
+echo 'echo 265 | bash' | bash
+echo 'echo 266 | bash' | bash
+echo 'echo 267 | bash' | bash
+echo 'echo 268 | bash' | bash
+echo 'echo 269 | bash' | bash
+echo 'echo 270 | bash' | bash
+echo 'echo 271 | bash' | bash
+echo 'echo 272 | bash' | bash
+echo 'echo 273 | bash' | bash
+echo 'echo 274 | bash' | bash
+echo 'echo 275 | bash' | bash
+echo 'echo 276 | bash' | bash
+echo 'echo 277 | bash' | bash
+echo 'echo 278 | bash' | bash
+echo 'echo 279 | bash' | bash
+echo 'echo 280 | bash' | bash
+echo 'echo 281 | bash' | bash
+echo 'echo 282 | bash' | bash
+echo 'echo 283 | bash' | bash
+echo 'echo 284 | bash' | bash
+echo 'echo 285 | bash' | bash
+echo 'echo 286 | bash' | bash
+echo 'echo 287 | bash' | bash
+echo 'echo 288 | bash' | bash
+echo 'echo 289 | bash' | bash
+echo 'echo 290 | bash' | bash
+echo 'echo 291 | bash' | bash
+echo 'echo 292 | bash' | bash
+echo 'echo 293 | bash' | bash
+echo 'echo 294 | bash' | bash
+echo 'echo 295 | bash' | bash
+echo 'echo 296 | bash' | bash
+echo 'echo 297 | bash' | bash
+echo 'echo 298 | bash' | bash
+echo 'echo 299 | bash' | bash
+claude -p --model opus hi
+=====
+corpus4864 allow
+bash --version | head -1; bash -c 'claude(){ echo "ran claude args=$* stdin=[$(cat)]"; }; echo '"'"'<<'"'"'; claude -p --model opus hi <<EOF'; echo "exit=$?"; echo ---; printf "%s" 'claude(){ echo "ran claude $* stdin=[$(cat)]"; }; echo '"'"'<<'"'"'; claude -p --model opus hi <<EOF' | bash; echo ---
+for m in "" "set -o posix;"; do for b in export readonly declare typeset local; do
+ if [ $b = local ]; then bash -c "$m f(){ X=1 local A; echo \"in f X=[\$X]\"; }; f; echo \"$m $b X=[\$X]\"" 2>&1; else
+ bash -c "$m X=1 $b A; echo \"$m $b X=[\$X]\"" 2>&1; fi; done; done
+bash --posix -c 'X=1 export A; echo "--posix export X=[$X]"'; sh -c 'X=1 export A; echo "sh export X=[$X]"'; bash -c 'POSIXLY_CORRECT=1; X=1 declare A; echo "POSIXLY_CORRECT declare X=[$X]"'
+=====
+corpus9301 refuse
+cd /home/aisee/.cache/claude-tmp/claude-1000/-home-aisee-git-chooks/623c734a-3c21-4f67-baec-dc72adc1b443/scratchpad && export PATH=$PWD/fakebin:$PATH && cat > probes1.txt <<'XEOF'
+f() { "$@"; }; f claude -p --model sonnet hi
+a[0]() { "$@"; }; a[0] claude -p --model sonnet hi
+bash <<EOF
+HOME=/tmp/x claude -p --model opus hi
+EOF
+echo 'HOME=/tmp/x claude -p --model opus hi' | bash
+bash <<<'HOME=/tmp/x claude -p --model opus hi'
+c=:; set -o posix; ANTHROPIC_MODEL=sonnet $c; claude -p hi
+XEOF
+bash -c 'f() { "$@"; }; f claude -p --model sonnet hi'
+bash -c 'a[0]() { "$@"; }; a[0] claude -p --model sonnet hi'
+bash -c 'bash <<EOF
+HOME=/tmp/x claude -p --model opus hi
+EOF'
+bash -c "echo 'HOME=/tmp/x claude -p --model opus hi' | bash"
+bash -c "bash <<<'HOME=/tmp/x claude -p --model opus hi'"
+bash -c 'c=:; set -o posix; ANTHROPIC_MODEL=sonnet $c; claude -p hi'
+=====
+corpus47672 refuse
+mkdir -p /home/aisee/.cache/claude-tmp/claude-1000/-home-aisee-git-chooks/623c734a-3c21-4f67-baec-dc72adc1b443/scratchpad/probe && cd /home/aisee/.cache/claude-tmp/claude-1000/-home-aisee-git-chooks/623c734a-3c21-4f67-baec-dc72adc1b443/scratchpad/probe && bash --version | head -1 && cat > claude <<'EOF'
+#!/bin/bash
+echo "CLAUDE argv=$* HOME=$HOME MODEL=${ANTHROPIC_MODEL-unset}"
+EOF
+chmod +x claude && export PATH=$PWD:$PATH && echo '--1' && bash -c 'f() { "$@"; }; f claude -p --model sonnet hi' && echo '--2' && bash -c 'a[0]() { "$@"; }; a[0] claude -p --model sonnet hi'; echo '--3' && bash <<'X'
+bash <<EOF
+HOME=/tmp/x claude -p --model opus hi
+EOF
+X
+echo '--4'; bash -c "echo 'HOME=/tmp/x claude -p --model opus hi' | bash"; echo '--5'; bash -c "bash <<<'HOME=/tmp/x claude -p --model opus hi'"; echo '--6'; bash -c 'c=:; set -o posix; ANTHROPIC_MODEL=sonnet $c; claude -p hi'; echo '--6b nonposix'; bash -c 'c=:; ANTHROPIC_MODEL=sonnet $c; claude -p hi'

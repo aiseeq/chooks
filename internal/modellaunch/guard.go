@@ -697,11 +697,11 @@ func literalCommand(args, env []string) string {
 	words := make([]string, 0, len(env)+len(args)+1)
 	for _, item := range env {
 		key, value, _ := strings.Cut(item, "=")
-		words = append(words, key+"="+shellQuote(value))
+		words = append(words, key+"="+tools.ShellQuote(value))
 	}
-	words = append(words, shellQuote("claude"))
+	words = append(words, tools.ShellQuote("claude"))
 	for _, arg := range args {
-		words = append(words, shellQuote(arg))
+		words = append(words, tools.ShellQuote(arg))
 	}
 	return strings.Join(words, " ")
 }
@@ -773,10 +773,6 @@ func linksIntoProcess(path string) (bool, error) {
 func perProcessPath(path string) bool {
 	clean := filepath.Clean(path)
 	return strings.HasPrefix(clean, "/proc/") || strings.HasPrefix(clean, "/dev/")
-}
-
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 // ProcReader is the Linux /proc implementation of ProcessReader.

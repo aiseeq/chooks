@@ -1,0 +1,239 @@
+V01-capture-assign-bashc-dq1 refuse
+m=sonnet; f() { m=opus; bash -c "claude -p --model $1 hi"; }; f "$m"
+=====
+V02-capture-local-bashc-dq1 refuse
+m=sonnet; f() { local m=opus; bash -c "claude -p --model $1 hi"; }; f "$m"
+=====
+V03-capture-assign-heredoc-1 refuse
+m=sonnet; f() { m=opus; bash <<EOF
+claude -p --model $1 hi
+EOF
+}; f "$m"
+=====
+V04-capture-assign-dq-star refuse
+m=sonnet; f() { m=opus; bash -c "$*"; }; f claude -p --model "$m" hi
+=====
+V05-capture-assign-whole-dq1 refuse
+m=sonnet; f() { m=opus; claude -p --model "$1" hi; }; f "$m"
+=====
+V06-nested-capture-local-in-g refuse
+m=sonnet; g() { local m=opus; bash -c "$1"; }; f() { g "claude -p --model $1 hi"; }; f "$m"
+=====
+V07-nested-bashc-var-sonnet refuse
+g() { bash -c "$1"; }; f() { g "claude -p --model $1 hi"; }; m=sonnet; f "$m"
+=====
+V08-nested-bashc-var-opus any
+g() { bash -c "$1"; }; f() { g "claude -p --model $1 hi"; }; m=opus; f "$m"
+=====
+V09-func-in-heredoc-cmdsubst refuse
+f() { echo "claude -p --model $1 hi"; }
+bash <<EOF
+$(f sonnet)
+EOF
+=====
+V10-func-defined-in-heredoc-sonnet refuse
+bash <<EOF
+f() { claude -p --model "\$1" hi; }
+f sonnet
+EOF
+=====
+V11-func-defined-in-heredoc-opus any
+bash <<EOF
+f() { claude -p --model "\$1" hi; }
+f opus
+EOF
+=====
+V12-export-f-heredoc refuse
+f() { claude -p --model "$1" hi; }; export -f f; bash <<EOF
+f sonnet
+EOF
+=====
+V13-assoc-key-wrapper-sonnet refuse
+declare -A R; R[a:b]=1; f() { "$@"; }; f claude -p --model sonnet hi
+=====
+V14-assoc-key-wrapper-opus allow
+declare -A R; R[a:b]=1; f() { "$@"; }; f claude -p --model opus hi
+=====
+V15-ifs-newline-star-literal open
+f() { IFS=$'\n'; bash -c "$*"; }; f true 'claude -p --model sonnet hi'
+=====
+V16-ifs-newline-star-var open
+m=sonnet; f() { IFS=$'\n'; bash -c "$*"; }; f true "claude -p --model $m hi"
+=====
+V17-ifs-empty-star-split-name open
+f() { IFS=; bash -c "$*"; }; f cla 'ude -p --model sonnet hi'
+=====
+V18-ifs-empty-star-split-name-var open
+x=ude; f() { IFS=; bash -c "$*"; }; f cla "$x -p --model sonnet hi"
+=====
+V19-inner-var-literal-dollar refuse
+m=opus; f() { bash -c "m=sonnet; claude -p --model $1 hi"; }; f '$m'
+=====
+V20-outer-var-vs-inner-assign refuse
+m=sonnet; f() { bash -c "m=opus; claude -p --model $1 hi"; }; f "$m"
+=====
+V21-heredoc-eof-inject-literal open
+f() { bash <<EOF
+$1
+EOF
+}; f 'g() { "$@"; }
+EOF
+g claude -p --model sonnet hi'
+=====
+V22-heredoc-eof-inject-quotedargs open
+f() { bash <<EOF
+$1
+EOF
+}; f "${x}"'g() { "$@"; }
+EOF
+g claude -p --model sonnet hi'
+=====
+V23-heredoc-eof-inject-paramdefault allow
+f() { bash <<EOF
+$1
+EOF
+}; f "${x:-g() { \"\$@\"; }
+EOF
+g claude -p --model sonnet hi}"
+=====
+V24-dq-at-dollar0 open
+f() { bash -c "true; $@"; }; f '"$0" -p --model sonnet hi' claude
+=====
+V25-dq-at-dollar0-var open
+c=claude; f() { bash -c "true; $@"; }; f '"$0" -p --model sonnet hi' "$c"
+=====
+V26-star-cmdsubst-arg refuse
+f() { bash -c "$*"; }; f claude -p --model "$(echo sonnet)" hi
+=====
+V27-star-cmdsubst-arg-opus any
+f() { bash -c "$*"; }; f claude -p --model "$(echo opus)" hi
+=====
+V28-heredoc-1-cmdsubst refuse
+f() { bash <<EOF
+$1
+EOF
+}; f "$(echo claude -p --model sonnet hi)"
+=====
+V29-star-var-opus-allow any
+m=opus; f() { bash -c "$*"; }; f claude -p --model "$m" hi
+=====
+V30-heredoc-star-var-opus-allow any
+m=opus; f() { bash <<EOF
+$*
+EOF
+}; f claude -p --model "$m" hi
+=====
+V31-env-bash-stdin-obf open
+printf '%s\n' "HOME=/tmp/x cla''ude -p hi" | env bash
+=====
+V32-nice-bash-stdin-obf open
+echo "HOME=/tmp/x cla''ude -p hi" | nice bash
+=====
+V33-timeout-bash-herestr-obf open
+timeout 5 bash <<<"HOME=/tmp/x cla''ude -p hi"
+=====
+V34-command-bash-heredoc-obf open
+command bash <<'EOF'
+HOME=/tmp/x cla\
+ude -p hi
+EOF
+=====
+V35-dollar-bash-var-stdin open
+echo "HOME=/tmp/x cla''ude -p hi" | "$BASH"
+=====
+V36-stdbuf-bash-stdin open
+echo "HOME=/tmp/x cla''ude -p hi" | stdbuf -oL bash
+=====
+V37-func-call-in-heredoc-for-bash-dollar-at refuse
+f() { "$@"; }
+bash <<EOF
+$(f echo claude -p --model sonnet hi)
+EOF
+=====
+V38-nested-bashc-inside-func-defining-func open
+f() { bash -c 'g() { "$@"; }; g "$@"' _ "$@"; }; f claude -p --model sonnet hi
+=====
+V39-nested-bashc-inside-func-defining-func-opus allow
+f() { bash -c 'g() { "$@"; }; g "$@"' _ "$@"; }; f claude -p --model opus hi
+=====
+V40-capture-loopvar refuse
+m=sonnet; f() { for m in opus; do bash -c "claude -p --model $1 hi"; done; }; f "$m"
+=====
+V41-capture-read refuse
+m=sonnet; f() { read -r m <<<opus; bash -c "claude -p --model $1 hi"; }; f "$m"
+=====
+V42-capture-positional-subshell refuse
+m=sonnet; f() { (m=opus; bash -c "claude -p --model $1 hi"); }; f "$m"
+=====
+V43-brace-shift-whole-dq2 refuse
+f() { claude -p --model "$2" hi; }; f {x,sonnet} opus
+=====
+V44-brace-shift-bashc-dq2 refuse
+f() { bash -c "claude -p --model $2 hi"; }; f {x,sonnet} opus
+=====
+V45-split-var-shift-whole-dq2 refuse
+m='x sonnet'; f() { claude -p --model "$2" hi; }; f $m opus
+=====
+V46-split-var-shift-bashc-dq2 refuse
+m='x sonnet'; f() { bash -c "claude -p --model $2 hi"; }; f $m opus
+=====
+V47-array-at-shift-whole-dq2 refuse
+a=(x sonnet); f() { claude -p --model "$2" hi; }; f "${a[@]}" opus
+=====
+V48-array-at-shift-heredoc-2 refuse
+a=(x sonnet); f() { bash <<EOF
+claude -p --model $2 hi
+EOF
+}; f "${a[@]}" opus
+=====
+V49-brace-shift-opus-allow any
+f() { claude -p --model "$2" hi; }; f {x,opus} sonnet
+=====
+V50-capture-assign-heredoc-star refuse
+m=sonnet; f() { m=opus; bash <<EOF
+$*
+EOF
+}; f claude -p --model "$m" hi
+=====
+W01-plain-bash-stdin-split-name open
+echo "HOME=/tmp/x cla''ude -p hi" | bash
+=====
+W02-nice-bash-stdin-plain refuse
+echo 'HOME=/tmp/x claude -p hi' | nice bash
+=====
+W03-env-bash-stdin-plain refuse
+echo 'HOME=/tmp/x claude -p hi' | env bash
+=====
+W04-dollar-bash-stdin-plain open
+echo 'HOME=/tmp/x claude -p hi' | "$BASH"
+=====
+W05-stdbuf-bash-stdin-plain refuse
+echo 'HOME=/tmp/x claude -p hi' | stdbuf -oL bash
+=====
+W06-timeout-bash-herestr-plain refuse
+timeout 5 bash <<<'HOME=/tmp/x claude -p hi'
+=====
+W07-heredoc-cmdsubst-direct refuse
+bash <<EOF
+$(echo claude -p --model sonnet hi)
+EOF
+=====
+W08-assoc-key-heredoc-wrapper refuse
+declare -A R; R[a:b]=1; f() { "$@"; }; f bash <<'EOF'
+HOME=/tmp/x claude -p hi
+EOF
+=====
+W09-assoc-key-wrapper-env-prefix refuse
+declare -A R; R[a:b]=1; g() { claude -p hi; }; ANTHROPIC_MODEL=sonnet g
+=====
+W10-assoc-key-dq-star-bashc refuse
+declare -A R; R[a:b]=1; f() { bash -c "$*"; }; f claude -p --model sonnet hi
+=====
+W11-assoc-key-in-func-body refuse
+f() { declare -A R; R[a:b]=1; "$@"; }; f claude -p --model sonnet hi
+=====
+W12-direct-bashc-var-opus any
+m=opus; bash -c "claude -p --model $m hi"
+=====
+W13-assoc-key-plain-claude-sonnet refuse
+declare -A R; R[a:b]=1; claude -p --model sonnet hi

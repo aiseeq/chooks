@@ -88,6 +88,50 @@ func TestRmGuard330CdShapeAndVariables(t *testing.T) {
 	t.Run("PreToolUse", testRmGuardSubsequentCdHook)
 }
 
+func TestRmGuardNoglobCdRelativeGlob(t *testing.T) {
+	for _, command := range []string{
+		`noglob cd /tmp && rm -f dir/*`,
+		`zsh -c 'noglob cd /tmp && rm -f dir/*'`,
+		`zsh -c 'cd /tmp && noglob rm -f dir/*'`,
+		`zsh -c 'zsh -c "noglob cd /tmp && rm -f dir/*"'`,
+	} {
+		t.Run(command, func(t *testing.T) {
+			result := validateRmWith(t, newRmGuard(t), command, "/home/u/proj")
+			if result.IsValid {
+				t.Fatalf("ValidateTool разрешил относительный глоб после noglob cd: %q", command)
+			}
+		})
+	}
+}
+
+func TestRmGuardWrappedCdDoesNotUseClaude330Exception(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{
+		`builtin cd . && rm -f dir/*`,
+		`command cd . && rm -f dir/*`,
+		`builtin cd ./build && rm -f cache/*`,
+		`command cd ./build && rm -f cache/*`,
+		`\cd . && rm -f dir/*`,
+		`/bin/cd . && rm -f dir/*`,
+		`/usr/bin/cd ./build && rm -f cache/*`,
+		`CD . && rm -f dir/*`,
+		`time cd . && rm -f dir/*`,
+		`! cd ./build && rm -f cache/*`,
+		`time -- cd . && rm -f dir/*`,
+		`time -p -- cd ./build && rm -f cache/*`,
+		`zsh -c 'time -- cd . && rm -f dir/*'`,
+	} {
+		t.Run(command, func(t *testing.T) {
+			if result := validateRmWith(t, newRmGuard(t), command, root); result.IsValid {
+				t.Fatalf("обёрнутый cd должен быть отклонён: %q", command)
+			}
+		})
+	}
+}
+
 // testRmGuardSubsequentCdHook проверяет выход процесса и текст, который
 // PreToolUse передаёт вызывающей стороне при блокировке.
 func testRmGuardSubsequentCdHook(t *testing.T) {
@@ -594,6 +638,19 @@ func TestRmGuardCdGlobMatchesClaudeCode(t *testing.T) {
 		{`cd /home/u/sb && nice rm -f cl/*`, true},
 		{`cd /home/u/sb && nohup rm -f cl/* >/dev/null 2>&1`, true},
 		{`cd /home/u/sb && time rm -f cl/*`, true},
+		{`cd /home/u/sb && time -- rm -f cl/*`, true},
+		{`cd /home/u/sb && time -p -- rm -f cl/*`, true},
+		{`cd /home/u/sb && time -p rm -f cl/*`, true},
+		{`cd /home/u/sb && time time -- rm -f cl/*`, true},
+		{`TIME() { shift; "$@"; }; cd /home/u/sb && TIME -- rm -f cl/*`, true},
+		{`TIME() { shift; "$@"; }; cd /home/u/sb && \TIME -- rm -f cl/*`, true},
+		{`cd /home/u/sb && /usr/bin/time -v -- rm -f cl/*`, true},
+		{`TIME() { shift; "$@"; }; cd /home/u/sb; TIME 5 rm -f cl/*`, true},
+		{`NICE() { "$@"; }; cd /home/u/sb && NICE -n 5 rm -f cl/*`, true},
+		{`cd /home/u/sb && \timeout 5s rm -f cl/*`, true},
+		{`cd /home/u/sb && env -i A=1 rm -f cl/*`, true},
+		{`(cd /home/u/sb && time -- rm -f cl/*)`, true},
+		{`bash -c 'cd /home/u/sb && time -- rm -f cl/*'`, true},
 		{`cd /home/u/sb && LC_ALL=C rm -f cl/*`, true},
 		{`cd /home/u/sb && \rm -f cl/*`, true},
 		{`cd /home/u/sb && /bin/rm -f cl/*`, true},

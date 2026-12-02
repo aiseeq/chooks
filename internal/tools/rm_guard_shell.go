@@ -15,6 +15,10 @@ type shWord struct {
 	raw, text string
 	// redirect — оператор перенаправления или его цель
 	redirect bool
+	// pos — номер руны начала слова в исходной команде; hasPos — номер
+	// известен: у слов строк, разобранных повторно (eval, sh -c), его нет
+	pos    int
+	hasPos bool
 }
 
 // shCommand простая команда; nested — внутри подстановки $(…) или `…`
@@ -60,6 +64,10 @@ type shLexer struct {
 	src    []rune
 	out    *shScript
 	nested bool
+	// base номер руны src[0] в исходной команде; -1 — текст разобран повторно
+	base int
+	// cur начало разбираемой конструкции, wordStart — начало текущего слова
+	cur, wordStart int
 
 	words     []shWord
 	raw, text strings.Builder
@@ -78,13 +86,27 @@ type heredocSpec struct {
 	stripTabs bool
 }
 
-// parseShell разбирает команду; команды подстановок попадают в тот же out
+// parseShell разбирает команду; команды подстановок попадают в тот же out.
+// Слова получают позицию в src
 func parseShell(src string, nested bool, out *shScript) {
-	l := &shLexer{src: []rune(src), out: out, nested: nested}
+	parseShellFrom(src, nested, 0, out)
+}
+
+// parseInline разбирает строку, вынутую из слова команды (eval, sh -c):
+// позиций в исходной команде у её слов нет
+func parseInline(src string, out *shScript) {
+	parseShellFrom(src, false, -1, out)
+}
+
+func parseShellFrom(src string, nested bool, base int, out *shScript) {
+	l := &shLexer{src: []rune(src), out: out, nested: nested, base: base}
 	l.run()
 }
 
 func (l *shLexer) add(raw, text string) {
+	if !l.inWord {
+		l.wordStart = l.cur
+	}
 	l.raw.WriteString(raw)
 	l.text.WriteString(text)
 	l.inWord = true
@@ -95,6 +117,9 @@ func (l *shLexer) flushWord() {
 		return
 	}
 	w := shWord{raw: l.raw.String(), text: l.text.String(), redirect: l.redirNext}
+	if l.base >= 0 {
+		w.pos, w.hasPos = l.base+l.wordStart, true
+	}
 	l.raw.Reset()
 	l.text.Reset()
 	l.inWord, l.redirNext = false, false
@@ -174,6 +199,7 @@ func (l *shLexer) run() {
 
 // step разбирает конструкцию, начинающуюся с символа i, и возвращает позицию после неё
 func (l *shLexer) step(i int) int {
+	l.cur = i
 	c := l.src[i]
 	if c == '\\' && l.at(i+1) == '\n' {
 		return i + 2
@@ -322,9 +348,17 @@ func (l *shLexer) dollarBrace(i int) int {
 func (l *shLexer) substitution(start, open int) int {
 	end := matchParen(l.src, open)
 	inner := l.slice(open+1, end)
-	parseShell(inner, true, l.out)
+	parseShellFrom(inner, true, l.innerBase(open+1), l.out)
 	l.add(string(substMark), l.slice(start, end+1))
 	return end + 1
+}
+
+// innerBase номер руны src[i] в исходной команде для разбора вложенного текста
+func (l *shLexer) innerBase(i int) int {
+	if l.base < 0 {
+		return -1
+	}
+	return l.base + i
 }
 
 // backtick `…`: тело разбирается как отдельные команды
@@ -337,7 +371,7 @@ func (l *shLexer) backtick(i int) int {
 		end++
 	}
 	inner := l.slice(i+1, end)
-	parseShell(inner, true, l.out)
+	parseShellFrom(inner, true, l.innerBase(i+1), l.out)
 	l.add(string(substMark), l.slice(i, end+1))
 	return end + 1
 }

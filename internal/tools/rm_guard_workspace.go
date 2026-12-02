@@ -24,14 +24,16 @@ var globTail = regexp.MustCompile(`(/\*+)+/*$`)
 // cd <абсолютный путь> в рабочую папку сессии и дальше идут одни && (сверено
 // на 2.1.323). Цель с /* на конце он сверяет ещё и с дополнительными рабочими
 // папками (--add-dir) — этого хук не повторяет
-func (t *RmGuardTool) workspaceReasons(s *shScript, cwd string) ([]string, error) {
+//
+// rms — вызовы rm и rmdir с имени утилиты; s нужна для ведущего cd
+func (t *RmGuardTool) workspaceReasons(s *shScript, cwd string, rms [][]shWord) ([]string, error) {
 	if cwd == "" {
 		return nil, nil
 	}
 	var reasons []string
 	seen := map[string]bool{}
 	for _, base := range t.leadingCd(s, cwd) {
-		hits, err := t.workspaceHits(s, base)
+		hits, err := t.workspaceHits(rms, base)
 		if err != nil && base != cwd {
 			// папка cd вне рабочих — догадка хука, её сбой не выключает проверку
 			t.Logger().Debug("workspace check from cd dir skipped", "dir", base, "error", err)
@@ -50,8 +52,27 @@ func (t *RmGuardTool) workspaceReasons(s *shScript, cwd string) ([]string, error
 	return reasons, nil
 }
 
-// workspaceHits причины отказа для целей rm, сверенных от рабочей папки cwd
-func (t *RmGuardTool) workspaceHits(s *shScript, cwd string) ([]string, error) {
+// workspaceHits причины отказа для целей вызовов rm, сверенных от рабочей папки cwd
+func (t *RmGuardTool) workspaceHits(rms [][]shWord, cwd string) ([]string, error) {
+	dirs, err := workspaceDirs(cwd)
+	if err != nil {
+		return nil, err
+	}
+	var reasons []string
+	for _, words := range rms {
+		targets, err := t.workspaceTargets(words, cwd, dirs)
+		if err != nil {
+			return nil, err
+		}
+		for _, target := range targets {
+			reasons = append(reasons, t.workspaceHint(words, target, dirs[0]))
+		}
+	}
+	return reasons, nil
+}
+
+// workspaceDirs рабочая папка как есть и без символических ссылок
+func workspaceDirs(cwd string) ([]string, error) {
 	dirs := []string{path.Clean(cwd)}
 	real, err := realPath(dirs[0])
 	if err != nil {
@@ -60,40 +81,34 @@ func (t *RmGuardTool) workspaceHits(s *shScript, cwd string) ([]string, error) {
 	if real != dirs[0] {
 		dirs = append(dirs, real)
 	}
-	var reasons []string
-	for _, c := range s.cmds {
-		if c.nested {
+	return dirs, nil
+}
+
+// workspaceTargets цели вызова rm (words с имени утилиты), которые от
+// каталога base попадают в одну из папок dirs или её родителя
+func (t *RmGuardTool) workspaceTargets(words []shWord, base string, dirs []string) ([]string, error) {
+	var targets []string
+	options := true
+	for _, w := range words[1:] {
+		if w.redirect {
 			continue
 		}
-		words := commandWords(c.words)
-		if len(words) == 0 {
+		if options && w.raw == "--" {
+			options = false
 			continue
 		}
-		if name := commandName(words[0].raw); name != "rm" && name != "rmdir" {
+		if options && strings.HasPrefix(w.raw, "-") {
 			continue
 		}
-		options := true
-		for _, w := range words[1:] {
-			if w.redirect {
-				continue
-			}
-			if options && w.raw == "--" {
-				options = false
-				continue
-			}
-			if options && strings.HasPrefix(w.raw, "-") {
-				continue
-			}
-			target, hit, err := t.workspaceTarget(w, cwd, dirs)
-			if err != nil {
-				return nil, err
-			}
-			if hit {
-				reasons = append(reasons, t.workspaceHint(words, target, dirs[0]))
-			}
+		target, hit, err := t.workspaceTarget(w, base, dirs)
+		if err != nil {
+			return nil, err
+		}
+		if hit {
+			targets = append(targets, target)
 		}
 	}
-	return reasons, nil
+	return targets, nil
 }
 
 // leadingCd рабочие папки, от которых Claude Code может сверять цели. Без

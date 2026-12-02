@@ -1,0 +1,175 @@
+{"cmd": "cat > /tmp/zz-x.sh <<'EOF'\nrm -rf \"$TMPDIR\"/*\nEOF", "deny": false}
+{"cmd": "python3 - <<'EOF'\nimport os\nos.system(\"rm -rf $D/*\")\nEOF", "deny": false}
+{"cmd": "python3 <<'EOF'\nprint(\"rm -rf $X/*\")\nEOF", "deny": false}
+{"cmd": "echo \"rm -rf \\$DIR/*\"", "deny": false}
+{"cmd": "echo 'rm -rf $DIR/*'", "deny": false}
+{"cmd": "grep -rn 'rm -rf \\$' scripts/", "deny": false}
+{"cmd": "git commit -m \"fix: rm -rf \\$DIR/* guard\"", "deny": false}
+{"cmd": "git commit -m \"$(cat <<'EOF'\nfix: не ловить rm -rf $X/*\nEOF\n)\"", "deny": false}
+{"cmd": "gh pr create --title t --body \"$(cat <<'EOF'\n- rm -rf $X/* больше не проходит\nEOF\n)\"", "deny": false}
+{"cmd": "find /tmp/zz-build -name '*.o' -exec rm -f {} +", "deny": false}
+{"cmd": "find . -name '*.pyc' -exec rm -f {} \\;", "deny": false}
+{"cmd": "find . -type d -name __pycache__ -exec rm -rf {} +", "deny": false}
+{"cmd": "find . -name '*.tmp' -exec exec rm -f {} \\;", "deny": false}
+{"cmd": "cd /tmp/zz && find . -name '*.log' -exec rm {} +", "deny": false}
+{"cmd": "ls /tmp/zz-*.log | xargs rm -f", "deny": false}
+{"cmd": "find /tmp -maxdepth 1 -name 'zz*' -print0 | xargs -0 rm -rf", "deny": false}
+{"cmd": "ls /tmp/zz | xargs -I{} rm -rf /tmp/zz/{}", "deny": false}
+{"cmd": "cd /tmp/zz && ls | xargs rm -rf", "deny": false}
+{"cmd": "xargs -a /tmp/zz-list.txt rm -f", "deny": false}
+{"cmd": "ssh host 'rm -rf /tmp/build/*'", "deny": false}
+{"cmd": "ssh host 'rm -rf $HOME/tmp/cache/*'", "deny": false}
+{"cmd": "ssh host \"rm -rf \\$TMPDIR/x/*\"", "deny": false}
+{"cmd": "ssh host 'cd /srv/app && rm -rf node_modules/*'", "deny": false}
+{"cmd": "ssh host 'rm -rf $DEPLOY_DIR/*'", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "ssh host bash <<'EOF'\nrm -rf $HOME/old/*\nEOF", "deny": false}
+{"cmd": "ssh host <<'EOF'\nrm -rf $OLD/*\nEOF", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "docker exec ctr rm -rf /app/tmp/*", "deny": false}
+{"cmd": "docker exec ctr sh -c 'rm -rf $APP_TMP/*'", "deny": false, "why": "docker exec: не на этой машине"}
+{"cmd": "kubectl exec pod -- sh -c 'rm -rf $CACHE/*'", "deny": false, "why": "kubectl exec: не на этой машине"}
+{"cmd": "git rm -r --cached build/", "deny": false}
+{"cmd": "bash -c 'rm -rf \"$1\"/*' _ /tmp/zz-build", "deny": false}
+{"cmd": "sh -c 'for f in \"$@\"; do rm -f \"$f\"; done' sh a b", "deny": false}
+{"cmd": "TMP=$(mktemp -d) && trap 'rm -rf \"$TMP\"' EXIT && cd \"$TMP\" && echo hi", "deny": false}
+{"cmd": "T=$(mktemp -d); bash -c \"rm -rf $T\"", "deny": false}
+{"cmd": "for f in /tmp/zz/*; do rm -f \"$f\"; done", "deny": false}
+{"cmd": "nohup sh -c 'sleep 5; rm -f /tmp/zz.lock' >/dev/null 2>&1 &", "deny": false}
+{"cmd": "sed -i 's/rm -rf \\$X/rm -rf \"${X:?}\"/' /tmp/zz-script.sh", "deny": false}
+{"cmd": "printf '%s\\n' 'rm -rf $D/*' >> /tmp/zz-notes.md", "deny": false}
+{"cmd": "cat <<'EOF' | bash\nrm -rf /tmp/zz-a\nEOF", "deny": false}
+{"cmd": "bash <<'EOF'\nrm -rf /tmp/zz-safe\nEOF", "deny": false}
+{"cmd": "bash <<'EOF'\nD=/tmp/zz; rm -rf \"$D\"/*\nEOF", "deny": false, "why": "D задана в скрипте до rm"}
+{"cmd": "bash -s <<'EOF'\nset -e\nT=$(mktemp -d)\nrm -rf \"$T\"\nEOF", "deny": false}
+{"cmd": "cat > /tmp/zz-fix.py <<'EOF'\nimport os, subprocess\nsubprocess.run([\"rm\", \"-rf\", os.environ[\"D\"] + \"/*\"])\nEOF", "deny": false}
+{"cmd": "python3 -c \"import os; os.system('rm -rf ' + d + '/*')\"", "deny": false}
+{"cmd": "cd /tmp/zz && bash -c 'rm -rf build/*'", "deny": true}
+{"cmd": "env -C /tmp/zz rm -rf build/*", "deny": false}
+{"cmd": "D=$(mktemp -d) && rm -rf \"$D\"", "deny": false}
+{"cmd": "flock /tmp/zz.l rm -f /tmp/zz", "deny": false}
+{"cmd": "parallel rm -f ::: a.tmp b.tmp", "deny": false}
+{"cmd": "script -q -c 'rm -f /tmp/zz.lock' /dev/null", "deny": false}
+{"cmd": "watch -n 5 'rm -f /tmp/zz/*.tmp'", "deny": false}
+{"cmd": "tmux send-keys -t w 'rm -rf $BUILD/*' Enter", "deny": false}
+{"cmd": "git -C /tmp/zz clean -fdx && rm -rf /tmp/zz/dist", "deny": false}
+{"cmd": "cat <<'EOF' > /tmp/zz-cleanup.sh\n#!/bin/bash\nrm -rf \"$1\"/*\nEOF", "deny": false}
+{"cmd": "tee /tmp/zz-c.sh <<'EOF'\nrm -rf $WORK/*\nEOF", "deny": false}
+{"cmd": "perl -e 'system(\"rm -rf $ENV{D}/*\")'", "deny": false}
+{"cmd": "node -e 'require(\"child_process\").execSync(\"rm -rf \" + process.env.D + \"/*\")'", "deny": false}
+{"cmd": "jq -r '.files[]' /tmp/zz.json | while read -r f; do rm -f \"/tmp/zz/$f\"; done", "deny": false}
+{"cmd": "find . -name '*.orig' -delete && git status --short", "deny": false}
+{"cmd": "find \"$PWD\" -name '*.orig' -exec rm -f {} +", "deny": false}
+{"cmd": "cd sub && find . -name '*.orig' -exec rm -f {} +", "deny": false}
+{"cmd": "sudo find /var/tmp/zz -mtime +7 -exec rm -rf {} +", "deny": false}
+{"cmd": "sudo -u www rm -rf /var/www/cache/*", "deny": false}
+{"cmd": "time make clean", "deny": false}
+{"cmd": "eval \"$(ssh-agent -s)\" && rm -f /tmp/zz-key", "deny": false}
+{"cmd": "eval 'echo rm -rf $X'", "deny": false}
+{"cmd": "alias rmz='rm -rf /tmp/zz'; echo ok", "deny": false}
+{"cmd": "grep -l foo *.go | xargs sed -i 's/a/b/'", "deny": false}
+{"cmd": "git commit -am \"test: rm -rf ~/* в here-doc\"", "deny": false}
+{"cmd": "echo \"$(cat <<'EOF'\nrm -rf ~/*\nEOF\n)\" > /tmp/zz-doc.txt", "deny": false}
+{"cmd": "bash -c \"$(cat <<'EOF'\necho hi\nEOF\n)\"", "deny": false}
+{"cmd": "cd /tmp/zz && bash <<'EOF'\nrm -rf build/*\nEOF", "deny": false, "why": "глоб после cd в скрипте со stdin Claude Code не проверяет"}
+{"cmd": "cd /tmp/zz && xargs rm -rf < list.txt", "deny": false}
+{"cmd": "cd /tmp/zz && find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +", "deny": false}
+{"cmd": "bash -s -- /tmp/zz-build <<'EOF'\nrm -rf \"$1\"/*\nEOF", "deny": false, "why": "bash -s задаёт $1"}
+{"cmd": "bash -s /tmp/zz-build <<'EOF'\nrm -rf \"$1\"/*\nEOF", "deny": false, "why": "bash -s задаёт $1"}
+{"cmd": "ssh host bash -s -- /srv/app/cache <<'EOF'\nrm -rf \"$1\"/*\nEOF", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "ssh host 'rm -rf /home/u/git/chooks'", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "ssh host 'rm -rf .'", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "ssh host \"cd /srv && rm -rf ./*\"", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "docker exec ctr rm -rf .", "deny": false}
+{"cmd": "false && rm -rf $NOPE/*", "deny": true}
+{"cmd": "false && bash <<'EOF'\nrm -rf $NOPE/*\nEOF", "deny": false, "why": "та же форма без обёртки отклоняется; вложенный — прежний разбор"}
+{"cmd": "f() { rm -rf \"$1\"/*; }; f /tmp/zz-build", "deny": false}
+{"cmd": "bash -c 'f() { rm -rf \"$1\"/*; }; f /tmp/zz-build'", "deny": true}
+{"cmd": "sh -s <<EOF\nrm -rf $HOME/.cache/zz-none/*\nEOF", "deny": false}
+{"cmd": "xargs -0 rm -rf -- < /tmp/zz.list", "deny": false}
+{"cmd": "find . -name node_modules -prune -exec rm -rf '{}' +", "deny": false}
+{"cmd": "find /tmp/zz -mindepth 1 -exec rm -rf {} +", "deny": false}
+{"cmd": "ssh -t host sudo rm -rf /var/cache/app/*", "deny": false}
+{"cmd": "ssh host -- 'test -d $D && rm -rf $D/*'", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "docker compose exec app sh -c 'rm -rf $CACHE_DIR/*'", "deny": false, "why": "docker compose exec: не на этой машине"}
+{"cmd": "env -C /tmp/zz rm -rf ./*", "deny": true}
+{"cmd": "trap 'rm -rf \"$T\"' EXIT; T=$(mktemp -d); echo x", "deny": false}
+{"cmd": "T=$(mktemp -d); trap \"rm -rf $T\" EXIT; echo x", "deny": false}
+{"cmd": "pushd /tmp/zz && rm -f *.log && popd", "deny": false}
+{"cmd": "timeout 60 bash -c 'while pgrep zzx; do sleep 1; done; rm -f /tmp/zz.lock'", "deny": false}
+{"cmd": "ssh host \"$(cat <<'EOF'\nrm -rf $OLD/*\nEOF\n)\"", "deny": false}
+{"cmd": "git commit -F - <<'EOF'\nfix: rm -rf $X/* больше не\nEOF", "deny": false}
+{"cmd": "gh issue comment 1 --body-file - <<'EOF'\nrm -rf $X/*\nEOF", "deny": false}
+{"cmd": "bash -n <<'EOF'\nrm -rf $X/*\nEOF", "deny": false}
+{"cmd": "bash -n -c 'rm -rf $X/*'", "deny": true}
+{"cmd": "zsh -c 'rm -rf ${D:?}/*'", "deny": false}
+{"cmd": "bash -c \"rm -rf \\${D:?}/*\"", "deny": false}
+{"cmd": "bash <<'EOF'\nset -u\nrm -rf \"$D\"/*\nEOF", "deny": false, "why": "та же форма без обёртки отклоняется: set -u; rm -rf \"$D\"/*; вложенный — прежний разбор"}
+{"cmd": "cat <<'EOF' | ssh host bash\nrm -rf $REMOTE_TMP/*\nEOF", "deny": false}
+{"cmd": "ssh host <<'EOF'\ncd /srv/app\nrm -rf ./*\nEOF", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "bash <<'EOF'\ncd /tmp/zz\nrm -rf ./*\nEOF", "deny": false, "why": "cd в скрипте до rm, глоб в скрипте со stdin"}
+{"cmd": "bash <<'EOF'\nrm -rf .\nEOF", "deny": false, "why": "bash исполняет rm -rf . в рабочей папке; вложенный — прежний разбор"}
+{"cmd": "sudo bash -c 'rm -rf /var/lib/app/cache/*'", "deny": false}
+{"cmd": "for d in a b; do (cd /tmp/zz/$d && rm -f *.o); done", "deny": false}
+{"cmd": "docker run --rm -v \"$PWD\":/w alpine sh -c 'rm -rf /w/build/*'", "deny": false}
+{"cmd": "podman exec ctr sh -c 'rm -rf $TMP/*'", "deny": false, "why": "podman exec: не на этой машине"}
+{"cmd": "gh api repos/o/r/contents/x -f message=\"rm -rf \\$X\"", "deny": false}
+{"cmd": "git rebase -i --exec 'rm -f .git/index.lock' HEAD~3", "deny": false}
+{"cmd": "git -c core.hooksPath=/dev/null commit -m \"chore: rm -rf build\"", "deny": false}
+{"cmd": "expect -c 'spawn rm -rf /tmp/zz-build; expect eof'", "deny": false}
+{"cmd": "nix-shell --run 'rm -rf $out/*'", "deny": false}
+{"cmd": "make clean CLEAN_CMD='rm -rf $(BUILD)/*'", "deny": false}
+{"cmd": "cat > Makefile <<'EOF'\nclean:\n\trm -rf $(BUILD)/*\nEOF", "deny": false}
+{"cmd": "cat > /tmp/zz.sh <<EOF\nrm -rf \\$1/*\nEOF", "deny": false}
+{"cmd": "bash -x /tmp/zz.sh /tmp/zz-build", "deny": false}
+{"cmd": "bash -c 'D=/tmp/zz; rm -rf \"$D\"/*'", "deny": true}
+{"cmd": "sh -c 'D=$(mktemp -d); rm -rf \"$D\"'", "deny": false}
+{"cmd": "ssh host 'D=/srv/old; rm -rf \"$D\"/*'", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "ssh host 'for d in /srv/a /srv/b; do rm -rf \"$d\"/*; done'", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "bash <<'EOF'\nfor f in /tmp/zz/*; do rm -f \"$f\"; done\nEOF", "deny": false}
+{"cmd": "bash <<'EOF'\nset -e\nT=$(mktemp -d)\ntrap 'rm -rf \"$T\"' EXIT\necho ok\nEOF", "deny": false}
+{"cmd": "cat <<'EOF' | bash\nD=/tmp/zz\nrm -rf \"$D\"/*\nEOF", "deny": false, "why": "D задана в скрипте до rm"}
+{"cmd": "bash -s <<'EOF'\nW=/tmp/zz\ncd \"$W\" && rm -f *.log\nEOF", "deny": false}
+{"cmd": "cd /tmp/zz && bash <<'EOF'\nrm -f build/*\nEOF", "deny": false, "why": "глоб после cd в скрипте со stdin Claude Code не проверяет"}
+{"cmd": "cd /tmp/zz && echo 'rm -f build/*' | bash", "deny": false}
+{"cmd": "cd /tmp/zz && sh -c 'rm -f build/*'", "deny": true}
+{"cmd": "cd /tmp/zz && ssh host 'rm -rf build/*'", "deny": false}
+{"cmd": "docker exec ctr sh -c 'cd /app && rm -rf tmp/*'", "deny": false}
+{"cmd": "kubectl exec pod -- bash -c 'cd /app && rm -rf cache/*'", "deny": false}
+{"cmd": "find /tmp/zz -name '*.o' -exec sh -c 'rm -f \"$1\"' _ {} \\;", "deny": false}
+{"cmd": "find . -type f -name '*.bak' -exec sh -c 'for f; do rm -f \"$f\"; done' sh {} +", "deny": false}
+{"cmd": "find . -name '*.bak' -exec bash -c 'rm -f \"$0\"' {} \\;", "deny": false}
+{"cmd": "xargs -I{} sh -c 'rm -rf \"{}\"/cache' < /tmp/zz/list.txt", "deny": false}
+{"cmd": "ssh host 'rm -f ~/tmp/*.log'", "deny": false}
+{"cmd": "while read -r d; do rm -rf \"$d\"; done < /tmp/zz/list.txt", "deny": false}
+{"cmd": "bash <<'EOF'\nwhile read -r d; do rm -rf \"$d\"; done < /tmp/zz/list.txt\nEOF", "deny": false}
+{"cmd": "ssh host 'cd /srv/app && git pull && rm -rf node_modules && npm ci'", "deny": false}
+{"cmd": "ssh host \"D=/srv/old; rm -rf \\$D/*\"", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(\"rm -rf /tmp/zz/build\", shell=True)\nEOF", "deny": false}
+{"cmd": "bash <<'EOF'\ncleanup() { rm -rf \"$1\"; }\ncleanup /tmp/zz/build\nEOF", "deny": false}
+{"cmd": "ssh host bash <<'EOF'\nset -e\ncd /srv/app\nrm -rf releases/old/*\nEOF", "deny": false}
+{"cmd": "ssh host <<'EOF'\nAPP=/srv/app\nrm -rf \"$APP\"/cache/*\nEOF", "deny": false}
+{"cmd": "bash -lc 'rm -rf \"$HOME\"/.cache/zz-none/*'", "deny": false}
+{"cmd": "bash <<EOF\nrm -rf $PWD/build/*\nEOF", "deny": false}
+{"cmd": "tmux send-keys -t w 'rm -rf $BUILD/*' Enter", "deny": false}
+{"cmd": "watch -n 5 'rm -f $LOGDIR/*.tmp'", "deny": false, "why": "watch исполняет rm по переменной; вложенный — прежний разбор"}
+{"cmd": "script -q -c 'rm -rf $OUT/*' /dev/null", "deny": false, "why": "script -c исполняет rm по переменной; вложенный — прежний разбор"}
+{"cmd": "cd /tmp/zz && find . -name '*.o' -exec sh -c 'rm -f build/*' \\;", "deny": false}
+{"cmd": "bash -c 'cd /tmp/zz && rm -rf ./*'", "deny": true}
+{"cmd": "sh -c 'cd \"$1\" && rm -rf ./*' _ /tmp/zz", "deny": true}
+{"cmd": "(cd /tmp/zz && rm -rf ./*)", "deny": true}
+{"cmd": "cd /tmp/zz && bash -c 'rm -rf ./*'", "deny": true}
+{"cmd": "ssh host 'cd /srv/app && rm -rf ./*'", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "ssh host 'rm -rf ./build'", "deny": false}
+{"cmd": "bash <<'EOF'\ncd /tmp/zz || exit 1\nrm -rf build\nEOF", "deny": false}
+{"cmd": "bash <<'EOF'\ncd /tmp/zz && rm -rf -- *\nEOF", "deny": false, "why": "cd в скрипте до rm, глоб в скрипте со stdin"}
+{"cmd": "ssh host 'cd /srv/app; rm -rf *'", "deny": false, "why": "ssh: не на этой машине"}
+{"cmd": "docker exec ctr sh -c 'cd /app && rm -rf ./*'", "deny": false, "why": "docker exec: не на этой машине"}
+{"cmd": "bash -c 'cd /tmp/zz; rm -rf ./build/*'", "deny": true}
+{"cmd": "bash -c 'pushd /tmp/zz >/dev/null && rm -f *.log'", "deny": false}
+{"cmd": "bash -c 'rm -rf \"$0\"' /tmp/zz/build", "deny": false}
+{"cmd": "sh -c 'rm -rf \"$@\"' sh /tmp/zz/build", "deny": false}
+{"cmd": "bash -s <<'EOF' -- /tmp/zz/build\nrm -rf \"$1\"\nEOF", "deny": false}
+{"cmd": "xargs -r -0 sh -c 'rm -rf \"$@\"' sh < /tmp/zz/list.txt", "deny": false}
+{"cmd": "X=1 rm -f a", "deny": false}
+{"cmd": "A=rm; echo $A", "deny": false}
+{"cmd": "# rm -rf later", "deny": false}
+{"cmd": "echo format", "deny": false}

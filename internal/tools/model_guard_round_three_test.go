@@ -112,6 +112,25 @@ func TestModelGuardDeclarationPrefixAssigns(t *testing.T) {
 	})
 }
 
+// Модель префиксом перед специальной встроенной (export, readonly, `:`): в posix
+// присваивание остаётся в оболочке и доходит до claude (тикет model-guard-posix-env-model)
+func TestModelGuardEnvModelSpecialBuiltinPrefix(t *testing.T) {
+	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	runClientOptionCases(t, tool, []clientOptionCase{
+		{"posix export", `set -o posix; ANTHROPIC_MODEL=sonnet export A; claude -p hi`, false, ""},
+		{"posix readonly", `set -o posix; ANTHROPIC_MODEL=sonnet readonly A; claude -p hi`, false, ""},
+		{"posix colon", `set -o posix; ANTHROPIC_MODEL=sonnet :; claude -p hi`, false, ""},
+		{"posix set", `set -o posix; ANTHROPIC_MODEL=sonnet set -e; claude -p hi`, false, ""},
+		{"posix exec redirect", `set -o posix; ANTHROPIC_MODEL=sonnet exec 3>/dev/null; claude -p hi`, false, ""},
+		{"exec claude", `ANTHROPIC_MODEL=sonnet exec claude -p hi`, false, ""},
+		{"posix quoted export", `set -o posix; ANTHROPIC_MODEL=sonnet "export" A; claude -p hi`, false, ""},
+		{"posix backslash readonly", `set -o posix; ANTHROPIC_MODEL=sonnet \readonly A; claude -p hi`, false, ""},
+		{"declare prefix stays temporary", `set -o posix; ANTHROPIC_MODEL=sonnet declare Q; claude -p --model opus hi`, true, ""},
+		{"approved model before export", `set -o posix; ANTHROPIC_MODEL=opus export A; claude -p hi`, true, ""},
+		{"regular builtin keeps prefix temporary", `ANTHROPIC_MODEL=sonnet true; claude -p --model opus hi`, true, ""},
+	})
+}
+
 func TestNestedShellSyntheticTmuxOffset(t *testing.T) {
 	command := `D=/tmp/work; tmux new -d 'bash -c "cd $D && claude -p --model opus hi"'; D=/tmp/late`
 	calls, err := shellcmd.Calls(command)

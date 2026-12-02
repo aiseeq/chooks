@@ -2147,6 +2147,16 @@ func envCandidate(name, value string, dynamic bool) (modelCandidate, bool) {
 	return modelCandidate{value: value, dynamic: dynamic}, true
 }
 
+// posixSpecialBuiltins — специальные встроенные POSIX и source (bash 5.3,
+// Special Builtins): префикс перед ними в posix остаётся в оболочке. Голые
+// export и readonly mvdan/sh отдаёт DeclClause, в кавычках (`"export" A`) —
+// вызовом
+var posixSpecialBuiltins = map[string]bool{
+	":": true, ".": true, "source": true, "break": true, "continue": true, "eval": true, "exec": true,
+	"exit": true, "export": true, "readonly": true, "return": true, "set": true, "shift": true,
+	"times": true, "trap": true, "unset": true,
+}
+
 // envModelCandidates — модели из присваиваний переменных modelEnvNames, что
 // действуют на claude: префиксом вызова, за которым (и за обёртками вроде
 // timeout) claude или оболочка, присваиванием env перед claude,
@@ -2169,11 +2179,27 @@ func envModelCandidates(script string, calls []shellcmd.Call, logger core.Logger
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.DeclClause:
-			// export, declare и родня: присваивания уходят в окружение следующих команд
+			// export, declare и родня: присваивания уходят в окружение
+			// следующих команд; префикс export и readonly (`A=x export B`,
+			// DeclClause.Assigns с mvdan.cc/sh v3.15) в posix остаётся в
+			// оболочке, префикс declare, typeset и local — нет
+			if posixSpecialBuiltins[n.Variant.Value] {
+				found = append(found, assignedModels(script, n.Assigns)...)
+			}
 			found = append(found, assignedModels(script, n.Args)...)
 		case *syntax.CallExpr:
 			if len(n.Args) > 0 {
-				found = append(found, callEnvModels(script, n, calls, logger)...)
+				callFound := callEnvModels(script, n, calls, logger)
+				found = append(found, callFound...)
+				// A=x :, A=x set -e, A=x exec 3>f — префикс специальной
+				// встроенной в posix остаётся в оболочке и доходит до claude
+				// за ней; `A=x exec claude` цепочка callEnvModels уже нашла.
+				//
+				// `\readonly A`: literalValue оставляет обратную косую черту
+				// буквы, имени встроенной она не меняет
+				if name, ok := literalValue(n.Args[0]); ok && posixSpecialBuiltins[strings.ReplaceAll(name, `\`, "")] && len(callFound) == 0 {
+					found = append(found, assignedModels(script, n.Assigns)...)
+				}
 			} else {
 				// A=x; export A — присваивание без команды уходит в окружение
 				// после export

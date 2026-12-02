@@ -2,13 +2,11 @@ package tools
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path"
 	"regexp"
 	"strings"
 
-	"github.com/aiseeq/akit/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
@@ -36,12 +34,6 @@ import (
 //
 // Третья форма — цель сама рабочая папка Bash или её родитель
 // (workspaceReasons, «would remove a workspace directory»).
-//
-// Вызовы rm и rmdir берутся из двух источников (rmSources): прежнего разбора
-// со своими списками обёрток и akit shellcmd (rm_guard_shellcmd.go); отказ —
-// если отказывает любой. Прежний разбор остаётся ради форм, где rm
-// исполняется, а shellcmd его не видит: time --, переменная или подстановка
-// в слове команды, функция-обёртка с "$@", перенаправление перед time
 type RmGuardTool struct {
 	*BaseTool
 	lookupEnv func(string) (string, bool)
@@ -123,140 +115,50 @@ func (t *RmGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput) (
 	if !t.IsEnabled() || !core.IsShellTool(input.ToolName) || !strings.Contains(cmd, "rm") {
 		return &core.ValidationResult{IsValid: true}, nil
 	}
-	sources, err := t.rmReasons(cmd, input.CWD)
-	if err != nil {
-		return nil, err
-	}
-	var nested *shellcmd.NestedError
-	switch {
-	case errors.As(sources.shellcmdErr, &nested):
-		t.Logger().Warn("rm guard: shellcmd did not parse a nested script, its found calls are judged", "error", sources.shellcmdErr)
-	case sources.shellcmdErr != nil:
-		t.Logger().Debug("rm guard: shellcmd did not parse the command, the old parse decides", "error", sources.shellcmdErr)
-	}
-	header, reasons := sources.merged()
-	if len(reasons) == 0 {
-		return &core.ValidationResult{IsValid: true}, nil
-	}
-	t.Logger().Debug("rm Claude Code would ask about denied", "reasons", len(reasons), "source", sources.label())
-	violation := core.NewViolation("rm_guard", header, reasons[0], core.LevelCritical, 0, 0)
-	return core.NewValidationResult(false, []core.Violation{violation}, reasons), nil
-}
-
-// rmForms причины отказа по формам: переменная или HOME в цели, относительный
-// глоб после cd, рабочая папка
-type rmForms struct {
-	vars, cdGlob, workspace []string
-}
-
-func (f rmForms) denied() bool {
-	return len(f.vars)+len(f.cdGlob)+len(f.workspace) > 0
-}
-
-// rmSources причины по вызовам rm и rmdir из двух источников: прежнего разбора
-// команды (main: свои списки обёрток rmWrappers, cdWrappers) и akit shellcmd.
-// Отказ, если отказывает любой: объединение по построению не слабее main
-type rmSources struct {
-	main, shellcmd rmForms
-	// shellcmdErr ошибка разбора shellcmd: внешний скрипт не разобран —
-	// решает прежний разбор; ошибка вложенного скрипта (NestedError) —
-	// найденные вызовы всё равно судятся
-	shellcmdErr error
-}
-
-// label какой источник отказал — для журнала и меры, не для текста агенту
-func (s rmSources) label() string {
-	switch m, sc := s.main.denied(), s.shellcmd.denied(); {
-	case m && sc:
-		return "both"
-	case m:
-		return "main"
-	case sc:
-		return "shellcmd"
-	}
-	return ""
-}
-
-// merged заголовок первой формы с причинами и все причины без повторов
-func (s rmSources) merged() (string, []string) {
-	header := rmGuardHeader
-	var reasons []string
-	for _, form := range []struct {
-		header      string
-		main, shell []string
-	}{
-		{rmGuardHeader, s.main.vars, s.shellcmd.vars},
-		{rmCdGlobHeader, s.main.cdGlob, s.shellcmd.cdGlob},
-		{rmWorkspaceHeader, s.main.workspace, s.shellcmd.workspace},
-	} {
-		if len(reasons) == 0 {
-			header = form.header
-		}
-		reasons = append(append(reasons, form.main...), form.shell...)
-	}
-	return header, deduplicateStrings(reasons)
-}
-
-// rmReasons причины отказа обоих источников
-func (t *RmGuardTool) rmReasons(cmd, cwd string) (rmSources, error) {
 	script := &shScript{}
 	parseShell(cmd, false, script)
-	var vars *rmVars
-	if strings.Contains(cmd, "$") {
-		vars = t.trackVars(script, cwd)
-	}
-	var s rmSources
-	var err error
-	if s.main, err = t.mainReasons(script, vars, cwd); err != nil {
-		return rmSources{}, err
-	}
-	calls, callsErr := shellcmd.Calls(cmd)
-	s.shellcmdErr = callsErr
-	var nested *shellcmd.NestedError
-	if callsErr != nil && !errors.As(callsErr, &nested) {
-		return s, nil
-	}
-	if s.shellcmd, err = t.shellcmdReasons(cmd, calls, script, vars, cwd); err != nil {
-		return rmSources{}, err
-	}
-	return s, nil
-}
-
-// mainReasons причины по вызовам rm, найденным прежним разбором: обёртки
-// снимают commandWords и cdCommandWords
-func (t *RmGuardTool) mainReasons(script *shScript, vars *rmVars, cwd string) (rmForms, error) {
-	var f rmForms
-	var rms [][]shWord
+	var reasons []string
 	for _, c := range script.cmds {
 		words := commandWords(c.words)
 		if len(words) == 0 || (commandName(words[0].raw) != "rm" && commandName(words[0].raw) != "rmdir") {
 			continue
 		}
-		f.vars = append(f.vars, homeGlobReasons(words)...)
-		if !c.nested {
-			rms = append(rms, words)
+		for k, w := range words[1:] {
+			if !w.redirect && rmHomeGlob.MatchString(w.raw) {
+				reasons = append(reasons, rmInvocation(words, k+1, "")+": удаление всего в HOME Claude Code остановит, укажи более узкий литеральный путь")
+			}
 		}
 	}
-	if vars != nil {
+	if strings.Contains(cmd, "$") {
+		vars := t.trackVars(script, input.CWD)
 		for _, c := range script.cmds {
-			f.vars = append(f.vars, t.checkCommand(c.words, vars, inlineNone)...)
+			reasons = append(reasons, t.checkCommand(c.words, vars, inlineNone)...)
 		}
 	}
-	f.cdGlob = cdGlobReasons(script, cwd)
-	var err error
-	f.workspace, err = t.workspaceReasons(script, cwd, rms)
-	return f, err
-}
-
-// homeGlobReasons цель ~/* — удаление всего в HOME
-func homeGlobReasons(words []shWord) []string {
-	var reasons []string
-	for k, w := range words[1:] {
-		if !w.redirect && rmHomeGlob.MatchString(w.raw) {
-			reasons = append(reasons, rmInvocation(words, k+1, "")+": удаление всего в HOME Claude Code остановит, укажи более узкий литеральный путь")
-		}
+	workspace, err := t.workspaceReasons(script, input.CWD)
+	if err != nil {
+		return nil, err
 	}
-	return reasons
+	header := rmGuardHeader
+	for _, form := range []struct {
+		header  string
+		reasons []string
+	}{
+		{rmCdGlobHeader, cdGlobReasons(script, input.CWD)},
+		{rmWorkspaceHeader, workspace},
+	} {
+		if len(reasons) == 0 {
+			header = form.header
+		}
+		reasons = append(reasons, form.reasons...)
+	}
+	if len(reasons) == 0 {
+		return &core.ValidationResult{IsValid: true}, nil
+	}
+	reasons = deduplicateStrings(reasons)
+	t.Logger().Debug("rm Claude Code would ask about denied", "reasons", len(reasons))
+	violation := core.NewViolation("rm_guard", header, reasons[0], core.LevelCritical, 0, 0)
+	return core.NewValidationResult(false, []core.Violation{violation}, reasons), nil
 }
 
 // rmVars что Claude Code знает о переменных команды
@@ -387,12 +289,6 @@ func (v *rmVars) applyBindings(bindings []binding, refs map[string]bool, cwd str
 		}
 		v.trackDerived(b, cwd)
 	}
-}
-
-// shellCFlag слово — флаг оболочки с c (-c, -lc, -ec): следующее слово —
-// текст скрипта
-func shellCFlag(arg string) bool {
-	return len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.Contains(arg[1:], "c")
 }
 
 // commandBindings присваивания одной простой команды; второй результат —
@@ -700,7 +596,7 @@ func startsCommand(raw string) bool {
 // checkInline разбирает строку eval, trap или sh -c как отдельную команду
 func (t *RmGuardTool) checkInline(text string, v *rmVars, src inline) []string {
 	inner := &shScript{}
-	parseInline(text, inner)
+	parseShell(text, false, inner)
 	var reasons []string
 	for _, c := range inner.cmds {
 		reasons = append(reasons, t.checkCommand(c.words, v, src)...)
@@ -712,7 +608,7 @@ func (t *RmGuardTool) checkInline(text string, v *rmVars, src inline) []string {
 // внешней оболочки ему не видны, в двойных их раскрывает внешняя оболочка
 func (t *RmGuardTool) checkShellC(args []shWord, v *rmVars) []string {
 	for k, w := range args {
-		if !shellCFlag(w.raw) || k+1 >= len(args) {
+		if !strings.HasPrefix(w.raw, "-") || !strings.Contains(w.raw[1:], "c") || k+1 >= len(args) {
 			continue
 		}
 		script := args[k+1]
@@ -899,25 +795,17 @@ func cdGlobReasons(s *shScript, cwd string) []string {
 		if name := commandName(words[0].raw); name != "rm" && name != "rmdir" {
 			continue
 		}
-		reasons = append(reasons, cdGlobTargetReasons(cmds, words, rmCommandIndex, cwd)...)
-	}
-	return reasons
-}
-
-// cdGlobTargetReasons относительные глобы одного вызова rm; rmIndex — номер
-// его команды в cmds для исключения Claude Code, -1 — без исключения
-func cdGlobTargetReasons(cmds []shCommand, words []shWord, rmIndex int, cwd string) []string {
-	var reasons []string
-	for k, w := range words[1:] {
-		if w.redirect || strings.HasPrefix(w.raw, "-") || !relativeDirGlob(w.text) {
-			continue
+		for k, w := range words[1:] {
+			if w.redirect || strings.HasPrefix(w.raw, "-") || !relativeDirGlob(w.text) {
+				continue
+			}
+			if !multiLevelDirGlob(w.text) && claude330AllowsCdGlob(cmds, w, cwd, rmCommandIndex) {
+				continue
+			}
+			absolute := "/полный/путь/" + strings.TrimPrefix(unquoteWord(w.text), "./")
+			reasons = append(reasons, fmt.Sprintf("%s: после cd каталог глоба %s заранее не известен, укажи литеральный абсолютный путь: %s",
+				rmInvocation(words, k+1, ""), w.text, rmInvocation(words, k+1, absolute)))
 		}
-		if !multiLevelDirGlob(w.text) && claude330AllowsCdGlob(cmds, w, cwd, rmIndex) {
-			continue
-		}
-		absolute := "/полный/путь/" + strings.TrimPrefix(unquoteWord(w.text), "./")
-		reasons = append(reasons, fmt.Sprintf("%s: после cd каталог глоба %s заранее не известен, укажи литеральный абсолютный путь: %s",
-			rmInvocation(words, k+1, ""), w.text, rmInvocation(words, k+1, absolute)))
 	}
 	return reasons
 }
@@ -1173,9 +1061,9 @@ func withInlineScripts(cmds []shCommand) []shCommand {
 		}
 		args := words[1:]
 		for k, w := range args {
-			if shellCFlag(w.raw) && k+1 < len(args) {
+			if strings.HasPrefix(w.raw, "-") && strings.Contains(w.raw[1:], "c") && k+1 < len(args) {
 				inner := &shScript{}
-				parseInline(unquoteWord(args[k+1].text), inner)
+				parseShell(unquoteWord(args[k+1].text), false, inner)
 				out = append(out, withInlineScripts(inner.cmds)...)
 				break
 			}

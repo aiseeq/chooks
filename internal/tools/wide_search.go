@@ -22,14 +22,20 @@ const WideSearchHintText = "дерево большое: код — `git grep` �
 // .claude/improve/runs (1,4 ГБ) — из обходов 20–21.11; sc2 и sc2/demu
 // (корпуса и данные demu, grep -rl прочитал 568 МБ 21.11)
 var wideRoots = []string{"", ".cache", ".cache/claude-tmp", ".cache/claude-tmp/claude-1000", "git", "work",
-	".local/state", ".local/state/worker", ".claude/projects", ".claude/improve/runs", "sc2", "sc2/demu"}
+	".local/state", ".local/state/worker", transcriptsRoot, ".claude/improve/runs", "sc2", "sc2/demu"}
+
+// transcriptsRoot — корень, у которого широкие и прямые потомки: папка
+// транскриптов одного проекта — до 2,9 ГБ (случай 03.12 03:50 CET), а список
+// проектов меняется. Глубже (папка сессии, subagents) и файл сессии — нет
+const transcriptsRoot = ".claude/projects"
 
 // shallowSearchMaxDepth — глубина find и rg, до которой обход не считается
 // широким (тикеты wide-search-shallow-find, wide-search-depth-flags)
 const shallowSearchMaxDepth = 3
 
 // WideSearch — первый в команде рекурсивный обход большого дерева: grep -r,
-// rg, find, du, ls -R по пути из wideRoots или его предку. Относительный
+// rg, find, du, ls -R по пути из wideRoots, его предку или папке транскриптов
+// одного проекта. Относительный
 // путь и вызов без пути — от cwd (cd и pushd с известным путём, cd без
 // пути — домой, меняют его для следующих вызовов в порядке shellcmd.Calls;
 // cd в подоболочке тоже, cd - и cd -P путь не меняют — для подсказки это
@@ -68,7 +74,7 @@ func WideSearch(command, cwd, home string) (string, error) {
 			if !known {
 				continue
 			}
-			if dir := resolvePath(text, p.tilde, cwd, home); isWideRoot(dir, home) {
+			if dir := resolvePath(text, p.tilde, cwd, home); isWideRoot(dir, home) || isTranscriptsDir(dir, home) && !namedGlob(text) {
 				return c.Name + " " + dir, nil
 			}
 		}
@@ -590,4 +596,17 @@ func isWideRoot(dir, home string) bool {
 		}
 	}
 	return false
+}
+
+// isTranscriptsDir — dir — папка транскриптов одного проекта: имя — его путь,
+// где / заменены на «-», поэтому начинается с «-» (файлы корня — нет)
+func isTranscriptsDir(dir, home string) bool {
+	return home != "" && filepath.Dir(dir) == filepath.Join(home, transcriptsRoot) && strings.HasPrefix(filepath.Base(dir), "-")
+}
+
+// namedGlob — глоб с началом имени (c80db480*.jsonl) вместо всех файлов
+// каталога (*.jsonl): одна сессия, а не весь проект
+func namedGlob(text string) bool {
+	i := strings.IndexAny(text, "*?[")
+	return i > 0 && text[i-1] != '/'
 }

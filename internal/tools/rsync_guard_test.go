@@ -32,6 +32,8 @@ func TestRsyncGuardProbes(t *testing.T) {
 		{`rsync -a --delete src/ "$D" -@ 1`, true},
 		{`rsync -a --delete src/ "$D" --zl 9`, true},
 		{`rsync -a --delete src/ "$D" --stop-at 2026-12-01T00:00`, true},
+		// Незакрытый heredoc bash выполняет, shellcmd разбирает
+		{"rsync -a --delete src/ $R/\ncat <<E\nx", true},
 		{`rsync -a src/ dst/`, false},
 		{`rsync -a --delete src/ /tmp/x/`, false},
 		{`rsync -a src/ $R/`, false},
@@ -50,6 +52,8 @@ func TestRsyncGuardProbes(t *testing.T) {
 		{`rsync -a --delete src/ /x/ --copy-as "$U"`, false},
 		{`rsync -a --delete src/ /x/ --max-alloc "$M"`, false},
 		{`rsync -a --delete $S/ /tmp/x/`, false},
+		// Ошибка разбора — пропуск (тикет shellcmd-parse-error-pass)
+		{"rsync -a --delete src/ $R/\nif then", false},
 	}
 	for _, probe := range probes {
 		t.Run(probe.command, func(t *testing.T) {

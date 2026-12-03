@@ -65,7 +65,9 @@ func (t *GitGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput) 
 	calls, err := shellcmd.Calls(input.Command)
 	if calls == nil {
 		if err != nil {
-			// Команду не разбирает и bash -n: оболочка её не выполнит
+			// Отказ разбора — пропуск: bash выполняет строки до строки с ошибкой, но
+			// разрушающих git в таких командах не встречалось (тикет
+			// shellcmd-parse-error-pass); случаи видны в логе
 			t.Logger().Warn("git_guard: shellcmd не разобрал команду", "error", err)
 		}
 		return &core.ValidationResult{IsValid: true}, nil

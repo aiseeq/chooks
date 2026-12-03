@@ -454,3 +454,33 @@ func gitGuardTestContext(t *testing.T) context.Context {
 	}
 	return hookctx.WithRequest(context.Background(), request)
 }
+
+// Команда с ошибкой разбора пропускается (решение по тикету
+// shellcmd-parse-error-pass), хотя bash выполнит строки до строки с ошибкой;
+// без ошибки та же строка — отказ. Незакрытый heredoc верхнего уровня — не
+// ошибка разбора: bash его выполняет
+func TestGitGuardParseErrorPasses(t *testing.T) {
+	shared, _ := gitGuardTree(t)
+	logger, err := core.NewLogger(core.DefaultLoggerConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, _ := NewGitGuardTool(core.ToolConfig{Enabled: true}, logger)
+	tool.tempRoots = nil
+	for command, valid := range map[string]bool{
+		"git reset --hard":                  false,
+		"git reset --hard\nif then":         true,
+		"git reset --hard\ncase x in":       true,
+		"git reset --hard\ncat <<E\nx":      false,
+		"git reset --hard\ncat <<E\nx\nE\n": false,
+	} {
+		_, parseErr := shellcmd.Calls(command)
+		if valid != (parseErr != nil) {
+			t.Errorf("%q: ошибка разбора %v", command, parseErr)
+		}
+		input := &core.ToolInput{ToolName: "Bash", Command: command, CWD: shared, AgentID: "a1"}
+		if got, err := tool.ValidateTool(gitGuardTestContext(t), input); err != nil || got.IsValid != valid {
+			t.Errorf("%q: %v valid=%v, нужно %v", command, err, got.IsValid, valid)
+		}
+	}
+}

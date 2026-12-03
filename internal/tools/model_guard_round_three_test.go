@@ -108,7 +108,11 @@ func TestModelGuardDeclarationPrefixAssigns(t *testing.T) {
 		{"posix declare bare", `set -o posix; CLAUDE_CODE_SIMPLE=1 declare A; claude -p --model opus hi`, false, "CLAUDE_CODE_SIMPLE"},
 		{"posix export inside tmux", `tmux new -d 'set -o posix; HOME=/tmp/x export A; claude -p --model opus hi'`, false, "HOME"},
 		{"posix export before tmux", `set -o posix; HOME=/tmp/x export A; tmux new -d 'claude -p --model opus hi'`, false, "HOME"},
-		{"posix self home prefix", `set -o posix; HOME="$HOME" export A; claude -p --model opus hi`, true, ""},
+		// HOME сам на себя безопасен, но akit v1.94.2 снова разбирает объявление после префикса
+		// как вызов, и значение префикса считается невидимым - как у `HOME="$HOME" :`
+		{"posix self home prefix", `set -o posix; HOME="$HOME" export A; claude -p --model opus hi`, false, "HOME"},
+		{"posix self home prefix before colon", `set -o posix; HOME="$HOME" :; claude -p --model opus hi`, false, "HOME"},
+		{"foreign prefix before export", `set -o posix; FOO=1 export A; claude -p --model opus hi`, true, ""},
 	})
 }
 

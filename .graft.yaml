@@ -76,14 +76,14 @@ tasks:
     desc: тесты
     usage: <флаги go test, например -run TestX>
     tests: go
-    run: ['go test -json {args} ./...']
+    run: ['go test -json -timeout 0 {args} ./...']
   test-race:
     desc: тесты с детектором гонок
-    run: [go test -race ./...]
+    run: [go test -race -timeout 0 ./...]
   cover:
     desc: покрытие тестами
     run:
-      - go test -coverprofile=coverage.out ./...
+      - go test -timeout 0 -coverprofile=coverage.out ./...
       - sh: go tool cover -func=coverage.out | tail -1
   fmt:
     desc: отформатировать код
@@ -112,11 +112,12 @@ tasks:
   smoke:
     desc: гейт коммита, сборка и тесты
     tests: go
+    # -timeout 0 во всех go test: срок снимает тестовый бинарь вместе со сделанным (тикет go-test-timeout-0)
     # Без remote: go test здесь идёт из кеша 0–1 с, на PC с холодным кешем
     # 9–14 с; ожидание гейта - допуск местных шагов (graft-master 31.10)
     run:
       - go build ./...
-      - go test -json ./...
+      - go test -json -timeout 0 ./...
 
 # go fix -diff ./... после go vet: модернизаторы тулчейна не оставляют правок.
 go_fix:

@@ -180,6 +180,9 @@ func Render(ctx context.Context, stdin io.Reader, logger core.Logger) (string, e
 	// Имя проекта сравнивает каталог из ввода с $HOME лексически: MatchPath
 	match := request.MatchPath(hookctx.EnvHome)
 	line, title := buildForRuntime(ctx, request.RuntimeDir(), &match, input, used, bar, now, visible, logger)
+	if part := rushPart(now, logger); part != "" {
+		line += dim + " · " + reset + part
+	}
 	titleErr := desktop.SetTerminalTitleForRequest(context.WithoutCancel(ctx), title, request)
 	if titleErr != nil {
 		logger.Warn("terminal title not set", "error", titleErr)

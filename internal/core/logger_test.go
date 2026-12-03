@@ -249,7 +249,7 @@ func TestLogger_HidesSecretsInEveryField(t *testing.T) {
 // сам ротирует файл по порогу, как AppendLine
 func TestLongLivedLoggerFollowsRotation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "chooks.log")
-	logger, err := NewLongLivedLoggerIn(LoggerConfig{Level: "info", Output: "file", LogFile: path, MaxSizeMB: 1}, io.Discard, nil)
+	logger, err := NewLongLivedLoggerIn(LoggerConfig{Level: "info", Output: "file", LogFile: path, MaxSizeMB: 1}, io.Discard, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

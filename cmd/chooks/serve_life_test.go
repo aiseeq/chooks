@@ -808,6 +808,185 @@ func TestServeLateCommit(t *testing.T) {
 	}
 }
 
+// fifoReader читает FIFO, пока тест не кончится; text — прочитанное
+type fifoReader struct {
+	mu   sync.Mutex
+	data []byte
+}
+
+func readFIFO(t *testing.T, path string) *fifoReader {
+	t.Helper()
+	// O_RDWR: открытие не ждёт писателя, и EOF между строками нет
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Close() })
+	r := &fifoReader{}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := file.Read(buf)
+			r.mu.Lock()
+			r.data = append(r.data, buf[:n]...)
+			r.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return r
+}
+
+func (r *fifoReader) text() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return string(r.data)
+}
+
+// daemon-answer-before-log: 02.12 02:52 вердикт pre-tool-use был готов через
+// 11 мс, но ответ ждал записи на фризе диска, и вызов отменён на 15 с; отказ
+// так теряется. Настоящий chooks serve и прокси, лог и файл длительностей —
+// FIFO без читателя: запись стоит с самого старта демона. Отказ приходит
+// сразу и от демона, слоты не держатся, строки после размораживания целы,
+// остановка чистая
+func TestServeDenialPastFrozenLogs(t *testing.T) {
+	home := t.TempDir()
+	writeFiles(t, home, map[string]string{".config/chooks/config.yaml": serveConfig})
+	logs := filepath.Join(home, ".claude", "logs")
+	if err := os.MkdirAll(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFIFO, rowsFIFO := filepath.Join(logs, "chooks.log"), filepath.Join(logs, durationsFile)
+	for _, path := range []string{logFIFO, rowsFIFO} {
+		if err := syscall.Mkfifo(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exe, err := selfExe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(socketDir(t), "d.sock")
+	var stderr bytes.Buffer
+	daemon := exec.Command(exe, "serve", "--socket", socket)
+	daemon.Env, daemon.Dir, daemon.Stderr = append(absoluteEnv(home), argvCLIHelper+"=1"), home, &stderr
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		if _, err := proc.StopChild(daemon.Process.Pid, 10*time.Second, func() error { return daemon.Process.Signal(syscall.SIGTERM) }); err != nil {
+			t.Errorf("stop daemon: %v", err)
+		}
+		if err := daemon.Wait(); err != nil {
+			t.Errorf("daemon exit: %v", err)
+		}
+	}
+	t.Cleanup(stop)
+	if !waitFor(t, 10*time.Second, func() bool { _, err := os.Stat(socket); return err == nil }) {
+		t.Fatal("no socket: the daemon waits for its log")
+	}
+	runs := filepath.Join(home, "cli-runs")
+	for range 3 {
+		answered := make(chan proxyRun, 1)
+		env := proxyEnv(t, absoluteEnv(home), socket, runs)
+		go func() {
+			answered <- runBinary(t, proxyHelper, []string{hookPreToolUse}, env, home,
+				[]byte(`{"session_id":"s1","tool_name":"Bash","tool_input":{"command":"kill -9 -1"}}`))
+		}()
+		var run proxyRun
+		select {
+		case run = <-answered:
+		case <-time.After(10 * time.Second):
+			// Запасной CLI стоит на FIFO: читатели его отпускают
+			readFIFO(t, logFIFO)
+			readFIFO(t, rowsFIFO)
+			<-answered
+			t.Fatal("the answer waits for the frozen log")
+		}
+		if run.code != exitBlocked || run.stderr == "" || run.elapsed > 2*time.Second {
+			t.Errorf("code %d stderr %q after %s, want the denial at once", run.code, run.stderr, run.elapsed)
+		}
+	}
+	if _, err := os.Stat(runs); err == nil {
+		t.Error("the denial came from CLI, not from the daemon")
+	}
+	log, rows := readFIFO(t, logFIFO), readFIFO(t, rowsFIFO)
+	if !waitFor(t, 10*time.Second, func() bool {
+		return strings.Count(log.text(), "hook blocked operation") == 3 && strings.Count(rows.text(), hookPreToolUse+"\ts1\t") == 3
+	}) {
+		t.Errorf("after the thaw: log\n%s\nrows\n%s", log.text(), rows.text())
+	}
+	stop()
+	if !waitFor(t, 5*time.Second, func() bool { return strings.Contains(log.text(), "daemon: stopped") }) {
+		t.Errorf("no last line; log\n%s", log.text())
+	}
+	if stderr.Len() > 0 {
+		t.Errorf("daemon stderr %q", stderr.String())
+	}
+}
+
+// Строка статуса в демоне замершего лога тоже не ждёт и слота не держит
+func TestServeStatusLinePastFrozenLog(t *testing.T) {
+	home := t.TempDir()
+	writeFiles(t, home, map[string]string{".config/chooks/config.yaml": serveConfig})
+	logs := filepath.Join(home, ".claude", "logs")
+	if err := os.MkdirAll(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(logs, "chooks.log"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts := startServer(t, nil, freshStart, func(s *server) { s.queue = core.NewLineQueue(func(error) {}, func(int) {}) })
+	t.Cleanup(func() {
+		readFIFO(t, filepath.Join(logs, "chooks.log"))
+		ts.srv.queue.Close(5 * time.Second)
+	})
+	conn, ack, reason := sendRequest(t, ts.path, selfRequest(t, hookStatusLine, absoluteEnv(home), `{"session_id":"s1"}`))
+	if ack != hookwire.Accepted {
+		t.Fatalf("ack %q %q", ack, reason)
+	}
+	sent := time.Now()
+	code, stdout, stderr := commitAndWait(t, conn)
+	if elapsed := time.Since(sent); code != exitAllowed || stdout == "" || elapsed > 2*time.Second {
+		t.Errorf("code %d stdout %q stderr %q after %s", code, stdout, stderr, elapsed)
+	}
+}
+
+// Сбои очереди демона видны в его stderr: ошибка записи и потерянное при
+// остановке
+func TestServeLineQueueReports(t *testing.T) {
+	stderr := &outputBuffer{}
+	queue := serveLineQueue(stderr)
+	if err := queue.Append(t.TempDir(), 0, "a directory is not a log"); err != nil {
+		t.Fatal(err)
+	}
+	if !queue.Flush(5 * time.Second) {
+		t.Fatal("not flushed")
+	}
+	fifo := filepath.Join(t.TempDir(), "log")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.Append(fifo, 0, "frozen"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	closeLineQueue(queue, stderr)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("stop took %s", elapsed)
+	}
+	if text := string(stderr.Bytes()); !strings.Contains(text, "chooks: daemon log line: ") || !strings.Contains(text, "chooks: daemon stopped, 1 log lines not written") {
+		t.Errorf("stderr %q", text)
+	}
+	readFIFO(t, fifo)
+}
+
 // durationLines — строки chooks-hooks.tsv, разбитые на столбцы
 func durationLines(t *testing.T, home string) [][]string {
 	t.Helper()

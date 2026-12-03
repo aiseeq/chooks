@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"runtime/debug"
 	"sync"
+
+	"github.com/aiseeq/chooks/internal/core"
 )
 
 // daemonCallKey — ключ ctx запроса, исполняемого демоном chooks serve
@@ -12,10 +14,12 @@ type daemonCallKey struct{}
 
 // daemonCall — то, что демон даёт запросу сверх hookctx.Context:
 // terminated закрывается, когда прокси сообщил о своём SIGTERM ('T');
-// orphan получает панику горутины запроса, которую запрос уже не ждёт
+// orphan получает панику горутины запроса, которую запрос уже не ждёт;
+// queue — очередь строк лога и длительностей: ответ прокси не ждёт диска
 type daemonCall struct {
 	terminated <-chan struct{}
 	orphan     func(value any, stack []byte)
+	queue      *core.LineQueue
 }
 
 // goroutinePanic — паника горутины запроса, поднятая снова в горутине,

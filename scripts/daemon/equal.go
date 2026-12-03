@@ -536,6 +536,9 @@ func snapshot(root string, pid int) (map[string]string, error) {
 				snap[rel] = string(tsvNorm(data))
 			} else {
 				data = normalizeSandbox(data, pid, root)
+				if len(data) == 0 && filepath.Base(rel) == "chooks.log" {
+					return nil // без строк лога CLI оставляет пустой файл, демон — никакого
+				}
 				snap[rel] = string(data)
 			}
 		}
@@ -545,6 +548,31 @@ func snapshot(root string, pid int) (map[string]string, error) {
 		return nil, fmt.Errorf("walk sandbox: %w", err)
 	}
 	return snap, nil
+}
+
+// durationRows — сколько строк в chooks-hooks.tsv песочницы
+func durationRows(home string) int {
+	data, err := os.ReadFile(filepath.Join(home, ".claude", "logs", "chooks-hooks.tsv"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintln(os.Stderr, "daemon: duration rows:", err)
+	}
+	return bytes.Count(data, []byte("\n"))
+}
+
+// waitDurationRow ждёт строку вызова: демон пишет строки лога и длительностей
+// очередью (core.LineQueue) после ответа, и строка длительностей — последняя.
+// Вызов без такой строки срок пережидает (statusline её не пишет и не ждёт); лог не в файл — ждать нечего
+func waitDurationRow(home string, before int) {
+	config, err := os.ReadFile(filepath.Join(home, ".config", "chooks", "config.yaml"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintln(os.Stderr, "daemon: sandbox config:", err)
+	}
+	if !bytes.Contains(config, []byte("output: file")) {
+		return
+	}
+	for deadline := time.Now().Add(time.Second); durationRows(home) <= before && time.Now().Before(deadline); {
+		time.Sleep(2 * time.Millisecond)
+	}
 }
 
 // fallbackState — файлы счёта fallbackwatch в каталоге состояния chooks
@@ -626,12 +654,8 @@ func (r *equalRun) invokeAt(binary string, c *eqCase, root string, setup, cleanu
 	if err != nil {
 		return observed{}, "", fmt.Errorf("fallback log: %w", err)
 	}
-	var o outcome
-	if c.cmd == "user-prompt-submit" && c.branch == "block" {
-		o, err = runOneUnderClaude(binary, args, list, dir, stdin, "unlisted")
-	} else {
-		o, err = runOne(binary, args, list, dir, stdin)
-	}
+	rowsBefore := durationRows(s.home)
+	o, err := runCase(binary, c, args, list, dir, stdin)
 	if err != nil {
 		return observed{}, "", fmt.Errorf("run hook: %w", err)
 	}
@@ -643,11 +667,22 @@ func (r *equalRun) invokeAt(binary string, c *eqCase, root string, setup, cleanu
 	if int64(len(data)) > info.Size() {
 		reason = strings.TrimSpace(string(data[info.Size():]))
 	}
+	if reason == "" && filepath.Base(binary) == "chooks-hook" && c.cmd != "statusline" {
+		waitDurationRow(s.home, rowsBefore)
+	}
 	files, err := snapshot(s.root, o.pid)
 	if err != nil {
 		return observed{}, "", err
 	}
 	return observed{code: o.code, stdout: string(normalizeSandbox(o.stdout, o.pid, s.root)), stderr: string(normalizeSandbox(o.stderr, o.pid, s.root)), files: files, elapsed: o.elapsed}, reason, nil
+}
+
+// runCase запускает вызов случая; отказу user-prompt-submit нужен родитель-claude
+func runCase(binary string, c *eqCase, args, env []string, dir string, stdin []byte) (outcome, error) {
+	if c.cmd == "user-prompt-submit" && c.branch == "block" {
+		return runOneUnderClaude(binary, args, env, dir, stdin, "unlisted")
+	}
+	return runOne(binary, args, env, dir, stdin)
 }
 
 func (r *equalRun) invokeAtCall(binary string, c *eqCase, root string, setup, cleanup bool) (observed, string, error) {

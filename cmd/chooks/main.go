@@ -439,7 +439,9 @@ func runHook(ctx context.Context, hookType string) (code int, err error) {
 		return exitError, fmt.Errorf("failed to load config: %w", err)
 	}
 
-	logger, err = core.NewLoggerIn(config.Logger, request.Stderr, request.Location())
+	queue := daemonQueue(ctx)
+	timer.setQueue(queue)
+	logger, err = newRequestLogger(config.Logger, request, queue)
 	if err != nil {
 		return exitError, fmt.Errorf("failed to create logger: %w", err)
 	}
@@ -467,6 +469,23 @@ func runHook(ctx context.Context, hookType string) (code int, err error) {
 		shadow.send(code, err)
 	}
 	return code, err
+}
+
+// daemonQueue — очередь строк демона; nil у CLI
+func daemonQueue(ctx context.Context) *core.LineQueue {
+	if call, ok := ctx.Value(daemonCallKey{}).(*daemonCall); ok {
+		return call.queue
+	}
+	return nil
+}
+
+// newRequestLogger — логгер запроса: у демона строки идут через его очередь, у
+// CLI (queue nil) пишутся сразу
+func newRequestLogger(config core.LoggerConfig, request hookctx.Context, queue *core.LineQueue) (core.FileLogger, error) {
+	if queue != nil {
+		return core.NewLongLivedLoggerIn(config, request.Stderr, request.Location(), queue)
+	}
+	return core.NewLoggerIn(config, request.Stderr, request.Location())
 }
 
 func handleLostHook(ctx context.Context, hookType string, lost bool, data []byte, request hookctx.Context, logger core.Logger) (bool, int, error) {
@@ -1183,7 +1202,7 @@ func runStatusLine(ctx context.Context, request hookctx.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
-	logger, err := core.NewLoggerIn(config.Logger, request.Stderr, request.Location())
+	logger, err := newRequestLogger(config.Logger, request, daemonQueue(ctx))
 	if err != nil {
 		return fmt.Errorf("failed to create logger: %w", err)
 	}

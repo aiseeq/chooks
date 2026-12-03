@@ -115,6 +115,29 @@ type testServer struct {
 
 type serverOption func(*server)
 
+// testQueue — очередь строк запросов, как у chooks serve
+func testQueue(t *testing.T) *core.LineQueue {
+	t.Helper()
+	queue := core.NewLineQueue(func(err error) { t.Errorf("queued line: %v", err) }, func(n int) { t.Errorf("%d queued lines dropped", n) })
+	testQueues.Store(queue, true)
+	t.Cleanup(func() {
+		testQueues.Delete(queue)
+		queue.Close(5 * time.Second)
+	})
+	return queue
+}
+
+// testQueues — очереди идущих тестов: файл, который пишет демон, читают после
+// flushQueues, иначе строка ответившего запроса бывает ещё не в файле
+var testQueues sync.Map
+
+func flushQueues() {
+	testQueues.Range(func(queue, _ any) bool {
+		queue.(*core.LineQueue).Flush(5 * time.Second)
+		return true
+	})
+}
+
 // startServer поднимает демон в процессе теста на временном сокете
 func startServer(t *testing.T, run hookRunner, options ...serverOption) *testServer {
 	t.Helper()
@@ -125,6 +148,7 @@ func startServer(t *testing.T, run hookRunner, options ...serverOption) *testSer
 		t.Fatal(err)
 	}
 	srv := newServer(logger)
+	srv.queue = testQueue(t)
 	if run != nil {
 		srv.run = run
 	}
@@ -561,6 +585,9 @@ func waitFor(t *testing.T, limit time.Duration, cond func() bool) bool {
 
 func readFile(t *testing.T, path string) string {
 	t.Helper()
+	if base := filepath.Base(path); base == durationsFile || base == "chooks.log" {
+		flushQueues()
+	}
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Error(err)
@@ -962,6 +989,7 @@ func sixColumns(text string) string {
 // fixtureTree — файлы фикстуры после вызова, нормализованные
 func fixtureTree(t *testing.T, root string, pid int) map[string]string {
 	t.Helper()
+	flushQueues()
 	tree := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {

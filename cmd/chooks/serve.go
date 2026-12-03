@@ -92,7 +92,10 @@ type hookRunner func(ctx context.Context, request hookctx.Context, hookType stri
 
 // server — демон chooks serve: принимает запросы прокси по unix-сокету
 type server struct {
-	logger   core.Logger
+	logger core.Logger
+	// queue — очередь строк лога и длительностей запросов (журнал тени — мимо
+	// неё); nil — запись сразу
+	queue    *core.LineQueue
 	run      hookRunner
 	sem      chan struct{}
 	inFlight sync.WaitGroup
@@ -180,7 +183,9 @@ SIGINT: перестать принимать, дообслужить идущи
 			if err != nil {
 				return fmt.Errorf("failed to load config: %w", err)
 			}
-			logger, err := core.NewLongLivedLoggerIn(config.Logger, request.Stderr, request.Location())
+			queue := serveLineQueue(request.Stderr)
+			defer closeLineQueue(queue, request.Stderr)
+			logger, err := core.NewLongLivedLoggerIn(config.Logger, request.Stderr, request.Location(), queue)
 			if err != nil {
 				return fmt.Errorf("failed to create logger: %w", err)
 			}
@@ -198,6 +203,7 @@ SIGINT: перестать принимать, дообслужить идущи
 			}
 			logger.Info("daemon: serving", "socket", where, "pid", os.Getpid(), "version", Version)
 			srv := newServer(logger)
+			srv.queue = queue
 			if config.Logger.Output == "file" && config.Logger.LogFile != "" {
 				srv.shadowLog, srv.shadowMaxMB = filepath.Join(filepath.Dir(config.Logger.LogFile), shadowJournalFile), config.Logger.MaxSizeMB
 			}
@@ -208,6 +214,23 @@ SIGINT: перестать принимать, дообслужить идущи
 	}
 	cmd.Flags().StringVar(&socket, "socket", "", "путь unix-сокета (без systemd)")
 	return cmd
+}
+
+// serveQueueClose — сколько остановка демона ждёт записи оставшихся строк
+const serveQueueClose = 2 * time.Second
+
+// serveLineQueue — очередь строк демона. Её сбои — в stderr (журнал systemd):
+// лог, который не пишется, о себе сообщить не может
+func serveLineQueue(stderr io.Writer) *core.LineQueue {
+	return core.NewLineQueue(
+		func(err error) { fmt.Fprintf(stderr, "chooks: daemon log line: %v\n", err) },
+		func(dropped int) { fmt.Fprintf(stderr, "chooks: daemon log queue full, %d lines dropped\n", dropped) })
+}
+
+func closeLineQueue(queue *core.LineQueue, stderr io.Writer) {
+	if lost := queue.Close(serveQueueClose); lost > 0 {
+		fmt.Fprintf(stderr, "chooks: daemon stopped, %d log lines not written\n", lost)
+	}
 }
 
 // listenSocket слушает path с правами 0600. Оставшийся сокет без демона
@@ -450,7 +473,7 @@ func (s *server) serveCommitted(conn *net.UnixConn, accepted time.Time, wire hoo
 		close(gone)
 		cancelCause(errProxyGone)
 	}()
-	call := &daemonCall{terminated: terminated, orphan: func(value any, stack []byte) {
+	call := &daemonCall{terminated: terminated, queue: s.queue, orphan: func(value any, stack []byte) {
 		s.logger.Error("daemon: panic in hook goroutine after its request answered", "hook", wire.Subcommand, "pid", wire.PID, "panic", fmt.Sprint(value), "stack", string(stack))
 	}}
 	ctx = context.WithValue(ctx, daemonCallKey{}, call)

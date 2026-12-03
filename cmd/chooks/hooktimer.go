@@ -83,6 +83,8 @@ type hookTimer struct {
 	// durations — файл длительностей; пусто — лог не в файле (тесты, отладка)
 	durations      string
 	durationsMaxMB int
+	// queue — очередь строк демона; nil (CLI) — строка пишется сразу
+	queue *core.LineQueue
 	// executor и fallback — кто исполнил вызов прокси chooks-hook (executorDaemon
 	// или executorCLI) и причина запасного пути; пусто — вызов не через прокси
 	executor, fallback string
@@ -188,6 +190,13 @@ func (t *hookTimer) setExecutor(executor, fallback string) {
 	t.executor, t.fallback = executor, fallback
 }
 
+// setQueue — очередь строк демона для файла длительностей
+func (t *hookTimer) setQueue(queue *core.LineQueue) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.queue = queue
+}
+
 // setDurations включает файл длительностей рядом с файлом лога
 func (t *hookTimer) setDurations(logger core.LoggerConfig) {
 	t.mu.Lock()
@@ -210,7 +219,7 @@ func (t *hookTimer) setDurations(logger core.LoggerConfig) {
 func (t *hookTimer) recordDuration(at time.Time, session string, elapsed time.Duration, status string) {
 	t.mu.Lock()
 	path, maxMB, logger, startup := t.durations, t.durationsMaxMB, t.logger, t.startup
-	executor, fallback := t.executor, t.fallback
+	executor, fallback, queue := t.executor, t.fallback, t.queue
 	t.mu.Unlock()
 	if path == "" {
 		return
@@ -226,7 +235,7 @@ func (t *hookTimer) recordDuration(at time.Time, session string, elapsed time.Du
 		fields = append(fields, executor, tsvField(fallback))
 	}
 	line := strings.Join(fields, "\t")
-	if err := core.AppendLine(path, maxMB, line); err != nil && logger != nil {
+	if err := queue.Append(path, maxMB, line); err != nil && logger != nil {
 		logger.Warn("hook duration log line", "hook", t.hook, "error", err)
 	}
 }

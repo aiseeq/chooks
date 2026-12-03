@@ -11,6 +11,8 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/aiseeq/chooks/internal/tailscan"
 
@@ -29,7 +31,8 @@ var claim = regexp.MustCompile(`(?i)(?:ещё|еще) не отправлено|
 // chatCall — открывает ли команда Bash чат: вызов reddy (через обёртки,
 // bash -c, переменную с путём), первое слово после флагов — history. Слова
 // reddy и history в тексте правки, тикета или промпта — не вызов (ложный
-// пропуск 29.10 12:15 у chooks-master)
+// пропуск 29.10 12:15 у chooks-master). Чтение кэша без сети (--offline) — не
+// свежая проверка чата (пропуск 02.12 12:02, c80db480:2770)
 func chatCall(command string) bool {
 	calls, err := shellcmd.Calls(command)
 	var nested *shellcmd.NestedError
@@ -41,9 +44,9 @@ func chatCall(command string) bool {
 		if path.Base(call.Name) != "reddy" {
 			continue
 		}
-		for _, arg := range call.Args {
+		for j, arg := range call.Args {
 			if arg != "" && arg[0] != '-' {
-				if arg == "history" {
+				if arg == "history" && !offline(call.Args[j+1:]) {
 					return true
 				}
 				break
@@ -51,6 +54,33 @@ func chatCall(command string) bool {
 		}
 	}
 	return false
+}
+
+// offline — включён ли --offline в аргументах reddy history. Флаги — как у
+// reddy (пакет flag): `-x` и `--x`, вперемешку с <чат>, действует последний,
+// после `--` флагов нет, слово после --since — его значение. Негодное значение
+// (`--offline=x`) reddy отвергает, и чат не открыт — тоже true. Флаг через
+// переменную, массив или "$@" не виден: такой вызов засчитывается
+func offline(args []string) bool {
+	var on bool
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			break
+		}
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(args[i], "-"), "-"), "=")
+		switch {
+		case !strings.HasPrefix(args[i], "-"):
+		case name == "since" && !hasValue:
+			i++
+		case name == "offline":
+			parsed, err := strconv.ParseBool(value)
+			if hasValue && err != nil {
+				return true
+			}
+			on = !hasValue || parsed
+		}
+	}
+	return on
 }
 
 // Claim — первая фраза о неотправленном тексте в ответе, "" — её нет
@@ -152,12 +182,12 @@ func Run(event Event) (Result, error) {
 }
 
 func blockReason(phrase string) string {
-	return fmt.Sprintf("В ответе сказано, что текст человеку не отправлен («%s»), а чат в этом ходе не открывался: `reddy history` не вызывался. "+
+	return fmt.Sprintf("В ответе сказано, что текст человеку не отправлен («%s»), а чат в этом ходе не открывался: `reddy history` не вызывался либо вызывался только с --offline (кэш без сети). "+
 		"Открой чат адресата (`reddy history <чат>`), проверь по истории, ушёл ли текст, и напиши статус по ней. "+
 		"Если фраза не про текст человеку в чате (письмо сессии, рассказ о механизме) — закончи ход как есть", phrase)
 }
 
-// ChatOpened — вызывался ли в текущем ходе Bash с `reddy … history`. Ход —
+// ChatOpened — вызывался ли в текущем ходе Bash с `reddy … history` без --offline. Ход —
 // от конца предыдущего хода, последней реплики человека или запроса программы
 // (`claude -p`, SDK: запись без origin); письмо сессии посреди активного хода
 // чтение не сбрасывает. Начала хода нет и в предельном окне — смотрится всё окно

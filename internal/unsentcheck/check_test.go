@@ -139,6 +139,47 @@ func TestChatCall(t *testing.T) {
 	}
 }
 
+// --offline читает кэш без сети: не свежая проверка чата
+func TestChatCallOffline(t *testing.T) {
+	for _, command := range []string{
+		"reddy history --offline Оля --since 1d",
+		"reddy history -offline Оля --since 1d",
+		"reddy history Оля --since 1d --offline",
+		"reddy history --json Оля -offline --since 1d",
+		"reddy history Оля --offline=true --since 1d",
+		"reddy history Оля -offline=1 --since 1d",
+		"R=/home/u/work/reddy/bin/reddy; $R history 1 --since 1d --offline",
+		"for c in 1 2; do reddy history $c --offline --since 1d; done",
+		"reddy history Оля --offline=false --offline --since 1d",
+		"reddy history Оля --offline=мусор --since 1d",
+		"bash -c 'reddy history Оля --offline'",
+		// Порядок флагов случая c80db480:2729
+		"reddy history 1851664 --since 1d --json --offline",
+		"reddy history Оля --since=1d --offline",
+		"reddy history --offline --since 1d -- Оля",
+	} {
+		if chatCall(command) {
+			t.Errorf("чтение кэша принято за проверку чата: %q", command)
+		}
+	}
+	for _, command := range []string{
+		"reddy history Оля --since 1d",
+		"reddy history Оля --offline=false --since 1d",
+		"reddy history -offline=0 Оля --since 1d",
+		"reddy history Оля --offline --offline=false --since 1d",
+		"reddy history --offline Оля --since 1d; reddy history Оля --since 1d",
+		"reddy history Оля --since 1d; reddy history Оля --offline --since 1d",
+		"reddy history Оля --since --offline",
+		"reddy history offline --since 1d",
+		"reddy history --since 1d -- --offline",
+		"reddy history Оля --since 1d | grep -- --offline",
+	} {
+		if !chatCall(command) {
+			t.Errorf("вызов не узнан: %q", command)
+		}
+	}
+}
+
 func TestChatCallShellcmd(t *testing.T) {
 	for _, command := range []string{"bash -c 'reddy history chat'", "graft exec -- reddy history chat"} {
 		if !chatCall(command) {
@@ -226,6 +267,9 @@ func TestRun_HistoryCallVariantsInTurn(t *testing.T) {
 		{"путь reddy через переменную", `R=/home/aisee/work/reddy/bin/reddy; $R history 2783119 --since review --json`, false},
 		{"путь через переменную в цикле", `R=/home/aisee/work/reddy/bin/reddy; for id in 2783119 1851664; do $R history $id --since review --json; done`, false},
 		{"путь reddy в цикле", `for id in 2783119 1851664; do /home/aisee/work/reddy/bin/reddy history $id; done`, false},
+		{"только кэш (c80db480:2770)", `R=/home/aisee/work/reddy/bin/reddy; $R history 1851664 --since review --json --offline`, true},
+		{"кэш и обычный вызов", `R=/home/aisee/work/reddy/bin/reddy; $R history 2783119 --since review --json; $R history 2783119 --since review --offline`, false},
+		{"offline=false", `reddy history 2783119 --since review --offline=false`, false},
 		{"без history", `R=/home/aisee/work/reddy/bin/reddy; $R unread`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -277,6 +321,31 @@ func TestRun(t *testing.T) {
 			}
 			if got.Block && !strings.Contains(got.Reason, "reddy history") {
 				t.Errorf("подсказка без reddy history: %q", got.Reason)
+			}
+		})
+	}
+}
+
+// Обычный вызов и чтение кэша в разных командах одного хода, в любом порядке
+func TestRun_OfflineBesideOnlineCall(t *testing.T) {
+	const offline = `{"type":"assistant","timestamp":"2026-10-29T10:01:30Z","message":{"content":[{"type":"tool_use","id":"t9","name":"Bash","input":{"command":"reddy history Оля --since 1d --offline"}}]}}`
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		block bool
+	}{
+		{"только кэш", []string{human, offline}, true},
+		{"кэш после обычного", []string{human, history, offline}, false},
+		{"обычный после кэша", []string{human, offline, history}, false},
+		{"обычный в прошлом ходе", []string{history, human, offline}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Run(Event{TranscriptPath: writeTranscript(t, tc.lines...), LastMessage: "Ответ Оле ещё не отправлен."})
+			if err != nil || got.Block != tc.block {
+				t.Fatalf("Run = %+v, %v; block = %v", got, err, tc.block)
+			}
+			if got.Block && !strings.Contains(got.Reason, "--offline") {
+				t.Errorf("подсказка без --offline: %q", got.Reason)
 			}
 		})
 	}

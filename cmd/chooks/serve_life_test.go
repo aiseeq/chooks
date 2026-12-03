@@ -772,7 +772,9 @@ func TestServeStuckHandlerFrozenLog(t *testing.T) {
 	}
 	// Обработчик вернулся, а строка «stuck» ещё стоит: «returned» ждёт её
 	close(release)
-	time.Sleep(200 * time.Millisecond)
+	if waitFor(t, 200*time.Millisecond, func() bool { return strings.Contains(readFile(t, ts.log), "stuck hook handler returned") }) {
+		t.Error("return line is written before the frozen stuck line")
+	}
 	close(thaw)
 	if !waitFor(t, 5*time.Second, func() bool { return strings.Contains(readFile(t, ts.log), "stuck hook handler returned") }) {
 		t.Fatalf("no return line; log:\n%s", readFile(t, ts.log))

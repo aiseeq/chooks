@@ -529,12 +529,14 @@ func (s *server) executeWatched(ctx context.Context, request hookctx.Context, wi
 	}
 	stuck := s.stuck.Add(1)
 	stuckAt := time.Now()
-	s.logger.Error("daemon: hook handler stuck past its deadline, slot held", "hook", wire.Subcommand, "pid", wire.PID,
-		"stuck", stuck, "slots", cap(s.sem))
 	if _, err := io.WriteString(request.Stderr, stuckMessage); err != nil {
 		s.logger.Debug("daemon: stuck message not written", "hook", wire.Subcommand, "error", err)
 	}
+	// Строка лога — в горутине: запись в лог бывает стоит секундами (фриз
+	// диска), и ответ прокси не должен её ждать (hook-timeouts-1203)
 	go func() {
+		s.logger.Error("daemon: hook handler stuck past its deadline, slot held", "hook", wire.Subcommand, "pid", wire.PID,
+			"stuck", stuck, "slots", cap(s.sem))
 		code := <-result
 		release()
 		left := s.stuck.Add(-1)

@@ -704,8 +704,11 @@ func TestServeStuckHandler(t *testing.T) {
 	if limit := time.Second - serveDeadlineMargin + serveStuckGrace + 500*time.Millisecond; elapsed > limit {
 		t.Errorf("answered after %s, want within %s", elapsed, limit)
 	}
-	if log := readFile(t, ts.log); !strings.Contains(log, "level=ERROR") || !strings.Contains(log, "stuck past its deadline") {
-		t.Errorf("no stuck line; log:\n%s", log)
+	if !waitFor(t, 5*time.Second, func() bool {
+		log := readFile(t, ts.log)
+		return strings.Contains(log, "level=ERROR") && strings.Contains(log, "stuck past its deadline")
+	}) {
+		t.Errorf("no stuck line; log:\n%s", readFile(t, ts.log))
 	}
 	if _, ack, reason := sendRequest(t, ts.path, selfRequest(t, hookPreToolUse, env, `{}`)); ack != hookwire.Fallback || reason != "busy: 1 stuck" {
 		t.Fatalf("while stuck: ack %q reason %q", ack, reason)
@@ -720,6 +723,62 @@ func TestServeStuckHandler(t *testing.T) {
 	}
 	if code, _, _ := commitAndWait(t, conn); code != exitAllowed {
 		t.Fatalf("after return: code %d", code)
+	}
+}
+
+// frozenErrorLogger — лог, запись Error в который стоит до thaw, как при
+// фризе диска
+type frozenErrorLogger struct {
+	core.Logger
+	thaw <-chan struct{}
+}
+
+func (l frozenErrorLogger) Error(msg string, args ...any) {
+	<-l.thaw
+	l.Logger.Error(msg, args...)
+}
+
+// hook-timeouts-1203: 02.12 02:53 и 13:46, 03.12 03:51 сторож сработал в срок,
+// но ответ прокси ждал строки Error в лог, запись которой стояла, и хук убит по
+// таймауту. Ответ уходит до строки лога
+func TestServeStuckHandlerFrozenLog(t *testing.T) {
+	thaw, release := make(chan struct{}), make(chan struct{})
+	ts := startServer(t, func(context.Context, hookctx.Context, string) int {
+		<-release
+		return exitAllowed
+	}, freshStart, func(s *server) { s.logger = frozenErrorLogger{Logger: s.logger, thaw: thaw} })
+	home := t.TempDir()
+	settingsWith(t, filepath.Join(home, ".claude"), hookPreToolUse, 1)
+	conn, ack, reason := sendRequest(t, ts.path, selfRequest(t, hookPreToolUse, absoluteEnv(home), `{}`))
+	if ack != hookwire.Accepted {
+		t.Fatalf("ack %q %q", ack, reason)
+	}
+	type answer struct {
+		code           int
+		stdout, stderr string
+	}
+	got := make(chan answer, 1)
+	go func() {
+		code, stdout, stderr := commitAndWait(t, conn)
+		got <- answer{code, stdout, stderr}
+	}()
+	select {
+	case a := <-got:
+		if a.code != exitError || a.stdout != "" || a.stderr != stuckMessage {
+			t.Errorf("code %d stdout %q stderr %q", a.code, a.stdout, a.stderr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("answer waits for the log line")
+	}
+	// Обработчик вернулся, а строка «stuck» ещё стоит: «returned» ждёт её
+	close(release)
+	time.Sleep(200 * time.Millisecond)
+	close(thaw)
+	if !waitFor(t, 5*time.Second, func() bool { return strings.Contains(readFile(t, ts.log), "stuck hook handler returned") }) {
+		t.Fatalf("no return line; log:\n%s", readFile(t, ts.log))
+	}
+	if log := readFile(t, ts.log); strings.Index(log, "stuck past its deadline") > strings.Index(log, "stuck hook handler returned") || !strings.Contains(log, "stuck past its deadline") {
+		t.Errorf("stuck line is missing or late; log:\n%s", log)
 	}
 }
 

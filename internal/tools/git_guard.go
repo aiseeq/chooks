@@ -81,7 +81,7 @@ func (t *GitGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput) 
 	var reasons []string
 	for i := range calls {
 		c := &calls[i]
-		if c.Name != "git" {
+		if c.Name != "git" && !unresolvedName(c.Name) {
 			continue
 		}
 		g := gitCallsByIndex[i]
@@ -128,9 +128,25 @@ func gitCalls(input *core.ToolInput, calls []shellcmd.Call, home string) ([]gitC
 			}
 			ctx.branchMoved = ctx.branchMoved || g.sub == "switch" || g.sub == "checkout"
 			gits[i] = g
+		default:
+			if !unresolvedName(c.Name) {
+				continue
+			}
+			// Имя из переменной или подстановки Bash может раскрыть в git, в том
+			// числе с -C или --git-dir в значении (G="git --git-dir=…"; $G reset
+			// --hard): аргументы разбираются как у git, каталог неизвестен
+			g := parseGit(c.Args, "", home, c.ArgTilde, func(p string) string { return plan.path(p, i, 0) })
+			g.dir = ""
+			gits[i] = g
 		}
 	}
 	return gits, ctx
+}
+
+// unresolvedName — имя программы не известно до запуска: в нём переменная
+// или подстановка
+func unresolvedName(name string) bool {
+	return name == "" || strings.ContainsAny(name, "$`")
 }
 
 // commandContext — что в команде влияет на опознание своего дерева

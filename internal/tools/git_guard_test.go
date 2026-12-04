@@ -489,3 +489,53 @@ func TestGitGuardParseErrorPasses(t *testing.T) {
 		}
 	}
 }
+
+// Имя программы из переменной или подстановки, которое akit не раскрыл, Bash
+// может раскрыть в git: аргументы разрушающего git — отказ и во временном
+// каталоге (в значении бывают -C и --git-dir). Случаи с G=git — из ревью akit
+// shellcmd-decl-heredoc: на akit v1.96.2 имя раскрыто, после правки — нет
+func TestGitGuardUnresolvedName(t *testing.T) {
+	shared, _ := gitGuardTree(t)
+	logger, err := core.NewLogger(core.DefaultLoggerConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, _ := NewGitGuardTool(core.ToolConfig{Enabled: true}, logger)
+	scratch := t.TempDir()
+	tool.tempRoots = []string{scratch}
+	check := func(command, cwd string, valid bool) {
+		t.Helper()
+		input := &core.ToolInput{ToolName: "Bash", Command: command, CWD: cwd, AgentID: "a1"}
+		if got, err := tool.ValidateTool(gitGuardTestContext(t), input); err != nil || got.IsValid != valid {
+			t.Errorf("%q в %s: %v valid=%v, нужно %v", command, cwd, err, got.IsValid, valid)
+		}
+	}
+	for command, valid := range map[string]bool{
+		"$(echo git) reset --hard":                                       false,
+		"`which git` clean -fd":                                          false,
+		"${GIT:-git} stash":                                              false,
+		"G=$(command -v git); $G push --force origin main":               false,
+		"$G status && $G diff --stat # git":                              true,
+		"$G reset -q -- main.go && $G restore --staged -- main.go # git": true,
+		"\"$EDITOR\" main.go # git":                                      true,
+		"$(echo git) log --oneline -3":                                   true,
+	} {
+		check(command, shared, valid)
+		check(command, scratch, valid)
+	}
+	// -C во временный каталог не спасает: в значении имени бывает --git-dir
+	check("$G -C "+scratch+" reset --hard # git", shared, false)
+	// Bash запускает git reset --hard; во временном каталоге на akit v1.96.2
+	// пропуск (имя раскрыто), после shellcmd-decl-heredoc — отказ
+	for _, command := range []string{
+		"G=git; declare G; $G reset --hard",
+		"G=git; $X; $G reset --hard",
+		"G=git; \"$EDITOR\" f; $G reset --hard",
+		"G=git; echo | read G; $G reset --hard",
+		"G=git; export G=echo E=$($G reset --hard)",
+		"G=git; bash -c 'export G=echo'; $G reset --hard",
+		"G=git; false && eval 'export G=echo'; $G reset --hard",
+	} {
+		check(command, shared, false)
+	}
+}

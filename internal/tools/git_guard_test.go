@@ -473,6 +473,11 @@ func TestGitGuardParseErrorPasses(t *testing.T) {
 		"git reset --hard\ncase x in":       true,
 		"git reset --hard\ncat <<E\nx":      false,
 		"git reset --hard\ncat <<E\nx\nE\n": false,
+		// akit v1.96.2: вызов после heredoc в обратных кавычках, после
+		// объявления с префиксом-присваиванием и под coproc в конвейере
+		"x=`cat <<E\nb\n`\ngit reset --hard":       false,
+		"A=1 declare -a B=(1 2)\ngit reset --hard": false,
+		"coproc git reset --hard | cat":            false,
 	} {
 		_, parseErr := shellcmd.Calls(command)
 		if valid != (parseErr != nil) {

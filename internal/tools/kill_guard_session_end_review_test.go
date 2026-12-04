@@ -145,7 +145,7 @@ func TestKillGuardSessionEndReviewTexts(t *testing.T) {
 		{`systemctl --user start systemd-exit.service`, "systemctl --user start systemd-exit.service гасит менеджер systemctl --user", systemctlEndHint("systemctl --user", "exit")},
 		{`kquitapp6 plasmashell`, "kquitapp quit к org.kde.plasmashell гасит plasmashell", "Выход из сеанса запускает пользователь сам"},
 		{`qdbus org.kde.ksmserver /KSMServer closeSession`, "qdbus closeSession к org.kde.ksmserver завершает сеанс KDE", "Выход из сеанса запускает пользователь сам"},
-		{`export X=systemctl; $X --user stop plasma-kwin_wayland.service`, "имя команды вычисляется при запуске ($(…), `…` или $X), а с именем systemctl это отказ: systemctl --user stop plasma-kwin_wayland.service", "Останавливай юнит"},
+		{`export X=systemctl; $X --user stop plasma-kwin_wayland.service`, "systemctl --user stop plasma-kwin_wayland.service: в юните идёт kwin_wayland (PID 3500)", "Останавливай юнит"},
 	} {
 		r := validateKill(t, tc.command)
 		if r.IsValid || !strings.Contains(strings.Join(r.Suggestions, "\n"), tc.reason) || !slices.ContainsFunc(r.Suggestions, func(h string) bool { return strings.HasPrefix(h, tc.hint) }) {

@@ -144,9 +144,9 @@ func gitCalls(input *core.ToolInput, calls []shellcmd.Call, home string) ([]gitC
 }
 
 // unresolvedName — имя программы не известно до запуска: в нём переменная
-// или подстановка
+// или подстановка (имя с `$(` или обратной кавычкой akit отдаёт пустым)
 func unresolvedName(name string) bool {
-	return name == "" || strings.ContainsAny(name, "$`")
+	return name == "" || strings.Contains(name, "$")
 }
 
 // commandContext — что в команде влияет на опознание своего дерева

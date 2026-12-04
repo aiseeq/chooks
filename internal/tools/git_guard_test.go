@@ -492,8 +492,8 @@ func TestGitGuardParseErrorPasses(t *testing.T) {
 
 // Имя программы из переменной или подстановки, которое akit не раскрыл, Bash
 // может раскрыть в git: аргументы разрушающего git — отказ и во временном
-// каталоге (в значении бывают -C и --git-dir). Случаи с G=git — из ревью akit
-// shellcmd-decl-heredoc: на akit v1.96.2 имя раскрыто, после правки — нет
+// каталоге (в значении бывают -C и --git-dir). Раскрытое не-git имя с теми же
+// словами — не git. Guard разбирает только команды со словом git
 func TestGitGuardUnresolvedName(t *testing.T) {
 	shared, _ := gitGuardTree(t)
 	logger, err := core.NewLogger(core.DefaultLoggerConfig())
@@ -513,20 +513,23 @@ func TestGitGuardUnresolvedName(t *testing.T) {
 	for command, valid := range map[string]bool{
 		"$(echo git) reset --hard":                                       false,
 		"`which git` clean -fd":                                          false,
+		"gi${T} reset --hard # git":                                      false,
 		"${GIT:-git} stash":                                              false,
 		"G=$(command -v git); $G push --force origin main":               false,
 		"$G status && $G diff --stat # git":                              true,
 		"$G reset -q -- main.go && $G restore --staged -- main.go # git": true,
 		"\"$EDITOR\" main.go # git":                                      true,
 		"$(echo git) log --oneline -3":                                   true,
+		"make clean # git":                                               true,
+		"docker rm -f web # git":                                         true,
 	} {
 		check(command, shared, valid)
 		check(command, scratch, valid)
 	}
 	// -C во временный каталог не спасает: в значении имени бывает --git-dir
 	check("$G -C "+scratch+" reset --hard # git", shared, false)
-	// Bash запускает git reset --hard; во временном каталоге на akit v1.96.2
-	// пропуск (имя раскрыто), после shellcmd-decl-heredoc — отказ
+	// Bash запускает git reset --hard (ревью akit shellcmd-decl-heredoc): отказ,
+	// раскроет akit имя в git или оставит его нераскрытым
 	for _, command := range []string{
 		"G=git; declare G; $G reset --hard",
 		"G=git; $X; $G reset --hard",

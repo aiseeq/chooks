@@ -2,6 +2,7 @@ package skillreload
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -53,6 +54,9 @@ type Checker struct {
 	Location *time.Location
 	// Substage сообщает текущую подстадию для журнала таймаутов хука.
 	Substage func(string)
+	// ClaimNotice атомарно забирает сохранённое непустое напоминание для выдачи.
+	// false означает, что вызывающий уже отказался ждать итог.
+	ClaimNotice func() bool
 	// StartCleanup запускает суточную чистку вне процесса хука.
 	// nil добавляет предупреждение: внутренний пакет не запускает процессы.
 	StartCleanup func(stateDir, textsDir string, now time.Time) error
@@ -118,7 +122,6 @@ func (c Checker) Check(event Event) (Result, error) {
 	}
 	result.Pending = !scan.Complete
 	result.Warnings = append(result.Warnings, scan.Broken...)
-
 	c.substage("apply")
 	store := c.store
 	if store == nil {
@@ -135,9 +138,23 @@ func (c Checker) Check(event Event) (Result, error) {
 		}
 	}
 
+	return c.finishCheck(ctx, locked, state, t, result)
+}
+
+// finishCheck выдаёт напоминания и сохраняет состояние. Если хук уже ушёл,
+// возвращает состояние к снимку до выдачи, чтобы напоминание пришло снова.
+func (c Checker) finishCheck(ctx context.Context, locked *lockedState, state *sessionState, t tracker, result Result) (Result, error) {
 	// Недочитанный транскрипт может ниже держать новый вызов того же скилла
-	// или заметку Claude Code: выдача по старому месту была бы ложной
+	// или заметку Claude Code: выдача по старому месту была бы ложной.
+	var beforeNotices []byte
 	if !result.Pending {
+		if c.ClaimNotice != nil {
+			var err error
+			beforeNotices, err = json.Marshal(state)
+			if err != nil {
+				return Result{}, fmt.Errorf("не удалось сохранить снимок состояния перед выдачей: %w", err)
+			}
+		}
 		c.substage("notices")
 		notices, warnings := t.notices(c.now())
 		result.Notices = notices
@@ -154,6 +171,18 @@ func (c Checker) Check(event Event) (Result, error) {
 		// Без записи та же правка придёт ещё раз — лишнее лучше
 		// пропущенного, поэтому итог отдаётся
 		result.Warnings = append(result.Warnings, err)
+	} else if len(result.Notices) > 0 && c.ClaimNotice != nil && !c.ClaimNotice() {
+		// Декодируем в чистую структуру: Unmarshal поверх заполненных карт
+		// оставил бы ключи и поля, появившиеся при вычислении напоминания.
+		var restored sessionState
+		if err := json.Unmarshal(beforeNotices, &restored); err != nil {
+			return Result{}, fmt.Errorf("не удалось восстановить состояние после брошенной выдачи: %w", err)
+		}
+		*state = restored
+		if err := locked.save(); err != nil {
+			return Result{}, fmt.Errorf("не удалось сохранить откат брошенного напоминания: %w", err)
+		}
+		return Result{}, nil
 	}
 	return result, nil
 }

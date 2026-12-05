@@ -1,6 +1,7 @@
 package skillreload
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -218,6 +219,72 @@ func TestSkillDiffOncePerEditFromDeliveredText(t *testing.T) {
 	// Следующий diff — от показанного текста, а не от снимка вызова
 	f.writeSkill("# Правила\nВерсия 3.", base.Add(20*time.Minute))
 	wantDiff(t, f.check(Event{}), []string{"-Версия 2.", "+Версия 3."}, []string{"Версия 1."})
+}
+
+func TestCheckAbandonedDuringSaveRedeliversNotice(t *testing.T) {
+	f := newFixture(t)
+	base := time.Now().Add(-time.Hour)
+	f.writeSkill("# Rules\nVersion one.", base)
+	f.load("# Rules\nVersion one.", base.Add(time.Minute))
+	if got := f.check(Event{}); len(got) != 0 {
+		t.Fatalf("unchanged skill produced notices: %+v", got)
+	}
+	f.writeSkill("# Rules\nVersion two.", base.Add(10*time.Minute))
+	stateName, err := stateFileName("sess-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := readStateUnlocked(f.checker.StateDir, stateName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeJSON, err := json.Marshal(before)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first := f.checker
+	first.ClaimNotice = func() bool { return false } // хук уже бросил ожидание на save
+	result, err := first.Check(Event{SessionID: "sess-1", TranscriptPath: f.transcript})
+	if err != nil || len(result.Notices) != 0 {
+		t.Fatalf("abandoned check result = %+v, %v", result, err)
+	}
+	after, err := readStateUnlocked(f.checker.StateDir, stateName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterJSON, err := json.Marshal(after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(beforeJSON, afterJSON) {
+		t.Fatalf("state changed after abandoned notice rollback:\nbefore: %s\nafter:  %s", beforeJSON, afterJSON)
+	}
+
+	got := f.check(Event{})
+	n := wantDiff(t, got, []string{"-Version one.", "+Version two."}, nil)
+	if n.Name != "demo" {
+		t.Fatalf("unexpected notice: %+v", n)
+	}
+}
+
+func TestCheckClaimedNoticeDeliveredOnce(t *testing.T) {
+	f := newFixture(t)
+	base := time.Now().Add(-time.Hour)
+	f.writeSkill("# Rules\nVersion one.", base)
+	f.load("# Rules\nVersion one.", base.Add(time.Minute))
+	f.check(Event{})
+	f.writeSkill("# Rules\nVersion two.", base.Add(10*time.Minute))
+
+	checker := f.checker
+	checker.ClaimNotice = func() bool { return true }
+	result, err := checker.Check(Event{SessionID: "sess-1", TranscriptPath: f.transcript})
+	if err != nil || len(result.Notices) != 1 {
+		t.Fatalf("claimed check result = %+v, %v", result, err)
+	}
+	if got := f.check(Event{}); len(got) != 0 {
+		t.Fatalf("claimed notice repeated: %+v", got)
+	}
 }
 
 func TestBaseSurvivesHookRestart(t *testing.T) {

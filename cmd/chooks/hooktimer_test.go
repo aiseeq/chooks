@@ -92,6 +92,50 @@ func TestHookTimer_SlowOverHalfTimeout(t *testing.T) {
 	}
 }
 
+// Завершённый медленный запуск сбрасывает подстадию до строки о медленном
+// хуке: без длительностей подстадий не видно, где ушло время (тикет
+// hook-skills-stage-slow-1205)
+func TestHookTimer_SlowNamesSubstageDurations(t *testing.T) {
+	timer, clock, logger := newTestTimer(t, "user-prompt-submit", upsSettings)
+	timer.stage("skills")
+	timer.setSubstage("lock")
+	clock.advance(5 * time.Millisecond)
+	timer.setSubstage("scan")
+	clock.advance(1200 * time.Millisecond)
+	timer.setSubstage("save")
+	clock.advance(400 * time.Millisecond)
+	timer.setSubstage("")
+	clock.advance(time.Millisecond)
+	timer.finish("ok")
+
+	if len(logger.warns) != 1 {
+		t.Fatalf("ожидалась одна строка о медленном хуке, получено %q", logger.warns)
+	}
+	if want := "substages lock=5,scan=1200,save=400"; !strings.Contains(logger.warns[0], want) {
+		t.Errorf("в строке нет %q: %s", want, logger.warns[0])
+	}
+}
+
+// Брошенная подстадия видна в списке как идущая
+func TestHookTimer_SlowNamesRunningSubstage(t *testing.T) {
+	timer, clock, logger := newTestTimer(t, "user-prompt-submit", upsSettings)
+	timer.stage("skills")
+	timer.setSubstage("lock")
+	clock.advance(5 * time.Millisecond)
+	timer.setSubstage("save")
+	clock.advance(2400 * time.Millisecond)
+	timer.finish("ok")
+
+	if len(logger.warns) != 1 {
+		t.Fatalf("ожидалась одна строка о медленном хуке, получено %q", logger.warns)
+	}
+	for _, want := range []string{"substages lock=5,save(running)=2400", "substage save"} {
+		if !strings.Contains(logger.warns[0], want) {
+			t.Errorf("в строке нет %q: %s", want, logger.warns[0])
+		}
+	}
+}
+
 func TestHookTimer_QuietWhenFast(t *testing.T) {
 	// Ниже порога settings.json не читается вовсе
 	timer, clock, logger := newTestTimer(t, "user-prompt-submit", upsSettings)

@@ -69,8 +69,13 @@ type hookTimer struct {
 	current  string
 	substage string
 	stages   []string
-	logger   core.Logger
-	session  string
+	// subMark и substages — начало текущей подстадии и длительности
+	// закрытых: завершённый запуск сбрасывает подстадию до строки о
+	// медленном хуке, и без них не видно, где ушло время
+	subMark   time.Time
+	substages []string
+	logger    core.Logger
+	session   string
 	// startErr — старт процесса не прочитан, отсчёт идёт от main
 	startErr error
 	now      func() time.Time
@@ -153,14 +158,36 @@ func (t *hookTimer) stage(name string) {
 	t.stages = append(t.stages, formatStage(t.current, now.Sub(t.mark)))
 	t.mark = now
 	t.current = name
+	t.closeSubstage(now)
 	t.substage = ""
 }
 
-// setSubstage обновляет подстадию долгой стадии, видимую в логах таймаута.
+// setSubstage обновляет подстадию долгой стадии, видимую в логах таймаута,
+// и запоминает длительность закрытой
 func (t *hookTimer) setSubstage(name string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	now := t.now()
+	t.closeSubstage(now)
 	t.substage = name
+	t.subMark = now
+}
+
+// closeSubstage дописывает длительность текущей подстадии; вызывать под mu
+func (t *hookTimer) closeSubstage(now time.Time) {
+	if t.substage != "" {
+		t.substages = append(t.substages, formatStage(t.substage, now.Sub(t.subMark)))
+	}
+}
+
+// substageList — длительности подстадий, идущая — с пометкой (running);
+// вызывать под mu
+func (t *hookTimer) substageList(now time.Time) string {
+	list := append([]string{}, t.substages...)
+	if t.substage != "" {
+		list = append(list, formatStage(t.substage+"(running)", now.Sub(t.subMark)))
+	}
+	return strings.Join(list, ",")
 }
 
 func (t *hookTimer) currentSubstage() string {
@@ -312,10 +339,14 @@ func (t *hookTimer) reportTermination() {
 		running = current + "." + substage + "(running)"
 	}
 	stages := append(append([]string{}, t.stages...), formatStage(running, t.now().Sub(t.mark)))
+	substages := t.substageList(at)
 	logger := t.logger
 	t.mu.Unlock()
 	args := []string{"hook", t.hook, "session", session, "elapsed_ms", strconv.FormatInt(elapsed.Milliseconds(), 10),
 		"stage", current, "stages", strings.Join(stages, ",")}
+	if substages != "" {
+		args = append(args, "substages", substages)
+	}
 	if substage != "" {
 		args = append(args, "substage", substage)
 	}
@@ -350,6 +381,7 @@ func (t *hookTimer) finish(status string) {
 	elapsed := now.Sub(t.start)
 	stages := strings.Join(t.stages, ",")
 	substage := t.substage
+	substages := t.substageList(now)
 	logger := t.logger
 	session := t.session
 	t.mu.Unlock()
@@ -359,6 +391,9 @@ func (t *hookTimer) finish(status string) {
 		return
 	}
 	args := []any{"hook", t.hook, "session", session, "elapsed_ms", elapsed.Milliseconds(), "stages", stages}
+	if substages != "" {
+		args = append(args, "substages", substages)
+	}
 	if substage != "" {
 		args = append(args, "substage", substage)
 	}

@@ -548,7 +548,9 @@ func TestAwaitSkillCheckLogsThreadWaitOfSlowCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	release := time.AfterFunc(skillProbeAfter+300*time.Millisecond, func() { writer.Close() })
+	// Запас 800 мс до закрытия pipe — на опоздание таймера пробы под нагрузкой;
+	// 1,2 + 0,8 с ещё до жёсткого срока 2,5 с
+	release := time.AfterFunc(skillProbeAfter+800*time.Millisecond, func() { writer.Close() })
 	defer release.Stop()
 	if !awaitSkillCheck(context.Background(), timer, logger, eventPostToolBatch, input, func() {
 		timer.setSubstage("save")
@@ -569,8 +571,10 @@ func TestAwaitSkillCheckLogsThreadWaitOfSlowCheck(t *testing.T) {
 			t.Errorf("WARN не содержит %q: %s", want, warns[0])
 		}
 	}
-	if strings.Contains(warns[0], "thread S ?") {
-		t.Errorf("wchan потока не прочитан: %s", warns[0])
+	// pipe_read (anon_pipe_read на новых ядрах) — только у потока, который
+	// читает pipe: проба другого потока (главного, по Getpid) его не даст
+	if !strings.Contains(warns[0], "pipe_read") {
+		t.Errorf("проба смотрит не поток Check: %s", warns[0])
 	}
 }
 
@@ -586,5 +590,31 @@ func TestThreadProbeEmptyWhenReleased(t *testing.T) {
 	release()
 	if got := probe.wait(); got != "" {
 		t.Fatalf("отпущенная проба дала %q", got)
+	}
+}
+
+// Одновременно закреплённые пробы стоят на разных потоках ОС: проба,
+// взявшая не tid потока (например pid процесса), дала бы одно число
+func TestThreadProbeDistinctThreads(t *testing.T) {
+	const n = 4
+	tids := make(chan int32, n)
+	hold := make(chan struct{})
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			probe := &threadProbe{}
+			defer probe.pin()()
+			tids <- probe.tid.Load()
+			<-hold
+		})
+	}
+	seen := map[int32]bool{}
+	for range n {
+		seen[recvWithin(t, tids, "проба не закрепилась")] = true
+	}
+	close(hold)
+	wg.Wait()
+	if len(seen) != n {
+		t.Fatalf("%d одновременно закреплённых проб дали %d разных tid: %v", n, len(seen), seen)
 	}
 }

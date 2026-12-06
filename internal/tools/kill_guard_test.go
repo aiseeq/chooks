@@ -413,7 +413,7 @@ func TestKillGuardBlocks(t *testing.T) {
 		`a=(k'i'll -9 -1); "${a[@]}"`,
 		`a=(kill); $a -9 -1`,
 		`a=(kill); "${a}" -9 -1`,
-		// <(…) в операнде ${…} (akit shellcmd-param-operand-procsubst)
+		// <(…) в операнде ${…} (akit shellcmd-param-operand-procsubst, -rest)
 		`echo ${X:-<(kill -9 -1)}`,
 		`: ${X:+<(kill -9 -1)}`,
 		`echo ${X:=<(kill -9 -1)}`,

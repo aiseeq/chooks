@@ -62,7 +62,7 @@ func NewKillGuardToolForPID(config core.ToolConfig, logger core.Logger, pid int)
 	}, nil
 }
 
-const killGuardHint = "Найди и проверь PID (ps -o pid,ppid,comm,args -p … или pgrep -a '[x]yz'). Свой потомок текущего вызова: pstop PID; свой осиротевший из прошлого: попробуй pstop --own-unit PID; оба отказали — сигнал не шли"
+const killGuardHint = "Найди и проверь PID (ps -o pid,ppid,comm,args -p … или pgrep -a '[x]yz'). Свой потомок текущего вызова: pstop PID; свой осиротевший из прошлого: попробуй pstop --own-unit PID; оба отказали — сигнал не шли. Работу бойца сигналом не снимают: worker stop <id>, чужого бойца — --other-master по слову пользователя"
 const protectedProcessHint = "Процесс защищён: не посылай ему сигнал. Если это тестовый процесс, заверши его штатным механизмом теста; для сессии используй её штатное управление"
 const protectedProcessMarker = "\x00protected-process"
 

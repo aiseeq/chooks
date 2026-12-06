@@ -174,6 +174,9 @@ func TestKillGuardHintsUsePstop(t *testing.T) {
 	if !strings.Contains(killGuardHint, "попробуй") || !strings.Contains(killGuardHint, "оба отказали") {
 		t.Errorf("подсказка PID без условного совета для осиротевшего процесса: %q", killGuardHint)
 	}
+	if !strings.Contains(killGuardHint, "worker stop") || !strings.Contains(killGuardHint, "--other-master") {
+		t.Errorf("подсказка PID не называет worker stop для работы бойца: %q", killGuardHint)
+	}
 }
 
 func TestKillGuardHintsContainNoBareSignalCommands(t *testing.T) {

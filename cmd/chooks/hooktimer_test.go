@@ -182,7 +182,7 @@ func TestAwaitSkillCheckAbandonsAtHardDeadlineWithSubstage(t *testing.T) {
 	if len(logger.warns) != 1 {
 		t.Fatalf("ожидался WARN об обрыве, получено %q", logger.warns)
 	}
-	for _, want := range []string{"skill reload abandoned: hook budget spent", "hook PostToolBatch", "session session-1", "agent agent-2", "substage notices"} {
+	for _, want := range []string{"skill reload abandoned: hook budget spent", "hook PostToolBatch", "session session-1", "agent agent-2", "substage notices", "thread S "} {
 		if !strings.Contains(logger.warns[0], want) {
 			t.Errorf("WARN не содержит %q: %s", want, logger.warns[0])
 		}
@@ -535,5 +535,56 @@ func TestRunHook_ErrorStatus(t *testing.T) {
 	}
 	if fields := strings.Split(strings.TrimSpace(string(data)), "\t"); len(fields) != 6 || fields[1] != "no-such-hook" || fields[5] != "error" {
 		t.Errorf("строка длительности: %q", data)
+	}
+}
+
+func TestAwaitSkillCheckLogsThreadWaitOfSlowCheck(t *testing.T) {
+	timer, _, logger := newTestTimer(t, hookUserPromptSubmit, upsSettings)
+	timer.start = time.Now()
+	timer.now = time.Now
+	input := &core.ToolInput{SessionID: "session-1", AgentID: "agent-2"}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	release := time.AfterFunc(skillProbeAfter+300*time.Millisecond, func() { writer.Close() })
+	defer release.Stop()
+	if !awaitSkillCheck(context.Background(), timer, logger, eventPostToolBatch, input, func() {
+		timer.setSubstage("save")
+		// Блокирующее чтение из pipe держит поток в ядре, как WriteAt на диске
+		_, _ = syscall.Read(int(reader.Fd()), make([]byte, 1))
+	}, nil) {
+		t.Fatal("Check закончился до жёсткого срока, а awaitSkillCheck вернул false")
+	}
+	// Строку пишет таймер в своей горутине: читать под mutex логгера
+	logger.mu.Lock()
+	warns := append([]string{}, logger.warns...)
+	logger.mu.Unlock()
+	if len(warns) != 1 {
+		t.Fatalf("ожидалась одна строка о долгой проверке, получено %q", warns)
+	}
+	for _, want := range []string{"skill reload slow: thread wait", "session session-1", "substage save", "thread S "} {
+		if !strings.Contains(warns[0], want) {
+			t.Errorf("WARN не содержит %q: %s", want, warns[0])
+		}
+	}
+	if strings.Contains(warns[0], "thread S ?") {
+		t.Errorf("wchan потока не прочитан: %s", warns[0])
+	}
+}
+
+func TestThreadProbeEmptyWhenReleased(t *testing.T) {
+	probe := &threadProbe{}
+	if got := probe.wait(); got != "" {
+		t.Fatalf("незакреплённая проба дала %q", got)
+	}
+	release := probe.pin()
+	if got := probe.wait(); !strings.HasPrefix(got, "R ") {
+		t.Errorf("закреплённый идущий поток: ожидалось состояние R, получено %q", got)
+	}
+	release()
+	if got := probe.wait(); got != "" {
+		t.Fatalf("отпущенная проба дала %q", got)
 	}
 }

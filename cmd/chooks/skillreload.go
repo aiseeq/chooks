@@ -91,13 +91,24 @@ func awaitSkillCheck(ctx context.Context, timer *hookTimer, logger core.Logger, 
 		logger.Warn("skill reload skipped: hook budget spent", "hook", eventName, "session", input.SessionID, "agent", input.AgentID)
 		return false
 	}
-	task := goRequest(ctx, check)
+	probe := &threadProbe{}
+	task := goRequest(ctx, func() {
+		defer probe.pin()()
+		check()
+	})
+	slow := time.AfterFunc(skillProbeAfter, func() {
+		if state := probe.wait(); state != "" {
+			logger.Warn("skill reload slow: thread wait", "hook", eventName, "session", input.SessionID,
+				"agent", input.AgentID, "substage", timer.currentSubstage(), "thread", state)
+		}
+	})
+	defer slow.Stop()
 	wait := time.Until(timer.deadline(skillHardBudget))
 	if wait <= 0 {
 		if leaveSkillCheck(task, timer, abandon) {
 			return true
 		}
-		warnSkillAbandoned(timer, logger, eventName, input)
+		warnSkillAbandoned(timer, logger, eventName, input, probe)
 		return false
 	}
 	select {
@@ -109,10 +120,15 @@ func awaitSkillCheck(ctx context.Context, timer *hookTimer, logger core.Logger, 
 		if leaveSkillCheck(task, timer, abandon) {
 			return true
 		}
-		warnSkillAbandoned(timer, logger, eventName, input)
+		warnSkillAbandoned(timer, logger, eventName, input, probe)
 		return false
 	}
 }
+
+// skillProbeAfter — когда проверка скиллов считается долгой и снимается
+// состояние её потока: своя работа проверки — миллисекунды, а скан
+// транскрипта ограничен skillScanBudget
+const skillProbeAfter = 1200 * time.Millisecond
 
 // leaveSkillCheck отпускает ожидание по сроку. true — Check уже забрал
 // напоминание: хук дожидается его возврата (он сразу за записью) и выводит
@@ -156,9 +172,9 @@ func (h *skillNoticeHandoff) abandon() bool {
 	return true
 }
 
-func warnSkillAbandoned(timer *hookTimer, logger core.Logger, eventName string, input *core.ToolInput) {
+func warnSkillAbandoned(timer *hookTimer, logger core.Logger, eventName string, input *core.ToolInput, probe *threadProbe) {
 	logger.Warn("skill reload abandoned: hook budget spent", "hook", eventName, "session", input.SessionID,
-		"agent", input.AgentID, "substage", timer.currentSubstage())
+		"agent", input.AgentID, "substage", timer.currentSubstage(), "thread", probe.wait())
 }
 
 func finishSkillCheck(eventName string, input *core.ToolInput, logger core.Logger, result skillreload.Result, err error, out io.Writer, loc *time.Location) {

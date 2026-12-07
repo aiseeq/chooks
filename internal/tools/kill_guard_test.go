@@ -93,6 +93,9 @@ func validateKill(t *testing.T, command string) *core.ValidationResult {
 
 func TestKillGuardBlocks(t *testing.T) {
 	for _, command := range []string{
+		// kill(1) по имени процесса за обёрткой с неизвестным ключом: до akit v1.101.3 проходил
+		`nice -Z v kill -9 firefox`,
+		`timeout --zzz v ' 5' kill sshd`,
 		// PID родителя вычислен в той же команде и оказался systemd --user
 		`p=$(ps -o ppid= -p 455273 | tr -d ' '); ps -o pid,args -p $p | tail -n 1; kill $p 455273 455274; sleep 1`,
 		// pkill -f совпадает с текстом команды — убивает свою же оболочку

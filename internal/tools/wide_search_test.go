@@ -129,6 +129,7 @@ func TestWideSearch(t *testing.T) {
 		{"~/.local/share", "grep -rl x ~/.local/share", "/tmp", true},
 		{"папка одной программы в ~/.local/share", "grep -rl x ~/.local/share/tk", "/tmp", false},
 		{"~/.var от cwd", "grep -r x .", "/home/u/.var", true},
+		{"все flatpak в ~/.var/app", "grep -r x ~/.var/app", "/tmp", true},
 		{"папка одного flatpak", "grep -r x ~/.var/app/org.example.App", "/tmp", false},
 		{"cd без пути", "cd && grep -r x .", "/home/u/git/chooks", true},
 		{"pushd", "pushd ~ && rg x", "/home/u/git/chooks", true},

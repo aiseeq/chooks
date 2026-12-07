@@ -22,11 +22,12 @@ const WideSearchHintText = "дерево большое: код — `git grep` �
 // .claude/improve/runs (1,4 ГБ) — из обходов 20–21.11; sc2 и sc2/demu
 // (корпуса и данные demu, grep -rl прочитал 568 МБ 21.11); .config (12 ГБ,
 // из них профиль Chrome 9,7 ГБ, фриз 3,3 с 07.12), .local/share (14 ГБ) и
-// .var (2,5 ГБ, данные flatpak) — общие хранилища многих программ, тикет
-// wide-search-config; папка одной программы в них — не широкая
+// .var/app (2,5 ГБ, данные flatpak; .var — его предок) — общие хранилища
+// многих программ, тикет wide-search-config; папка одной программы в них —
+// не широкая
 var wideRoots = []string{"", ".cache", ".cache/claude-tmp", ".cache/claude-tmp/claude-1000", "git", "work",
 	".local/state", ".local/state/worker", transcriptsRoot, ".claude/improve/runs", "sc2", "sc2/demu",
-	".config", ".local/share", ".var"}
+	".config", ".local/share", ".var/app"}
 
 // transcriptsRoot — корень, у которого широкие и прямые потомки: папка
 // транскриптов одного проекта — до 2,9 ГБ (случай 03.12 03:50 CET), а список

@@ -2,7 +2,7 @@ package claimcheck
 
 import _ "embed"
 
-// JudgePrompt — промпт судьи v3: копия ~/docs/claim-check-20261122/luna-data/prompt-v3.md.
+// JudgePrompt — промпт судьи v3: копия ~/agent-data/claim-check-20261122/luna-data/prompt-v3.md.
 // Пользователь 22.11 23:41 CET (tl 27d21ddd:21337): «Включайте хук на luna high v3»
 //
 //go:embed prompt-v3.md

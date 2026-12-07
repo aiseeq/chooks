@@ -504,6 +504,13 @@ func TestKillGuardBlocks(t *testing.T) {
 		"bash <<< $'echo \\x24{X:-<(kill -9 -1)}'",
 		"bash <<< $'echo ${X:-\\x3c(kill -9 -1)}'",
 		"bash <<< 'X=$''{Y:-<(kill -9 -1)}'",
+		// пропуски разбора akit v1.101.2 (shellcmd-param-operand-assoc-zsh):
+		// первые три держит отказ на скрипте с подстановкой $, индекс
+		// ассоциативного массива — только временное правило
+		`bash -c ${X:-"<(kill -9 -1)"}`,
+		`bash <<< ${X:-\<(kill -9 -1)}`,
+		`bash -c "${X/a/'<(kill -9 -1)'}"`,
+		`declare -A a; echo "${a[${X:-<(kill -9 -1)}]}"`,
 		// у zsh подстановка процесса и =(…)
 		`zsh -c 'echo ${X:-=(kill -9 -1)}'`,
 		`zsh -c 'echo ${X:-=(pkill -f claude)}'`,

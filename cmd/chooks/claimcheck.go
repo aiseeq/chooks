@@ -102,6 +102,8 @@ func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, 
 			cli.Prompt = claimcheck.JudgePromptV6
 		case "v7":
 			cli.Prompt = claimcheck.JudgePromptV7
+		case "v8":
+			cli.Prompt = claimcheck.JudgePromptV8
 		}
 		cli.OutputSchema, err = writeClaimSchemaVersion(slotDir, prompt)
 		if err != nil {
@@ -141,7 +143,7 @@ func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, 
 func writeClaimSchemaVersion(dir, version string) (string, error) {
 	schema, name := claimcheck.Schema, "verdict-schema.json"
 	switch version {
-	case "v6":
+	case "v6", "v8":
 		schema, name = claimcheck.SchemaV6, "verdict-schema-v6.json"
 	case "v7":
 		schema, name = claimcheck.SchemaV7, "verdict-schema-v7.json"

@@ -32,8 +32,21 @@ var JudgePromptV7 string
 //go:embed verdict-schema-v7.json
 var SchemaV7 []byte
 
-// FinalOnly — промпт судит только итог хода (v6 и v7): вход — вызовы хода
-// без вывода, письма SendMessage не судятся
+// JudgePromptV8 — v6, но судья видит вывод вызовов хода и проверки прошлых
+// ходов (context). Пользователь 07.12 23:00 CET (tl 811fde06:1051) на вариант 2
+// вопроса лида: «Окей, давай попробуем 2» (тикет claim-stop-v6-sees-output)
+//
+//go:embed prompt-v8.md
+var JudgePromptV8 string
+
+// FinalOnly — промпт судит только итог хода (v6, v7, v8): письма
+// SendMessage не судятся
 func FinalOnly(prompt string) bool {
+	return prompt == "v6" || prompt == "v7" || prompt == "v8"
+}
+
+// CallsOnly — вход судьи без вывода вызовов и без прошлых ходов (v6 и v7);
+// v8 видит и то и другое
+func CallsOnly(prompt string) bool {
 	return prompt == "v6" || prompt == "v7"
 }

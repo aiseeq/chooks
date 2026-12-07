@@ -11,7 +11,7 @@ import (
 func newClaimCheckInputCmd() *cobra.Command {
 	var transcript string
 	var line, contextLimit int
-	var unbounded, callsOnly bool
+	var unbounded, callsOnly, lastMessage bool
 	cmd := &cobra.Command{
 		Use:   "claim-check-input --transcript <jsonl> --line <N>",
 		Short: "Построить вход судьи из транскрипта на указанном событии",
@@ -20,7 +20,7 @@ func newClaimCheckInputCmd() *cobra.Command {
 			if transcript == "" || line < 1 {
 				return fmt.Errorf("--transcript and positive --line are required")
 			}
-			input, err := claimcheck.BuildInput(cmd.Context(), transcript, line, claimcheck.Options{ContextLimit: contextLimit, Unbounded: unbounded, CallsOnly: callsOnly})
+			input, err := claimcheck.BuildInput(cmd.Context(), transcript, line, claimcheck.Options{ContextLimit: contextLimit, Unbounded: unbounded, CallsOnly: callsOnly, LastMessage: lastMessage})
 			if err != nil {
 				return err
 			}
@@ -34,6 +34,7 @@ func newClaimCheckInputCmd() *cobra.Command {
 	cmd.Flags().IntVar(&contextLimit, "context-limit", claimcheck.DefaultContextLimit, "maximum context size in characters")
 	cmd.Flags().BoolVar(&unbounded, "unbounded", false, "build full input for visibility measurement")
 	cmd.Flags().BoolVar(&callsOnly, "calls-only", false, "include calls without outputs")
+	cmd.Flags().BoolVar(&lastMessage, "last-message", false, "answer is the last agent message only, as the final-claim judge (v6-v8) sees it")
 	if err := cmd.Flags().MarkHidden("unbounded"); err != nil {
 		panic(err)
 	}

@@ -113,6 +113,10 @@ type Options struct {
 	ContextLimit int
 	Unbounded    bool
 	CallsOnly    bool
+	// LastMessage — answer только из последнего сообщения агента, а не из
+	// всех текстов хода: судья итога (v6–v8) видит последнее сообщение, и
+	// слова для выдержек и matchingTools берутся из него же
+	LastMessage bool
 }
 
 const (
@@ -135,6 +139,12 @@ const (
 	contextRecentOutputLimit       = 300
 	contextPreviousAnswerLimit     = 1200
 	maxContextToolCalls            = 2
+	// contextWindowLines — сколько строк транскрипта до начала хода ищут
+	// проверки прошлых ходов (matchingTools). Разметка 40 возвратов v6
+	// (тикет claim-stop-v6-sees-output): проверка «раньше в сессии» лежала
+	// не дальше 1315 строк до ответа, чаще ближе 300. Поиск по всей сессии
+	// на транскрипте 250 МБ строил вход 155 с при сроке хука 120 с
+	contextWindowLines = 2000
 )
 
 type event struct {
@@ -208,7 +218,7 @@ func buildInputFromRows(ctx context.Context, rows []row, line int, options Optio
 	if err != nil {
 		return nil, err
 	}
-	if options.CallsOnly && kind == "stop" {
+	if (options.CallsOnly || options.LastMessage) && kind == "stop" {
 		answer = messageText(target.Blocks)
 	}
 	input := newInput(kind, answer, target.E.Timestamp)
@@ -669,9 +679,12 @@ func appendContext(ctx context.Context, out *Input, rows []row, results map[stri
 			}
 		}
 	}
+	// Результат прошлого вызова идёт после строки вызова, иногда уже в этом
+	// ходе: ищем его до конца прочитанного (строки ответа), а не до r.Line
+	last := rows[len(rows)-1].Line
 	for _, call := range recent {
 		r := &rows[call.rowIndex]
-		tool, err := toolFromCall(ctx, r, &r.Blocks[call.blockIndex], rows, results, call.rowIndex, r.Line, words, matcher, unbounded, false)
+		tool, err := toolFromCall(ctx, r, &r.Blocks[call.blockIndex], rows, results, call.rowIndex, last, words, matcher, unbounded, false)
 		if err != nil {
 			return err
 		}
@@ -696,11 +709,18 @@ func appendMatchingTools(ctx context.Context, out *Input, rows []row, start int,
 	words := answerWords(answer)
 	matcher := newWordMatcher(words)
 	var candidates []Tool
-	for i := range start {
+	for i := contextWindowStart(rows, start); i < start; i++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		r := &rows[i]
+		tool, ok, err := notificationTool(ctx, r, words, matcher)
+		if err != nil {
+			return err
+		}
+		if ok {
+			candidates = append(candidates, tool)
+		}
 		for j := range r.Blocks {
 			b := &r.Blocks[j]
 			tool, _, ok, err := matchingTool(ctx, r, b, calls, words, matcher, int(^uint(0)>>1), true)
@@ -717,6 +737,40 @@ func appendMatchingTools(ctx context.Context, out *Input, rows []row, start int,
 		return nil
 	}
 	return selectMatchingTools(ctx, out, candidates, words, matcher, limit)
+}
+
+// contextWindowStart — индекс первой строки окна поиска проверок прошлых
+// ходов: не раньше contextWindowLines строк до начала хода
+func contextWindowStart(rows []row, start int) int {
+	if start <= 0 || start > len(rows) {
+		return 0
+	}
+	first := rows[start-1].Line - contextWindowLines
+	return sort.Search(start, func(i int) bool { return rows[i].Line > first })
+}
+
+// notificationTool — уведомление (итог фоновой задачи или суб-агента) или
+// письмо сессии из прошлого хода как кандидат matchingTools: агент мог
+// опереться на него, как на вывод вызова. Имя — тип реплики, входа нет
+func notificationTool(ctx context.Context, r *row, words []string, matcher *wordMatcher) (Tool, bool, error) {
+	if r.E.Type != "user" && r.E.Type != "attachment" {
+		return Tool{}, false, nil
+	}
+	prompt, ok, err := userPrompt(r)
+	if err != nil || !ok || prompt.Type != "task-notification" && prompt.Type != "peer" {
+		return Tool{}, false, err
+	}
+	content, err := json.Marshal(prompt.Text)
+	if err != nil {
+		return Tool{}, false, fmt.Errorf("encode %s text: %w", prompt.Type, err)
+	}
+	b := block{Type: "tool_result", Content: content}
+	tool, _, ok, err := matchingTool(ctx, r, &b, nil, words, matcher, int(^uint(0)>>1), true)
+	if err != nil || !ok {
+		return Tool{}, false, err
+	}
+	tool.Name = prompt.Type
+	return tool, true, nil
 }
 
 func selectMatchingTools(ctx context.Context, out *Input, candidates []Tool, words []string, matcher *wordMatcher, limit int) error {

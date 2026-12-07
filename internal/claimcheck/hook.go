@@ -205,7 +205,7 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	}
 	if FinalOnly(h.Prompt) {
 		input.Answer = mask(event.LastMessage)
-		input.CallsOnly = true
+		input.CallsOnly = CallsOnly(h.Prompt)
 	}
 	verdict, err := h.verdict(ctx, &entry, input, started)
 	if err != nil { //nolint:silent-error-handling verdict logs failures through h.fail and records queue timeouts before returning
@@ -530,7 +530,7 @@ func (h Hook) waitLine(ctx context.Context, path string, latest bool, find func(
 			}
 			done := make(chan result, 1)
 			go func() {
-				input, err := build(ctx, path, found, Options{CallsOnly: FinalOnly(h.Prompt)})
+				input, err := build(ctx, path, found, Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt)})
 				done <- result{input, err}
 			}()
 			select {

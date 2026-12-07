@@ -148,3 +148,23 @@ func TestContextWindowDropsOldResults(t *testing.T) {
 		t.Fatalf("notification not in matchingTools: %+v", got)
 	}
 }
+
+// Реплика длиннее предела входа: контекст урезать уже нечем, судья получает
+// вход без контекста, а не ошибку (сбой хука пропускал такой ход без суда)
+func TestHugePromptBuildsWithoutContext(t *testing.T) {
+	p := fixture(t,
+		ev("user", "2026-01-01T00:00:00Z", "проверь"),
+		ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "tool_use", "id": "p1", "name": "Bash", "input": map[string]any{"command": "ls отчёт"}}}),
+		map[string]any{"type": "user", "timestamp": "2026-01-01T00:00:02Z", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "p1", "content": "отчёт готов"}}}},
+		ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "text", "text": "Есть."}}),
+		ev("user", "2026-01-01T00:01:00Z", strings.Repeat("длинная вставка ", 2000)),
+		ev("assistant", "2026-01-01T00:01:01Z", []any{map[string]any{"type": "text", "text": "Отчёт готов."}}),
+	)
+	in, err := BuildInput(context.Background(), p, 6, Options{LastMessage: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Context.RecentTools) != 0 || len(in.Context.MatchingTools) != 0 || in.UserPrompt == nil {
+		t.Fatalf("context %+v prompt %v", in.Context, in.UserPrompt != nil)
+	}
+}

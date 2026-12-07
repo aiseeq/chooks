@@ -90,8 +90,8 @@ func (t *KillGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 	}
 	busAddress := requestSessionBusAddress(ctx)
 	scan := killScan{tool: t, command: command, source: input.Command, killText: killText, busAddress: busAddress,
-		signalWord: signalWordRe.MatchString(text), zsh: zshWordRe.MatchString(text),
-		anyBus: busAddressRe.MatchString(text)}
+		signalWord: signalWordRe.MatchString(text),
+		anyBus:     busAddressRe.MatchString(text)}
 	if err := scan.parsedCalls(); err != nil {
 		return nil, err
 	}
@@ -152,8 +152,6 @@ type killScan struct {
 	// или killall: скрипт, который станет известен только при запуске, рядом
 	// с ним — отказ. Подстрока kill (skills) — не повод
 	signalWord bool
-	// zsh — в команде есть слово zsh: подстановка процесса бывает и =(…)
-	zsh bool
 	// killText — в команде без кавычек есть подстрока kill. Без неё сторож
 	// смотрит только loginctl, systemctl и fuser, и ошибка разбора — не отказ
 	killText bool
@@ -276,57 +274,14 @@ func (s *killScan) parsedCalls() error {
 		s.addReason("разбор оболочки не прошёл (" + err.Error() + "): проверить сигналы в команде нельзя")
 	}
 	calls = s.withWrappedFeeds(calls)
-	if s.signalWord && s.procSubstAfterParam(s.command) {
-		s.addReason(procSubstAfterParamReason)
-	}
 	for i := range calls {
 		c := &calls[i]
-		if s.signalWord && s.procSubstAfterParam(c.Raw) {
-			s.addReason(procSubstAfterParamReason)
-		}
 		if err := s.call(*c, calls); err != nil {
 			return err
 		}
 	}
 	return nil
 }
-
-// procSubstAfterParamRe <( или >( где-либо после ${ в тексте команды.
-// Временное правило до akit shellcmd-param-operand-assoc-zsh: с akit v1.101.2
-// разбор оболочки находит вызовы в <(…) операнда ${…}, в том числе замены
-// (${X/a/<(kill …)}) и bash -c "${X:-<(…)}", но не в индексе ассоциативного
-// массива ("${a[${X:-<(…)}]}" при declare -A) и не в =(…) zsh внутри
-// операнда (zsh -c 'echo ${X:-=(kill …)}'). Прочие пропуски разбора
-// (bash -c ${X:-"<(…)"}, bash <<< ${X:-\<(…)}) держит отказ на скрипте
-// с подстановкой $. Точные проверки операнда пропускали
-// } перед <( (${X:-${Z}<(…)}, "}", '}', \}), поэтому ищется текст целиком:
-// ложный отказ на команде со словом kill, где <( просто стоит после ${,
-// допустим. Снять после akit shellcmd-param-operand-assoc-zsh
-var procSubstAfterParamRe = regexp.MustCompile(`(?s)\$\{.*[<>]\(`)
-
-// zshProcSubstAfterParamRe то же для команды со словом zsh: у zsh
-// подстановка процесса — и =(…) (zsh -c 'echo ${X:-=(kill …)}'). Без zsh
-// =( не ищется: a=(…) после ${ — частый массив bash
-var zshProcSubstAfterParamRe = regexp.MustCompile(`(?s)\$\{.*[<>=]\(`)
-
-// zshWordRe отдельное слово zsh (не .zshrc)
-var zshWordRe = regexp.MustCompile(`(^|[^[:alnum:]_.-])zsh([^[:alnum:]_.-]|$)`)
-
-// procSubstAfterParam — в тексте без кавычек и \ после ${ стоит <( или >(.
-// Текст без кавычек ловит ${ и <(, собранные кавычками во вложенном скрипте
-// ($ и { в соседних кавычках в bash -c '…', "\${X:-<(…)}"), и всё, что ловит исходный
-// текст: кавычки и \ из него только убираются. Текст вызова (c.Raw) —
-// вложенный скрипт после раскрытия $'…' (bash -c $'echo ${X:-\x3c(…)}')
-func (s *killScan) procSubstAfterParam(text string) bool {
-	re := procSubstAfterParamRe
-	if s.zsh {
-		re = zshProcSubstAfterParamRe
-	}
-	return re.MatchString(unquoted(text))
-}
-
-// procSubstAfterParamReason причина временного отказа на <(…) после ${
-const procSubstAfterParamReason = "в команде со словом kill после ${ стоит <(…) или >(…) (в zsh и =(…)): если они внутри ${…} (echo ${X:-<(kill …)}), разбор оболочки вызовы там не видит, проверить сигналы нельзя. Временное правило до починки разбора (akit shellcmd-param-operand-assoc-zsh): вынеси <(…) из команды с kill или раздели команду"
 
 // call проверяет один вызов из разбора оболочки; calls — все вызовы
 // команды: среди них ищется xargs, подающий ввод в скрипт вызова

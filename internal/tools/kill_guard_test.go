@@ -506,9 +506,9 @@ func TestKillGuardBlocks(t *testing.T) {
 		"bash <<< $'echo \\x24{X:-<(kill -9 -1)}'",
 		"bash <<< $'echo ${X:-\\x3c(kill -9 -1)}'",
 		"bash <<< 'X=$''{Y:-<(kill -9 -1)}'",
-		// пропуски разбора akit v1.101.2 (shellcmd-param-operand-assoc-zsh):
-		// первые три держит отказ на скрипте с подстановкой $, индекс
-		// ассоциативного массива — только временное правило
+		// пропуски разбора akit v1.101.2: первые три держит отказ на скрипте
+		// с подстановкой $, индекс ассоциативного массива — разбор akit
+		// v1.101.4 (shellcmd-param-operand-assoc-zsh)
 		`bash -c ${X:-"<(kill -9 -1)"}`,
 		`bash <<< ${X:-\<(kill -9 -1)}`,
 		`bash -c "${X/a/'<(kill -9 -1)'}"`,
@@ -525,15 +525,8 @@ func TestKillGuardBlocks(t *testing.T) {
 		`zsh -c 'echo ${X:-${Y}=(kill -9 -1)}'`,
 		`/bin/zsh -c 'echo ${X:-=(kill -9 -1)}'`,
 		"zsh<<'E'\necho ${X:-=(kill -9 -1)}\nE",
-		// временное правило: <(…) где-либо после ${ в команде со словом kill —
-		// отказ, и ложный (в кавычках, в теле heredoc для файла, <(…) после
-		// ${…}, а не внутри)
-		`printf '%s' '${X:-<(kill 1)}'`,
-		"cat > f <<'X'\necho ${X:-<(kill 1)}\nX",
-		`echo ${X:-'<(kill 1)'}`,
-		`echo ${X:-a}<(kill 455274)`,
+		// <(…) с kill -9 -1 после ${…}, а не внутри: вызов виден разбору
 		"X=${Y:-a\n<(kill -9 -1)}",
-		`echo ${X}; diff <(a) <(b); kill 455274`,
 		// k\ill за sudo -- — тот же kill
 		`sudo -- X=1 k\ill -9 -1`,
 		// второй -s или -n перекрывает сигнал 0
@@ -617,6 +610,14 @@ func TestKillGuardMonitor(t *testing.T) {
 
 func TestKillGuardAllows(t *testing.T) {
 	for _, command := range []string{
+		// <( после ${ без вызова kill в операнде: в кавычках, в теле heredoc
+		// для файла, <(…) после ${…}, а не внутри (ложные отказы снятого
+		// временного правила)
+		`printf '%s' '${X:-<(kill 1)}'`,
+		"cat > f <<'X'\necho ${X:-<(kill 1)}\nX",
+		`echo ${X:-'<(kill 1)'}`,
+		`echo ${X:-a}<(kill 455274)`,
+		`echo ${X}; diff <(a) <(b); kill 455274`,
 		`kill 455274`,
 		`kill -9 455274 600`,
 		`kill %1`,

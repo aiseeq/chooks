@@ -305,7 +305,10 @@ func fitShortAnswerContext(ctx context.Context, input *Input, rows []row, result
 			return err
 		}
 		if limit == 0 {
-			return fmt.Errorf("input size exceeds %d characters", shortAnswerInputCharLimit)
+			// контекст уже пуст, вход велик из-за реплики или ответа:
+			// судья получает его без контекста, как вход v6
+			input.Context = Context{}
+			return nil
 		}
 	}
 }
@@ -723,7 +726,7 @@ func appendMatchingTools(ctx context.Context, out *Input, rows []row, start int,
 		}
 		for j := range r.Blocks {
 			b := &r.Blocks[j]
-			tool, _, ok, err := matchingTool(ctx, r, b, calls, words, matcher, int(^uint(0)>>1), true)
+			tool, _, ok, err := matchingTool(ctx, r, b, calls, words, matcher)
 			if err != nil {
 				return err
 			}
@@ -765,7 +768,7 @@ func notificationTool(ctx context.Context, r *row, words []string, matcher *word
 		return Tool{}, false, fmt.Errorf("encode %s text: %w", prompt.Type, err)
 	}
 	b := block{Type: "tool_result", Content: content}
-	tool, _, ok, err := matchingTool(ctx, r, &b, nil, words, matcher, int(^uint(0)>>1), true)
+	tool, _, ok, err := matchingTool(ctx, r, &b, nil, words, matcher)
 	if err != nil || !ok {
 		return Tool{}, false, err
 	}
@@ -968,8 +971,10 @@ func toolOutputExcerpt(tool Tool, limit int) string {
 	return excerptWithWordsIndexed(tool.fullOutput, tool.answerWords, limit, tool.outputLines, tool.outputWords, tool.outputLengths, tool.outputRunes, tool.matcher, tool.positions)
 }
 
-func matchingTool(ctx context.Context, r *row, b *block, calls map[string]*block, words []string, matcher *wordMatcher, budget int, unbounded bool) (Tool, string, bool, error) {
-	if b.Type != "tool_result" || budget <= 0 {
+// matchingTool — результат прошлого вызова со словом ответа, вывод целиком:
+// выдержку под бюджет режет selectMatchingTools
+func matchingTool(ctx context.Context, r *row, b *block, calls map[string]*block, words []string, matcher *wordMatcher) (Tool, string, bool, error) {
+	if b.Type != "tool_result" {
 		return Tool{}, "", false, nil
 	}
 	text, err := plain(b.Content)
@@ -988,23 +993,9 @@ func matchingTool(ctx context.Context, r *row, b *block, calls map[string]*block
 		name = call.Name
 		input = mask(string(call.Input))
 	}
-	outputLimit := min(contextOutputCharLimit, budget)
-	if unbounded {
-		outputLimit = utf8.RuneCountInString(text)
-	}
+	outputLimit := utf8.RuneCountInString(text)
 	maskedOutput := mask(text)
 	outputLines, outputWords, outputLengths := []string(nil), [][]string(nil), []int(nil)
-	if !unbounded {
-		outputLines = splitExcerptLines(maskedOutput)
-		outputWords, err = answerLineWords(ctx, outputLines, matcher)
-		if err != nil {
-			return Tool{}, "", false, err
-		}
-		outputLengths = make([]int, len(outputLines))
-		for i, line := range outputLines {
-			outputLengths[i] = utf8.RuneCountInString(line)
-		}
-	}
 	positions := make(map[int]map[string]int)
 	inputPositions := make(map[int]map[string]int)
 	outputRunes := utf8.RuneCountInString(maskedOutput)

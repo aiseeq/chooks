@@ -14,3 +14,9 @@ settings:
 categories:
   patterns:
     enabled: true
+    rules:
+      signal-implicit-target:
+        exceptions:
+          # строки таблицы TestKillGuardBlocks уходят в ValidateTool чужого пакета, и glint не видит, что их никто не запускает
+          - file: internal/tools/kill_guard_test.go
+            reason: "строки таблицы — случаи теста kill_guard, файл их не запускает"

@@ -68,6 +68,11 @@ type ToolConfig struct {
 	// при UserPromptSubmit. nil означает включено.
 	RuntimeLaunchGuard *bool `yaml:"runtime_launch_guard"`
 
+	// SentOnly (unsent_check) — проверкой чата считается только `reddy sent`,
+	// не `reddy history`. Включается вместе с правилами chat и write-as-user,
+	// которые называют reddy sent (тикет unsent-check-sent-and-match)
+	SentOnly bool `yaml:"sent_only"`
+
 	// Специфичные для notifier
 	Sound   bool `yaml:"sound"`
 	Desktop bool `yaml:"desktop"`

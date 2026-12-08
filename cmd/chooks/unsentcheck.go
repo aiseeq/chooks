@@ -1,35 +1,101 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
-	"io"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
 
 	"github.com/aiseeq/chooks/internal/core"
+	"github.com/aiseeq/chooks/internal/hookctx"
 	"github.com/aiseeq/chooks/internal/unsentcheck"
 )
 
+const unsentCheckTool = "unsent_check"
+
+// reddySentBudget — предел вызова reddy sent из кэша: замер 08.12 — 0,6 с, у
+// хука всего 5 с
+const reddySentBudget = 2 * time.Second
+
 // runUnsentCheck — Stop-хук unsent-check: ответ «текст человеку не
-// отправлен» без reddy history в ходе не выпускается (пользователь 29.10:
-// «Хорошо, включай»). Сбой чтения транскрипта ход не держит: человек без
-// ответа хуже непроверенного статуса, сбой остаётся в логе
-func runUnsentCheck(input *core.ToolInput, logger core.Logger, out io.Writer) {
-	result, err := unsentcheck.Run(unsentcheck.Event{
+// отправлен» без проверки отправленного в ходе не выпускается (пользователь
+// 29.10: «Хорошо, включай»), а черновик, который пользователь уже отправил,
+// не показывается как неотправленный (вариант «г» 03.12). Сбой чтения
+// транскрипта или кэша Reddy ход не держит: человек без ответа хуже
+// непроверенного статуса, сбой остаётся в логе
+func runUnsentCheck(ctx context.Context, input *core.ToolInput, config *core.Config, request hookctx.Context, logger core.Logger) {
+	result := unsentcheck.Run(unsentcheck.Event{
 		TranscriptPath: input.TranscriptPath,
 		AgentID:        input.AgentID,
 		StopHookActive: input.StopHookActive,
 		LastMessage:    input.LastAssistantMessage,
+		SentOnly:       config.Tools[unsentCheckTool].SentOnly,
+		LoadSent:       func() ([]unsentcheck.SentMessage, error) { return reddySent(ctx, request) },
+		Now:            request.Now(),
+		Location:       request.Location(),
 	})
+	if result.Failure != nil {
+		logger.Error("unsent check failed", "session", input.SessionID, "claim", result.Claim, "block", result.Block, "error", result.Failure)
+	}
 	switch {
-	case err != nil:
-		logger.Error("unsent check failed, stop let through", "session", input.SessionID, "claim", result.Claim, "error", err)
 	case result.Block:
-		logger.Info("unsent claim blocked stop", "session", input.SessionID, "claim", result.Claim)
-		if err := json.NewEncoder(out).Encode(stopBlockOutput{Decision: "block", Reason: result.Reason}); err != nil {
+		logger.Info("unsent claim blocked stop", "session", input.SessionID, "claim", result.Claim, "sent_match", sentMatchLog(result.Sent))
+		if err := json.NewEncoder(request.Stdout).Encode(stopBlockOutput{Decision: "block", Reason: result.Reason}); err != nil {
 			logger.Warn("unsent check block not printed", "error", err)
 		}
 	case result.Skip != "":
 		logger.Debug("unsent check skipped", "session", input.SessionID, "reason", result.Skip)
-	case result.Claim != "":
+	case result.Claim != "" && result.Failure == nil:
 		logger.Info("unsent claim let through, chat opened in turn", "session", input.SessionID, "claim", result.Claim)
 	}
+}
+
+func sentMatchLog(m *unsentcheck.DraftMatch) string {
+	if m == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s %s %.2f", m.Sent.Chat, m.Sent.Date.Format(time.RFC3339), m.Share)
+}
+
+// reddySent — отправленное пользователем за неделю из кэша Reddy, без сети:
+// сеть у хука не укладывается в 5 с (онлайн 14 с, замер 04.12)
+func reddySent(ctx context.Context, request hookctx.Context) ([]unsentcheck.SentMessage, error) {
+	path, err := reddyPath(request)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, reddySentBudget)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "sent", "--json", "--offline", "--since", fmt.Sprintf("%dh", int(unsentcheck.SentWindow.Hours())))
+	cmd.Env = append([]string{}, request.Env...)
+	cmd.Dir = request.ChildDir()
+	cmd.WaitDelay = time.Second
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("reddy sent: %w", err)
+	}
+	return unsentcheck.ParseSent(stdout.Bytes())
+}
+
+var errNoReddy = errors.New("reddy not found")
+
+// reddyPath — reddy из PATH, а без него — ~/bin/reddy: у фоновых claude -p
+// PATH бывает урезан
+func reddyPath(request hookctx.Context) (string, error) {
+	if path, err := request.LookPath("reddy"); err == nil {
+		return path, nil
+	}
+	if home := request.Path(hookctx.EnvHome); home != "" {
+		path := filepath.Join(home, "bin", "reddy")
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path, nil
+		}
+	}
+	return "", errNoReddy
 }

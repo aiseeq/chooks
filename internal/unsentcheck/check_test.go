@@ -132,7 +132,7 @@ func TestChatCall(t *testing.T) {
 		`echo "$(reddy history Оля)"`,
 	}
 	for _, command := range calls {
-		if !chatCall(command) {
+		if !chatCall(command, false) {
 			t.Errorf("вызов не узнан: %q", command)
 		}
 	}
@@ -148,7 +148,7 @@ func TestChatCall(t *testing.T) {
 		"sub <<'EOF'\ncalls := []string{\n\t\"reddy history 'Клиент - задачи'\",\n}\nEOF",
 	}
 	for _, command := range texts {
-		if chatCall(command) {
+		if chatCall(command, false) {
 			t.Errorf("текст принят за вызов: %q", command)
 		}
 	}
@@ -173,7 +173,7 @@ func TestChatCallOffline(t *testing.T) {
 		"reddy history Оля --since=1d --offline",
 		"reddy history --offline --since 1d -- Оля",
 	} {
-		if chatCall(command) {
+		if chatCall(command, false) {
 			t.Errorf("чтение кэша принято за проверку чата: %q", command)
 		}
 	}
@@ -189,7 +189,7 @@ func TestChatCallOffline(t *testing.T) {
 		"reddy history --since 1d -- --offline",
 		"reddy history Оля --since 1d | grep -- --offline",
 	} {
-		if !chatCall(command) {
+		if !chatCall(command, false) {
 			t.Errorf("вызов не узнан: %q", command)
 		}
 	}
@@ -197,21 +197,21 @@ func TestChatCallOffline(t *testing.T) {
 
 func TestChatCallShellcmd(t *testing.T) {
 	for _, command := range []string{"bash -c 'reddy history chat'", "graft exec -- reddy history chat"} {
-		if !chatCall(command) {
+		if !chatCall(command, false) {
 			t.Errorf("вызов во вложенной команде не узнан: %q", command)
 		}
 	}
 }
 
 func TestChatCallMalformedShellIsNotCall(t *testing.T) {
-	if chatCall(")") {
+	if chatCall(")", false) {
 		t.Fatal("ошибка разбора оболочки не должна считаться вызовом")
 	}
 }
 
 // Битый скрипт sh -c падает сам, внешние вызовы bash выполняет
 func TestChatCallBesideMalformedNestedScript(t *testing.T) {
-	if !chatCall(`reddy history Оля; sh -c 'echo "x'`) {
+	if !chatCall(`reddy history Оля; sh -c 'echo "x'`, false) {
 		t.Fatal("вызов рядом с битым вложенным скриптом не узнан")
 	}
 }
@@ -240,7 +240,7 @@ func TestRun_CompletedTurnBeforeTaskNotification(t *testing.T) {
 		{"чтение после уведомления", []string{human, history, duration, queue, midTurnNotice, history}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := Run(Event{TranscriptPath: writeTranscript(t, tc.lines...), LastMessage: answer})
+			got, err := runErr(Event{TranscriptPath: writeTranscript(t, tc.lines...), LastMessage: answer})
 			if err != nil || got.Block != tc.block {
 				t.Fatalf("Run = %+v, %v; block = %v", got, err, tc.block)
 			}
@@ -264,7 +264,7 @@ func TestRun_ChatReopenedAfterTaskNotification(t *testing.T) {
 				t.Fatal(err)
 			}
 			call := `{"type":"assistant","timestamp":"2026-11-17T13:02:00Z","message":{"content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"command":` + string(command) + `}}]}}`
-			got, err := Run(Event{TranscriptPath: writeTranscript(t, human, history, duration, task, call), LastMessage: tc.answer})
+			got, err := runErr(Event{TranscriptPath: writeTranscript(t, human, history, duration, task, call), LastMessage: tc.answer})
 			if err != nil || got.Block || got.Claim == "" {
 				t.Fatalf("Run = %+v, %v; ожидалась найденная фраза и пропуск после чтения", got, err)
 			}
@@ -293,7 +293,7 @@ func TestRun_HistoryCallVariantsInTurn(t *testing.T) {
 				t.Fatal(err)
 			}
 			call := `{"type":"assistant","timestamp":"2026-11-19T11:45:52Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":` + string(command) + `}}]}}`
-			got, err := Run(Event{TranscriptPath: writeTranscript(t, human, call), LastMessage: answer})
+			got, err := runErr(Event{TranscriptPath: writeTranscript(t, human, call), LastMessage: answer})
 			if err != nil || got.Block != tc.block {
 				t.Fatalf("Run = %+v, %v; block = %v", got, err, tc.block)
 			}
@@ -327,7 +327,7 @@ func TestRun(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.event.TranscriptPath = writeTranscript(t, tc.lines...)
-			got, err := Run(tc.event)
+			got, err := runErr(tc.event)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -355,7 +355,7 @@ func TestRun_OfflineBesideOnlineCall(t *testing.T) {
 		{"обычный в прошлом ходе", []string{history, human, offline}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := Run(Event{TranscriptPath: writeTranscript(t, tc.lines...), LastMessage: "Ответ Оле ещё не отправлен."})
+			got, err := runErr(Event{TranscriptPath: writeTranscript(t, tc.lines...), LastMessage: "Ответ Оле ещё не отправлен."})
 			if err != nil || got.Block != tc.block {
 				t.Fatalf("Run = %+v, %v; block = %v", got, err, tc.block)
 			}
@@ -367,7 +367,7 @@ func TestRun_OfflineBesideOnlineCall(t *testing.T) {
 }
 
 func TestRun_MissingTranscript(t *testing.T) {
-	got, err := Run(Event{LastMessage: "Ещё не отправлено: ответ Оле", TranscriptPath: filepath.Join(t.TempDir(), "нет.jsonl")})
+	got, err := runErr(Event{LastMessage: "Ещё не отправлено: ответ Оле", TranscriptPath: filepath.Join(t.TempDir(), "нет.jsonl")})
 	if err != nil {
 		t.Fatalf("нет транскрипта — пропуск, не ошибка: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestRun_MissingTranscript(t *testing.T) {
 
 // Транскрипт есть, но не читается — ошибка, как раньше
 func TestRun_UnreadableTranscript(t *testing.T) {
-	_, err := Run(Event{LastMessage: "Ещё не отправлено: ответ Оле", TranscriptPath: t.TempDir()})
+	_, err := runErr(Event{LastMessage: "Ещё не отправлено: ответ Оле", TranscriptPath: t.TempDir()})
 	if !errors.Is(err, tailscan.ErrNotRegular) {
 		t.Fatalf("err = %v, ожидалась tailscan.ErrNotRegular для транскрипта-каталога", err)
 	}
@@ -395,11 +395,17 @@ func TestChatOpened_BeyondFirstWindow(t *testing.T) {
 	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	checked, err := ChatOpened(path)
+	checked, err := ChatOpened(path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !checked {
 		t.Error("reddy history за первым окном не найден")
 	}
+}
+
+// runErr — Run с его сбоем вторым значением, как у прежней подписи
+func runErr(event Event) (Result, error) {
+	r := Run(event)
+	return r, r.Failure
 }

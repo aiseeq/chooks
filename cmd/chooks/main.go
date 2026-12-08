@@ -591,7 +591,7 @@ func dispatchHook(ctx context.Context, hookType string, data []byte, config *cor
 		runWebFetchFallback(ctx, data, config, logger, request.Stdout)
 		return exitAllowed, nil
 	case hookUnsentCheck:
-		runUnsentCheck(parseSessionInputForRequest(logger, hookType, data, &request), logger, request.Stdout)
+		runUnsentCheck(ctx, parseSessionInputForRequest(logger, hookType, data, &request), config, request, logger)
 		return exitAllowed, nil
 	case hookClaimStop:
 		runClaimStop(ctx, data, config, logger, request.Stdout)

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aiseeq/chooks/internal/tailscan"
 
@@ -99,8 +100,11 @@ func firstRunes(s string, n int) string {
 // bash -c, переменную с путём), первое слово после флагов — history. Слова
 // reddy и history в тексте правки, тикета или промпта — не вызов (ложный
 // пропуск 29.10 12:15 у chooks-master). Чтение кэша без сети (--offline) — не
-// свежая проверка чата (пропуск 02.12 12:02, c80db480:2770)
-func chatCall(command string) bool {
+// свежая проверка чата (пропуск 02.12 12:02, c80db480:2770). `reddy sent` —
+// всё, что пользователь отправил во все чаты, — засчитывается всегда, history
+// — пока не включён sentOnly (тикет unsent-check-sent-and-match: history
+// одного чата не видит отправленное другому адресату)
+func chatCall(command string, sentOnly bool) bool {
 	calls, err := shellcmd.Calls(command)
 	var nested *shellcmd.NestedError
 	if err != nil && !errors.As(err, &nested) {
@@ -113,7 +117,7 @@ func chatCall(command string) bool {
 		}
 		for j, arg := range call.Args {
 			if arg != "" && arg[0] != '-' {
-				if arg == "history" && !offline(call.Args[j+1:]) {
+				if (arg == "sent" || arg == "history" && !sentOnly) && !offline(call.Args[j+1:]) {
 					return true
 				}
 				break
@@ -216,6 +220,11 @@ type Result struct {
 	Claim string
 	// Skip — почему проверка не делалась (для лога хука)
 	Skip string
+	// Sent — черновик ответа, совпавший с отправленным; nil — совпадения нет
+	Sent *DraftMatch
+	// Failure — сбой проверки (транскрипт, кэш Reddy): несделанная проверка
+	// ход не держит, другая причина остановки остаётся в силе
+	Failure error
 }
 
 // Event — вход Stop, нужный проверке
@@ -224,59 +233,89 @@ type Event struct {
 	AgentID        string
 	StopHookActive bool
 	LastMessage    string
+	// SentOnly — проверкой чата считается только `reddy sent` (настройка
+	// tools.unsent_check.sent_only; переключается вместе с правилами chat и
+	// write-as-user)
+	SentOnly bool
+	// LoadSent — отправленное пользователем за SentWindow до Now (кэш Reddy);
+	// nil — сверки черновиков нет
+	LoadSent func() ([]SentMessage, error)
+	Now      time.Time
+	Location *time.Location
 }
 
 // Run проверяет конец хода. Повторный Stop после остановки
 // (stop_hook_active) пропускается: подсказка уже была, а ложная фраза (письмо
 // сессии, рассказ о механизме) иначе держала бы ход по кругу
-func Run(event Event) (Result, error) {
+func Run(event Event) Result {
 	switch {
 	case event.AgentID != "":
-		return Result{Skip: "subagent"}, nil
+		return Result{Skip: "subagent"}
 	case event.StopHookActive:
-		return Result{Skip: "stop hook active"}, nil
+		return Result{Skip: "stop hook active"}
 	}
-	phrase := Claim(event.LastMessage)
-	if phrase == "" {
-		return Result{}, nil
+	result := Result{Claim: Claim(event.LastMessage)}
+	var reasons []string
+	var errs []error
+	if result.Claim != "" {
+		checked, err := ChatOpened(event.TranscriptPath, event.SentOnly)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			// `claude -p --no-session-persistence` (ночные шаги Сна) передаёт
+			// путь, но транскрипт не пишет: проверять нечего, это не сбой
+			result.Skip = "no transcript"
+		case err != nil:
+			errs = append(errs, err)
+		case !checked:
+			reasons = append(reasons, blockReason(result.Claim, event.SentOnly))
+		}
 	}
-	checked, err := ChatOpened(event.TranscriptPath)
-	if errors.Is(err, os.ErrNotExist) {
-		// `claude -p --no-session-persistence` (ночные шаги Сна) передаёт путь,
-		// но транскрипт не пишет: проверять нечего, это не сбой
-		return Result{Claim: phrase, Skip: "no transcript"}, nil
+	if drafts := Drafts(event.LastMessage); len(drafts) > 0 && event.LoadSent != nil {
+		sent, err := event.LoadSent()
+		if err != nil {
+			errs = append(errs, err)
+		} else if m, ok := MatchSent(drafts, sent, event.Now.Add(-SentWindow), SentThreshold); ok {
+			result.Sent = &m
+			reasons = append(reasons, sentReason(m, event.Location))
+		}
 	}
-	if err != nil {
-		return Result{Claim: phrase}, err
+	// Обе причины — одной остановкой: повторный Stop пропускается
+	if len(reasons) > 0 {
+		result.Block, result.Reason = true, strings.Join(reasons, "\n\n")
 	}
-	if checked {
-		return Result{Claim: phrase}, nil
-	}
-	return Result{Block: true, Claim: phrase, Reason: blockReason(phrase)}, nil
+	result.Failure = errors.Join(errs...)
+	return result
 }
 
-func blockReason(phrase string) string {
-	return fmt.Sprintf("В ответе сказано, что текст человеку не отправлен («%s»), а чат в этом ходе не открывался: `reddy history` не вызывался либо вызывался только с --offline (кэш без сети). "+
-		"Открой чат адресата (`reddy history <чат>`), проверь по истории, ушёл ли текст, и напиши статус по ней. "+
-		"Если фраза не про текст человеку в чате (письмо сессии, рассказ о механизме) — закончи ход как есть", phrase)
+func blockReason(phrase string, sentOnly bool) string {
+	check := "`reddy sent` или `reddy history <чат>` не вызывались"
+	open := "Вызови `reddy sent` (всё, что пользователь отправил, с первого показа черновика) или открой чат адресата (`reddy history <чат>`)"
+	if sentOnly {
+		check = "`reddy sent` не вызывался"
+		open = "Вызови `reddy sent` (всё, что пользователь отправил, с первого показа черновика)"
+	}
+	return fmt.Sprintf("В ответе сказано, что текст человеку не отправлен («%s»), а отправленное в этом ходе не проверялось: %s либо вызывались только с --offline (кэш без сети). "+
+		"%s, проверь, ушёл ли текст, и напиши статус по выводу. "+
+		"Если фраза не про текст человеку в чате (письмо сессии, рассказ о механизме) — закончи ход как есть", phrase, check, open)
 }
 
-// ChatOpened — вызывался ли в текущем ходе Bash с `reddy … history` без --offline. Ход —
+// ChatOpened — вызывался ли в текущем ходе Bash с `reddy … sent` или
+// `reddy … history` (history — пока не sentOnly) без --offline. Ход —
 // от конца предыдущего хода, последней реплики человека или запроса программы
 // (`claude -p`, SDK: запись без origin); письмо сессии посреди активного хода
 // чтение не сбрасывает. Начала хода нет и в предельном окне — смотрится всё окно
-func ChatOpened(path string) (bool, error) {
+func ChatOpened(path string, sentOnly bool) (bool, error) {
 	var checked bool
 	err := tailscan.Scan(path, func(buf []byte) bool {
 		var turnFound bool
-		checked, turnFound = scanTurn(buf)
+		checked, turnFound = scanTurn(buf, sentOnly)
 		return checked || turnFound
 	})
 	return checked, err
 }
 
 // scanTurn идёт по строкам с конца до начала хода
-func scanTurn(buf []byte) (checked, turnFound bool) {
+func scanTurn(buf []byte, sentOnly bool) (checked, turnFound bool) {
 	lines := bytes.Split(buf, []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
@@ -287,7 +326,7 @@ func scanTurn(buf []byte) (checked, turnFound bool) {
 		}
 		// Нечитаемая строка — обрезанная или дописываемая — без событий
 		if events, err := transcript.NewParser().Parse(line); err == nil {
-			if checked, turnFound := scanEvents(events); turnFound {
+			if checked, turnFound := scanEvents(events, sentOnly); turnFound {
 				return checked, true
 			}
 		}
@@ -297,7 +336,7 @@ func scanTurn(buf []byte) (checked, turnFound bool) {
 
 // scanEvents идёт по событиям одной записи с конца: вызов reddy history или
 // начало хода
-func scanEvents(events []transcript.Event) (checked, turnFound bool) {
+func scanEvents(events []transcript.Event, sentOnly bool) (checked, turnFound bool) {
 	for j := len(events) - 1; j >= 0; j-- {
 		event := &events[j]
 		switch {
@@ -311,7 +350,7 @@ func scanEvents(events []transcript.Event) (checked, turnFound bool) {
 			// начало новый ход, ниже встретится turn_duration предыдущего.
 		case event.Role == transcript.Peer:
 			return false, true
-		case event.Role == transcript.Cmd && event.Who == "Bash" && chatCall(event.Text):
+		case event.Role == transcript.Cmd && event.Who == "Bash" && chatCall(event.Text, sentOnly):
 			return true, true
 		}
 	}

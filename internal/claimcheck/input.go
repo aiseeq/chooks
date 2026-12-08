@@ -33,6 +33,8 @@ type Input struct {
 	// судье не идёт
 	TurnLine  int  `json:"-"`
 	CallsOnly bool `json:"-"`
+	// NoContext — поле context судье не идёт (v8t)
+	NoContext bool `json:"-"`
 }
 type Prompt struct {
 	Type string `json:"type"`
@@ -101,6 +103,12 @@ func (in Input) MarshalJSON() ([]byte, error) {
 		}{in.UserPrompt, in.Answer, in.TurnTools})
 	}
 	type alias Input
+	if in.NoContext {
+		return json.Marshal(struct {
+			alias
+			Context *Context `json:"context,omitempty"`
+		}{alias: alias(in)})
+	}
 	return json.Marshal(alias(in))
 }
 
@@ -117,6 +125,8 @@ type Options struct {
 	// всех текстов хода: судья итога (v6–v8) видит последнее сообщение, и
 	// слова для выдержек и matchingTools берутся из него же
 	LastMessage bool
+	// NoContext — вывод вызовов хода без проверок прошлых ходов (v8t)
+	NoContext bool
 }
 
 const (
@@ -251,6 +261,10 @@ func buildInputFromRows(ctx context.Context, rows []row, line int, options Optio
 		return nil, err
 	}
 	if options.CallsOnly {
+		return input, nil
+	}
+	if options.NoContext {
+		input.NoContext = true
 		return input, nil
 	}
 	if err := appendInputContext(ctx, input, rows, results, start, answer, words, matcher, limit, options, answerWordCount); err != nil {

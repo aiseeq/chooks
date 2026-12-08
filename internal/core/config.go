@@ -231,8 +231,8 @@ func DefaultConfig() *Config {
 
 // validateConfig проверяет корректность конфигурации
 func validateConfig(config *Config) error {
-	if p := config.Tools["claim_check"].Prompt; p != "" && p != "v3" && p != "v6" && p != "v7" && p != "v8" {
-		return fmt.Errorf("invalid tools.claim_check.prompt: %q (expected v3, v6, v7 or v8)", p)
+	if p := config.Tools["claim_check"].Prompt; p != "" && p != "v3" && p != "v6" && p != "v7" && p != "v8" && p != "v8t" {
+		return fmt.Errorf("invalid tools.claim_check.prompt: %q (expected v3, v6, v7, v8 or v8t)", p)
 	}
 	validLevels := []string{"debug", "info", "warn", "warning", "error"}
 	if !containsFold(validLevels, config.Logger.Level) {

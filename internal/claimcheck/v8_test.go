@@ -168,3 +168,30 @@ func TestHugePromptBuildsWithoutContext(t *testing.T) {
 		t.Fatalf("context %+v prompt %v", in.Context, in.UserPrompt != nil)
 	}
 }
+
+func TestV8tStopJudgeSeesOutputWithoutContext(t *testing.T) {
+	body := judgeBody(t, "v8t")
+	if body["context"] != nil {
+		t.Fatalf("v8t got context: %s", body["context"])
+	}
+	var calls []Tool
+	if err := json.Unmarshal(body["turnTools"], &calls); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0].Output != "ok tests passed" {
+		t.Fatalf("v8t turnTools %s", body["turnTools"])
+	}
+}
+
+// v8t не строит context вовсе: сборка проверок прошлых ходов стоит секунд на
+// больших транскриптах, а судье они не уходят
+func TestNoContextSkipsContextBuild(t *testing.T) {
+	p := windowTranscript(t, 10)
+	in, err := BuildInput(context.Background(), p, 21, Options{LastMessage: true, NoContext: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Context.MatchingTools) != 0 || len(in.Context.RecentTools) != 0 {
+		t.Fatalf("NoContext built context: %+v", in.Context)
+	}
+}

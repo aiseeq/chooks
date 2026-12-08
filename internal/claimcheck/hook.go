@@ -530,7 +530,7 @@ func (h Hook) waitLine(ctx context.Context, path string, latest bool, find func(
 			}
 			done := make(chan result, 1)
 			go func() {
-				input, err := build(ctx, path, found, Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt)})
+				input, err := build(ctx, path, found, Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt), NoContext: NoContext(h.Prompt)})
 				done <- result{input, err}
 			}()
 			select {

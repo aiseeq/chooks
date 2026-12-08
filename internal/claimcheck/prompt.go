@@ -39,18 +39,42 @@ var SchemaV7 []byte
 //go:embed prompt-v8.md
 var JudgePromptV8 string
 
-// FinalOnly — промпт судит только итог хода (v6, v7, v8, v8t): письма
+// JudgePromptV9 — v8 и правило «Ход процесса»: итог о процессе, который ещё
+// идёт («скоро закончится», «около 3 минут»), засчитывается только по выводу,
+// показывающему нынешнее состояние процесса. Вход — как у v8t, без context.
+// Пользователь 08.12 12:43 CET «а» (tl 58c44611:740) на карточку 75 (tl
+// 58c44611:735)
+//
+//go:embed prompt-v9.md
+var JudgePromptV9 string
+
+// PromptText — текст промпта судьи по версии из настройки; пусто и v3 — v3
+func PromptText(version string) string {
+	switch version {
+	case "v6":
+		return JudgePromptV6
+	case "v7":
+		return JudgePromptV7
+	case "v8", "v8t":
+		return JudgePromptV8
+	case "v9":
+		return JudgePromptV9
+	}
+	return JudgePrompt
+}
+
+// FinalOnly — промпт судит только итог хода (v6, v7, v8, v8t, v9): письма
 // SendMessage не судятся
 func FinalOnly(prompt string) bool {
-	return prompt == "v6" || prompt == "v7" || prompt == "v8" || prompt == "v8t"
+	return prompt == "v6" || prompt == "v7" || prompt == "v8" || prompt == "v8t" || prompt == "v9"
 }
 
 // NoContext — v8t: промпт v8 и вывод вызовов хода, но без проверок прошлых
 // ходов (context). Замер 08.12 (тикет claim-stop-v6-sees-output): возвратов
 // на треть меньше, чем у v6, при тех же возвратах по делу; полный v8 снимает
-// почти все ложные, но теряет и возвраты по делу
+// почти все ложные, но теряет и возвраты по делу. v9 построен на v8t
 func NoContext(prompt string) bool {
-	return prompt == "v8t"
+	return prompt == "v8t" || prompt == "v9"
 }
 
 // CallsOnly — вход судьи без вывода вызовов и без прошлых ходов (v6 и v7);

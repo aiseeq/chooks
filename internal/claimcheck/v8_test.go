@@ -170,16 +170,31 @@ func TestHugePromptBuildsWithoutContext(t *testing.T) {
 }
 
 func TestV8tStopJudgeSeesOutputWithoutContext(t *testing.T) {
-	body := judgeBody(t, "v8t")
-	if body["context"] != nil {
-		t.Fatalf("v8t got context: %s", body["context"])
+	for _, prompt := range []string{"v8t", "v9"} {
+		body := judgeBody(t, prompt)
+		if body["context"] != nil {
+			t.Fatalf("%s got context: %s", prompt, body["context"])
+		}
+		var calls []Tool
+		if err := json.Unmarshal(body["turnTools"], &calls); err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 1 || calls[0].Output != "ok tests passed" {
+			t.Fatalf("%s turnTools %s", prompt, body["turnTools"])
+		}
 	}
-	var calls []Tool
-	if err := json.Unmarshal(body["turnTools"], &calls); err != nil {
-		t.Fatal(err)
+}
+
+// v9 — промпт v8 и правило «Ход процесса»; остальные версии своих текстов
+func TestPromptText(t *testing.T) {
+	v9 := PromptText("v9")
+	if !strings.Contains(v9, "## Ход процесса") || !strings.HasPrefix(v9, strings.SplitN(JudgePromptV8, "\n", 2)[0]) {
+		t.Fatalf("v9 prompt: %.200s", v9)
 	}
-	if len(calls) != 1 || calls[0].Output != "ok tests passed" {
-		t.Fatalf("v8t turnTools %s", body["turnTools"])
+	for version, want := range map[string]string{"": JudgePrompt, "v3": JudgePrompt, "v6": JudgePromptV6, "v7": JudgePromptV7, "v8": JudgePromptV8, "v8t": JudgePromptV8} {
+		if PromptText(version) != want {
+			t.Errorf("PromptText(%q) — не тот текст", version)
+		}
 	}
 }
 

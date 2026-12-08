@@ -45,13 +45,13 @@ func callWords(text string, c shellcmd.Call) (at int, spans [][2]int, err error)
 	if c.Offset < 0 {
 		return 0, nil, nil
 	}
-	var words [][2]int
-	err = syntax.NewParser().Words(strings.NewReader(c.Raw), func(w *syntax.Word) bool {
-		words = append(words, [2]int{int(w.Pos().Offset()), int(w.End().Offset())})
-		return true
-	})
+	parsed, err := parseWords(c.Raw)
 	if err != nil {
 		return 0, nil, fmt.Errorf("слова вызова в %q: %w", c.Raw, err)
+	}
+	words := make([][2]int, 0, len(parsed))
+	for _, w := range parsed {
+		words = append(words, [2]int{int(w.Pos().Offset()), int(w.End().Offset())})
 	}
 	for k, w := range words {
 		at = c.Offset - w[0]

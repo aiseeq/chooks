@@ -52,11 +52,7 @@ func computedArg(arg string) bool {
 	if !strings.ContainsAny(arg, "$`") {
 		return false
 	}
-	var words []*syntax.Word
-	err := syntax.NewParser().Words(strings.NewReader(arg), func(w *syntax.Word) bool {
-		words = append(words, w)
-		return true
-	})
+	words, err := parseWords(arg)
 	if err != nil || len(words) != 1 {
 		return false
 	}
@@ -72,11 +68,7 @@ func wholeSubstitution(arg string) bool {
 	if !strings.ContainsAny(arg, "$`") {
 		return false
 	}
-	var words []*syntax.Word
-	err := syntax.NewParser().Words(strings.NewReader(arg), func(w *syntax.Word) bool {
-		words = append(words, w)
-		return true
-	})
+	words, err := parseWords(arg)
 	if err != nil || len(words) != 1 {
 		return false
 	}
@@ -127,4 +119,16 @@ func literalValue(w *syntax.Word) (string, bool) {
 		}
 	}
 	return b.String(), true
+}
+
+// parseWords — слова оболочки в src по порядку; ошибка разбора — ошибка
+func parseWords(src string) ([]*syntax.Word, error) {
+	var words []*syntax.Word
+	for w, err := range syntax.NewParser().WordsSeq(strings.NewReader(src)) {
+		if err != nil {
+			return nil, err
+		}
+		words = append(words, w)
+	}
+	return words, nil
 }

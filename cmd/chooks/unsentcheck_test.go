@@ -96,3 +96,21 @@ func TestRunUnsentCheckSentDraft(t *testing.T) {
 		t.Errorf("без reddy ход держится: %q", out.String())
 	}
 }
+
+// Сбой reddy — причина из последней строки stderr в ошибке: без неё в логе
+// только «exit status 1» (приёмка 08.12)
+func TestReddySentFailureReason(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf 'reddy: чат X без кэша\\nreddy: нет списка пропуска\\n' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(home, "bin", "reddy"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	request := hookctx.New(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, []string{"HOME=" + home, "PATH=/nonexistent"}, home, 1, 1)
+	_, err := reddySent(context.Background(), request)
+	if err == nil || !strings.HasSuffix(err.Error(), ": reddy: нет списка пропуска") {
+		t.Fatalf("ошибка = %v", err)
+	}
+}

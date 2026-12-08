@@ -75,12 +75,19 @@ func reddySent(ctx context.Context, request hookctx.Context) ([]unsentcheck.Sent
 	cmd.Env = append([]string{}, request.Env...)
 	cmd.Dir = request.ChildDir()
 	cmd.WaitDelay = time.Second
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("reddy sent: %w", err)
+		return nil, fmt.Errorf("reddy sent: %w: %s", err, lastLine(stderr.Bytes()))
 	}
 	return unsentcheck.ParseSent(stdout.Bytes())
+}
+
+// lastLine — последняя непустая строка stderr: reddy пишет причину сбоя
+// последней, выше — предупреждения о чатах без кэша
+func lastLine(data []byte) string {
+	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+	return string(lines[len(lines)-1])
 }
 
 var errNoReddy = errors.New("reddy not found")

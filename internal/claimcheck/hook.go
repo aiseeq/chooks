@@ -815,6 +815,17 @@ func unmarkedQuestion(checked bool) string {
 		"3) Ответ больше не нужен — напиши одной строкой почему."
 }
 
+// ParseFinalVerdict — ответ судьи итога хода (схема v6: final, sourced,
+// marked) для стенда claim-check-bench: итоговое утверждение и возврат, как
+// у хука (finalReasons) — итог есть, не опирается на источник и не помечен
+func ParseFinalVerdict(answer string) (final string, flagged bool, err error) {
+	v, err := parseFinal(answer, false)
+	if err != nil {
+		return "", false, err
+	}
+	return *v.Final, strings.TrimSpace(*v.Final) != "" && !*v.Sourced && !*v.Marked, nil
+}
+
 func parseFinal(answer string, withAsk bool) (finalVerdict, error) {
 	for i := strings.Index(answer, "{"); i >= 0; {
 		var v finalVerdict

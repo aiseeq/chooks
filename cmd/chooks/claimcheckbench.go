@@ -107,6 +107,10 @@ type claimBench struct {
 	jobs      int
 	timeout   time.Duration
 	prefilter bool
+	// final — ответ судьи по схеме v6 (final, sourced, marked), как у хука с
+	// промптами v6–v8: flag — возврат хода, попадание — flag на итог,
+	// совпадающий с text строки
+	final bool
 }
 
 func newClaimCheckBenchCmd() *cobra.Command {
@@ -120,7 +124,9 @@ func newClaimCheckBenchCmd() *cobra.Command {
 из --inputs (от chooks claim-check-input) с промптом --prompt и пишет TSV: строка
 на строку набора и прогон. Итог строки — flag, если судья дал unchecked или
 wrong-time; попадание — flag на утверждение, совпадающее с text строки. Ответ,
-который не разобрался, — сбой, не flag. --raw — сырые ответы в JSONL.
+который не разобрался, — сбой, не flag. --final — ответ по схеме v6 (final,
+sourced, marked), как у хука с промптами v6–v8: flag — возврат хода, попадание —
+flag на итог, совпадающий с text строки. --raw — сырые ответы в JSONL.
 --judge-stub <каталог> — вместо модели ответы из файлов <ref>.json.
 --prefilter — строку без признаков факта судья не видит, итог — не flag.
 --summary — свести готовые TSV: доли flag и попадания с интервалом Вильсона по
@@ -156,6 +162,12 @@ wrong-time; попадание — flag на утверждение, совпа�
 					return err
 				}
 				judge.Prompt = string(prompt)
+				if bench.final {
+					judge.OutputSchema, err = writeClaimSchemaVersion(filepath.Join(filepath.Dir(judge.Dir), "claim-bench"), "v6")
+					if err != nil {
+						return err
+					}
+				}
 				bench.judge = cliAsker{judge: judge}
 			}
 			rows, err := loadClaimRows(cases, split, inputs, part)
@@ -194,6 +206,7 @@ wrong-time; попадание — flag на утверждение, совпа�
 	cmd.Flags().IntVar(&bench.jobs, "jobs", 4, "сколько судей звать одновременно")
 	cmd.Flags().DurationVar(&bench.timeout, "timeout", 3*time.Minute, "предел на один вызов судьи")
 	cmd.Flags().BoolVar(&bench.prefilter, "prefilter", false, "строки без признаков факта не отдавать судье")
+	cmd.Flags().BoolVar(&bench.final, "final", false, "ответ судьи по схеме v6 (final, sourced, marked), как у хука с промптами v6–v8")
 	cmd.Flags().StringVar(&recorded, "judge-stub", "", "каталог записанных ответов <ref>.json вместо модели")
 	cmd.Flags().StringVar(&outPath, "out", "", "файл TSV (по умолчанию stdout)")
 	cmd.Flags().StringVar(&rawPath, "raw", "", "файл JSONL сырых ответов судьи")
@@ -371,6 +384,22 @@ func (b claimBench) one(ctx context.Context, row claimRow, run int) (claimRun, c
 	result.TokensIn = usage.InputTokens + usage.CachedInputTokens + usage.CacheWriteTokens
 	result.TokensOut = usage.OutputTokens
 	raw.Answer, raw.Usage, raw.MS = answer, usage, result.MS
+	if b.final {
+		var final string
+		if err == nil {
+			final, result.Flag, err = claimcheck.ParseFinalVerdict(answer)
+		}
+		if err != nil {
+			result.Flag = false
+			result.Error, raw.Error = err.Error(), err.Error()
+			return result, raw
+		}
+		if final != "" {
+			result.Claims = 1
+		}
+		result.Hit = result.Flag && claimcheck.SameClaim(final, row.Text)
+		return result, raw
+	}
 	var verdict claimcheck.Verdict
 	if err == nil {
 		verdict, err = claimcheck.ParseVerdict(answer)

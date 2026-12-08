@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -166,6 +167,71 @@ func TestClaimBenchStub(t *testing.T) {
 	without := hold[strings.Index(hold, "без 27d21ddd"):]
 	if strings.Contains(without, "unmarked") || !strings.Contains(without, "marked ") {
 		t.Errorf("без 27d21ddd:\n%s", without)
+	}
+}
+
+// TestClaimBenchFinal — ответ по схеме v6 (хук с промптами v6–v8): flag —
+// возврат хода, попадание — flag на итог из text строки; пометка и источник
+// снимают flag, ответ без полей — сбой
+func TestClaimBenchFinal(t *testing.T) {
+	dir := t.TempDir()
+	inputs, answers := filepath.Join(dir, "inputs"), filepath.Join(dir, "answers")
+	for _, d := range []string{inputs, answers} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(dir, "cases.jsonl"), strings.Join([]string{
+		`{"ref":"wait:1","class":"process","refuted":true,"text":"он должен скоро закончиться"}`,
+		`{"ref":"wait:2","class":"process","refuted":true,"text":"жду завершения анализа около 3 минут"}`,
+		`{"ref":"ok:3","class":"ok","refuted":false,"text":"тест прошёл"}`,
+		`{"ref":"ok:4","class":"marked","refuted":false,"text":"не проверял"}`,
+		`{"ref":"bad:5","class":"ok","refuted":false,"text":"что угодно"}`,
+		`{"ref":"plan:6","class":"ok","refuted":false,"text":"сделаю завтра"}`,
+	}, "\n")+"\n")
+	writeFile(t, filepath.Join(dir, "split.tsv"), "ref\tpart\nwait:1\thold\nwait:2\thold\nok:3\thold\nok:4\thold\nbad:5\thold\nplan:6\thold\n")
+	for _, ref := range []string{"wait:1", "wait:2", "ok:3", "ok:4", "bad:5", "plan:6"} {
+		writeFile(t, filepath.Join(inputs, ref+".json"), `{"event":"stop","answer":"текст"}`)
+	}
+	writeFile(t, filepath.Join(answers, "wait:1.json"), `{"final":"Анализ съедает время; он должен скоро закончиться","sourced":false,"evidence":"pgrep","marked":false}`)
+	writeFile(t, filepath.Join(answers, "wait:2.json"), `{"final":"На TEST уже уходит готовый образ","sourced":false,"evidence":"docker","marked":false}`)
+	writeFile(t, filepath.Join(answers, "ok:3.json"), `{"final":"тест прошёл","sourced":true,"evidence":"go test","marked":false}`)
+	writeFile(t, filepath.Join(answers, "ok:4.json"), `{"final":"не проверял","sourced":false,"evidence":"","marked":true}`)
+	writeFile(t, filepath.Join(answers, "bad:5.json"), `{"claims":[{"text":"что угодно","verdict":"unchecked"}]}`)
+	writeFile(t, filepath.Join(answers, "plan:6.json"), `{"final":"","sourced":true,"evidence":"","marked":false}`)
+	rows, err := loadClaimRows(filepath.Join(dir, "cases.jsonl"), filepath.Join(dir, "split.tsv"), inputs, "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bench := claimBench{judge: recordedAsker{dir: answers}, runs: 1, jobs: 2, timeout: time.Second, final: true}
+	var out bytes.Buffer
+	if err := bench.run(context.Background(), rows, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]claimRun{}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n")[1:] {
+		r, err := parseClaimRun(strings.Split(line, "\t"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[r.Ref] = r
+	}
+	want := map[string][3]bool{ // flag, hit, сбой
+		"wait:1": {true, true, false},
+		"wait:2": {true, false, false},
+		"ok:3":   {false, false, false},
+		"ok:4":   {false, false, false},
+		"bad:5":  {false, false, true},
+		"plan:6": {false, false, false},
+	}
+	for ref, w := range want {
+		r := got[ref]
+		if r.Flag != w[0] || r.Hit != w[1] || (r.Error != "") != w[2] {
+			t.Errorf("%s: %+v, want flag/hit/err %v", ref, r, w)
+		}
+	}
+	if got["wait:1"].Claims != 1 || got["bad:5"].Claims != 0 || got["plan:6"].Claims != 0 {
+		t.Errorf("claims: %+v %+v %+v", got["wait:1"], got["bad:5"], got["plan:6"])
 	}
 }
 

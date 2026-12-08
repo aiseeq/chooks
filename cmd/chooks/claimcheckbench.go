@@ -113,6 +113,33 @@ type claimBench struct {
 	final bool
 }
 
+// benchJudge — судья стенда: ответы из файлов (--judge-stub) или модель с
+// промптом; --final — со схемой ответа v6, как у хука
+func benchJudge(recorded, promptPath, model, effort string, final bool) (claimAsker, error) {
+	if recorded != "" {
+		return recordedAsker{dir: recorded}, nil
+	}
+	if promptPath == "" {
+		return nil, fmt.Errorf("--prompt is required without --judge-stub")
+	}
+	prompt, err := os.ReadFile(promptPath)
+	if err != nil {
+		return nil, fmt.Errorf("read prompt: %w", err)
+	}
+	judge, err := newJudge(model, effort)
+	if err != nil {
+		return nil, err
+	}
+	judge.Prompt = string(prompt)
+	if final {
+		judge.OutputSchema, err = writeClaimSchemaVersion(filepath.Join(filepath.Dir(judge.Dir), "claim-bench"), "v6")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return cliAsker{judge: judge}, nil
+}
+
 func newClaimCheckBenchCmd() *cobra.Command {
 	var inputs, cases, split, part, model, effort, promptPath, recorded, outPath, rawPath string
 	var summary bool
@@ -147,29 +174,11 @@ flag на итог, совпадающий с text строки. --raw — сы�
 			if part != "dev" && part != "hold" && part != "all" {
 				return fmt.Errorf("--part must be dev, hold or all, got %q", part)
 			}
-			if recorded != "" {
-				bench.judge = recordedAsker{dir: recorded}
-			} else {
-				if promptPath == "" {
-					return fmt.Errorf("--prompt is required without --judge-stub")
-				}
-				prompt, err := os.ReadFile(promptPath)
-				if err != nil {
-					return fmt.Errorf("read prompt: %w", err)
-				}
-				judge, err := newJudge(model, effort)
-				if err != nil {
-					return err
-				}
-				judge.Prompt = string(prompt)
-				if bench.final {
-					judge.OutputSchema, err = writeClaimSchemaVersion(filepath.Join(filepath.Dir(judge.Dir), "claim-bench"), "v6")
-					if err != nil {
-						return err
-					}
-				}
-				bench.judge = cliAsker{judge: judge}
+			judge, err := benchJudge(recorded, promptPath, model, effort, bench.final)
+			if err != nil {
+				return err
 			}
+			bench.judge = judge
 			rows, err := loadClaimRows(cases, split, inputs, part)
 			if err != nil {
 				return err

@@ -40,6 +40,16 @@ var textNoun = regexp.MustCompile(`(?i)(?:^|\P{L})((?:(?:ответ|текст|�
 // относится («Счёт не отправлен. Ответ Ане ушёл»)
 const clauseEnd = ".!?;\n"
 
+// afterEnd — где кончается поиск существительного после отрицания: за запятой
+// и тире идёт другое высказывание («Запрос не отправлен, поэтому ответа нет» —
+// приёмка 08.12). Двоеточие — не граница: за ним названо, что не ушло («Не
+// отправлено: ответ Марии», 65dd0a12:4624). До отрицания запятая тоже не
+// граница: «Ответ Ане, который я подготовил, пока не отправлен»
+const afterEnd = clauseEnd + ",—–("
+
+// question — «не отправлен ли …»: вопрос, а не статус
+var question = regexp.MustCompile(`^\s+ли(?:\P{L}|$)`)
+
 // nounReach — сколько знаков от отрицания до существительного в одном
 // предложении: прежняя форма claim допускала 60 между ними
 const nounReach = 60
@@ -53,7 +63,7 @@ const nounReach = 60
 func nounClaim(text string) string {
 	for _, loc := range sendNegation.FindAllStringSubmatchIndex(text, -1) {
 		start, end := loc[2], loc[3]
-		if techTarget.MatchString(text[end:]) {
+		if techTarget.MatchString(text[end:]) || question.MatchString(text[end:]) {
 			continue
 		}
 		before := lastRunes(text[strings.LastIndexAny(text[:start], clauseEnd)+1:start], nounReach)
@@ -62,7 +72,7 @@ func nounClaim(text string) string {
 			return before[last[2]:] + text[start:end]
 		}
 		after := text[end:]
-		if i := strings.IndexAny(after, clauseEnd); i >= 0 {
+		if i := strings.IndexAny(after, afterEnd); i >= 0 {
 			after = after[:i]
 		}
 		after = firstRunes(after, nounReach)

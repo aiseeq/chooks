@@ -106,6 +106,97 @@ func TestCallsOnlyInput(t *testing.T) {
 	}
 }
 
+func TestNoContextIncludesOnlyAnswerTurnNotifications(t *testing.T) {
+	notice := func(text string) any {
+		return map[string]any{"type": "user", "origin": map[string]any{"kind": "task-notification"}, "message": map[string]any{"content": text}}
+	}
+	final := ev("assistant", "t", []any{map[string]any{"type": "text", "text": "нашёл результат"}})
+	duration := map[string]any{"type": "system", "subtype": "turn_duration"}
+	for _, tc := range []struct {
+		name   string
+		events []any
+		want   string
+	}{
+		{"opening notification", []any{notice("<result>источник текущего хода</result>"), ev("assistant", "t", []any{map[string]any{"type": "text", "text": "черновик"}}), final}, "<result>источник текущего хода</result>"},
+		{"notification envelope in user record", []any{ev("user", "t", "<task-notification><result>источник без origin</result></task-notification>"), final}, "<result>источник без origin</result>"},
+		{"peer message opens turn", []any{map[string]any{"type": "user", "origin": map[string]any{"kind": "peer"}, "message": map[string]any{"content": "итог от peer-сессии"}}, final}, "итог от peer-сессии"},
+		{"notification before turn end", []any{notice("<result>старый источник</result>"), duration, ev("user", "t", "новый вопрос"), final}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in, err := BuildInput(context.Background(), fixture(t, tc.events...), len(tc.events), Options{LastMessage: true, NoContext: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := json.Marshal(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotNotice strings.Builder
+			for _, tool := range in.TurnTools {
+				if tool.Name == "task-notification" || tool.Name == "peer" {
+					gotNotice.WriteString(tool.Output)
+				}
+			}
+			if (tc.want != "" && !strings.Contains(gotNotice.String(), tc.want)) || (tc.want == "" && gotNotice.Len() != 0) {
+				t.Fatalf("want=%q input=%s", tc.want, b)
+			}
+			withoutNoContext, err := BuildInput(context.Background(), fixture(t, tc.events...), len(tc.events), Options{LastMessage: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want != "" && len(withoutNoContext.TurnTools) != 0 {
+				t.Fatalf("notification included without NoContext: %+v", withoutNoContext.TurnTools)
+			}
+		})
+	}
+}
+
+func TestNoContextNotificationsUseNormalOutputExcerpts(t *testing.T) {
+	text := "<result>" + strings.Repeat("шум ", 400) + "уникальный итог источника</result>"
+	notice := map[string]any{"type": "user", "origin": map[string]any{"kind": "task-notification"}, "message": map[string]any{"content": text}}
+	final := ev("assistant", "t", []any{map[string]any{"type": "text", "text": "уникальный итог источника подтверждён"}})
+	p := fixture(t, notice, final)
+	v8t, err := BuildInput(context.Background(), p, 2, Options{LastMessage: true, NoContext: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v8t.TurnTools) != 1 || !strings.Contains(v8t.TurnTools[0].Output, "уникальный итог источника") || v8t.TurnTools[0].OutputLength != utf8.RuneCountInString(text) || v8t.TurnTools[0].Input != "" {
+		t.Fatalf("notification tool: %+v", v8t.TurnTools)
+	}
+	if !strings.Contains(v8t.TurnTools[0].Output, "[обрезано:") || v8t.TurnTools[0].Output == text {
+		t.Fatalf("notification output was not excerpted: %+v", v8t.TurnTools[0])
+	}
+}
+
+func TestNoContextKeepsNormalCallBudgetWithoutNotifications(t *testing.T) {
+	events := []any{
+		ev("user", "t", "вопрос про результат"),
+		ev("assistant", "t", []any{map[string]any{"type": "tool_use", "id": "call", "name": "Bash", "input": map[string]any{"command": "проверить результат"}}}),
+		map[string]any{"type": "user", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "call", "content": strings.Repeat("вывод без совпадений ", 250)}}}},
+		ev("assistant", "t", []any{map[string]any{"type": "text", "text": "результат подтверждён"}}),
+	}
+	p := fixture(t, events...)
+	withNoContext, err := BuildInput(context.Background(), p, len(events), Options{LastMessage: true, NoContext: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutNoContext, err := BuildInput(context.Background(), p, len(events), Options{LastMessage: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(withNoContext.TurnTools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(withoutNoContext.TurnTools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("NoContext changed ordinary turnTools budget:\nNoContext: %s\nnormal:    %s", got, want)
+	}
+}
+
 func TestTurnBoundaryDeliveries(t *testing.T) {
 	call := func(id string) any {
 		return ev("assistant", "t", []any{map[string]any{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": id}}})

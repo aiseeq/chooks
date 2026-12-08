@@ -63,6 +63,7 @@ type Tool struct {
 	outputWords    [][]string
 	outputLengths  []int
 	outputRunes    int
+	outputPrefix   int
 	inputLines     []string
 	inputWords     [][]string
 	inputLengths   []int
@@ -224,6 +225,10 @@ func buildInputFromRows(ctx context.Context, rows []row, line int, options Optio
 	if err != nil {
 		return nil, err
 	}
+	notificationStart := answerStart
+	if options.NoContext {
+		notificationStart = answerTurnWindowStart(rows, line)
+	}
 	kind, answer, target, err := decision(rows, line, answerStart)
 	if err != nil {
 		return nil, err
@@ -251,7 +256,7 @@ func buildInputFromRows(ctx context.Context, rows []row, line int, options Optio
 	} else {
 		limit = min(limit, longAnswerContextLimit)
 	}
-	if err := appendTurn(ctx, input, rows, results, start, line, answer, words, matcher, options.Unbounded, turnLimit); err != nil {
+	if err := appendTurn(ctx, input, rows, results, start, notificationStart, line, answer, words, matcher, options.Unbounded, turnLimit, options.NoContext); err != nil {
 		return nil, err
 	}
 	if err := attachInputPrompt(input, rows, promptStart); err != nil {
@@ -523,17 +528,7 @@ func (s *turnStartState) recordPrompt(r *row, index int) {
 }
 
 func answerTurnStart(rows []row, line int) (int, error) {
-	lastEnd := -1
-	for i := range rows {
-		r := &rows[i]
-		if r.Line >= line {
-			break
-		}
-		if r.E.Type == "system" && r.E.Subtype == "turn_duration" {
-			lastEnd = i
-		}
-	}
-	start := lastEnd + 1
+	start := answerTurnWindowStart(rows, line)
 	found := false
 	for i := start; i < len(rows) && rows[i].Line < line; i++ {
 		begins, err := beginsAnswerTurn(&rows[i])
@@ -549,6 +544,20 @@ func answerTurnStart(rows []row, line int) (int, error) {
 		}
 	}
 	return start, nil
+}
+
+func answerTurnWindowStart(rows []row, line int) int {
+	lastEnd := -1
+	for i := range rows {
+		r := &rows[i]
+		if r.Line >= line {
+			break
+		}
+		if r.E.Type == "system" && r.E.Subtype == "turn_duration" {
+			lastEnd = i
+		}
+	}
+	return lastEnd + 1
 }
 
 func earlierEvent(a, b row) bool {
@@ -603,7 +612,7 @@ func prefixTime(rows []row, line int, answerTime string) string {
 	return answerTime
 }
 
-func appendTurn(ctx context.Context, out *Input, rows []row, results map[string]toolResultRef, start, line int, answer string, words []string, matcher *wordMatcher, unbounded bool, limit int) error {
+func appendTurn(ctx context.Context, out *Input, rows []row, results map[string]toolResultRef, start, notificationStart, line int, answer string, words []string, matcher *wordMatcher, unbounded bool, limit int, noContext bool) error {
 	if start >= 0 && start < len(rows) {
 		p, hasPrompt, err := userPrompt(&rows[start])
 		if err != nil {
@@ -632,6 +641,11 @@ func appendTurn(ctx context.Context, out *Input, rows []row, results map[string]
 			}
 		}
 	}
+	if noContext {
+		if err := appendTurnNotifications(ctx, out, rows, notificationStart, line, words, matcher); err != nil {
+			return err
+		}
+	}
 	if !unbounded {
 		tools, err := boundToolsContext(ctx, out.TurnTools, answer, limit)
 		if err != nil {
@@ -640,6 +654,62 @@ func appendTurn(ctx context.Context, out *Input, rows []row, results map[string]
 		out.TurnTools = tools
 	}
 	return nil
+}
+
+func appendTurnNotifications(ctx context.Context, out *Input, rows []row, start, line int, words []string, matcher *wordMatcher) error {
+	for i := start; i < len(rows) && rows[i].Line <= line; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := appendNotificationOutputTool(out, &rows[i], words, matcher); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func appendNotificationOutputTool(out *Input, r *row, words []string, matcher *wordMatcher) error {
+	notice, ok, err := notificationOutputTool(r, words, matcher)
+	if err != nil {
+		return fmt.Errorf("read notification at line %d: %w", r.Line, err)
+	}
+	if !ok {
+		return nil
+	}
+	notice.relevant = true
+	notice.evidenceScore = answerWordOccurrences(notice, words)
+	notice.evidenceScored = true
+	out.TurnTools = append(out.TurnTools, notice)
+	return nil
+}
+
+func notificationOutputTool(r *row, words []string, matcher *wordMatcher) (Tool, bool, error) {
+	if r.E.Type != "user" && r.E.Type != "attachment" {
+		return Tool{}, false, nil
+	}
+	prompt, ok, err := userPrompt(r)
+	if err != nil || !ok {
+		return Tool{}, false, err
+	}
+	if prompt.Type == "human" && strings.Contains(prompt.Text, "<task-notification>") {
+		// Some transcript writers store task notifications as ordinary user
+		// records whose content still carries the explicit notification envelope.
+		prompt.Type = "task-notification"
+	}
+	if prompt.Type != "task-notification" && prompt.Type != "peer" {
+		return Tool{}, false, nil
+	}
+	text := mask(prompt.Text)
+	if prompt.Type == "task-notification" {
+		if resultStart := strings.Index(text, "<result>"); resultStart >= 0 {
+			text = text[resultStart:]
+		}
+	}
+	return Tool{
+		Time: r.E.Timestamp, Name: prompt.Type,
+		OutputLength: utf8.RuneCountInString(text), Output: text,
+		fullOutput: text, answerWords: words, matcher: matcher, outputPrefix: 300,
+	}, true, nil
 }
 
 func appendCallTools(ctx context.Context, out *Input, r *row, rows []row, results map[string]toolResultRef, index, line int, words []string, matcher *wordMatcher, unbounded bool) error {
@@ -979,10 +1049,28 @@ func toolInputExcerpt(tool Tool, limit int) string {
 }
 
 func toolOutputExcerpt(tool Tool, limit int) string {
+	if tool.outputPrefix > 0 {
+		prefix, rest := splitRunes(tool.fullOutput, min(tool.outputPrefix, limit))
+		remaining := max(limit-utf8.RuneCountInString(prefix), 0)
+		return prefix + excerptWithWordsCached(rest, tool.answerWords, remaining, tool.matcher, tool.positions)
+	}
 	if tool.outputLines == nil {
 		return excerptWithWordsCached(tool.fullOutput, tool.answerWords, limit, tool.matcher, tool.positions)
 	}
 	return excerptWithWordsIndexed(tool.fullOutput, tool.answerWords, limit, tool.outputLines, tool.outputWords, tool.outputLengths, tool.outputRunes, tool.matcher, tool.positions)
+}
+
+func splitRunes(s string, n int) (string, string) {
+	if n <= 0 {
+		return "", s
+	}
+	for i := range s {
+		if n == 0 {
+			return s[:i], s[i:]
+		}
+		n--
+	}
+	return s, ""
 }
 
 // matchingTool — результат прошлого вызова со словом ответа, вывод целиком:

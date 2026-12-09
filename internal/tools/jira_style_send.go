@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/aiseeq/akit/shellcmd"
@@ -149,6 +150,7 @@ type commandPlan struct {
 	cwds    []string // cwds[i] - каталог перед вызовом i
 	sends   []commentSend
 	written []writtenFile
+	edits   []fileEdit
 }
 
 // planCommand проходит вызовы по порядку: cd меняет каталог для
@@ -198,17 +200,55 @@ func (p *commandPlan) addWrites(index int, cwd string) {
 			}
 		}
 	}
-	if edit, ok := subEditArgs(*c); ok && !edit.dryRun {
-		for _, ai := range edit.files {
-			p.addWritten(index, c.Args[ai], c.ArgTilde(ai), cwd)
+	p.addSubEdit(index, cwd)
+}
+
+// fileEdit правка sub OLD NEW FILE до отправки: файл читается с диска, и
+// проверяется текст после неё — тире в нетронутой части файла видно
+type fileEdit struct {
+	index    int
+	raw, abs string
+	old, new string
+	count    string
+}
+
+// addSubEdit запоминает правку sub одного файла с литеральными OLD и NEW.
+// Иначе (--dry-run, несколько файлов — число совпадений на все вместе,
+// вычисляемый OLD или NEW) файл проверяется как есть: строже, а не мягче
+func (p *commandPlan) addSubEdit(index int, cwd string) {
+	c := &p.calls[index]
+	edit, ok := subEditArgs(*c)
+	if !ok || edit.dryRun || len(edit.files) != 1 ||
+		computedArg(c.Args[edit.old]) || computedArg(c.Args[edit.old+1]) {
+		return
+	}
+	ai := edit.files[0]
+	raw := p.path(c.Args[ai], index, c.ArgTilde(ai))
+	p.edits = append(p.edits, fileEdit{index: index, raw: raw, abs: absPath(raw, cwd),
+		old: c.Args[edit.old], new: c.Args[edit.old+1], count: edit.count})
+}
+
+// applyEdits текст файла после правок sub до вызова index. sub меняет всё
+// или ничего: при другом числе совпадений файл остаётся прежним
+func (p *commandPlan) applyEdits(index int, raw, abs, body string) string {
+	for _, e := range p.edits {
+		if e.index >= index || (e.raw != raw && (abs == "" || e.abs != abs)) {
+			continue
+		}
+		if strconv.Itoa(strings.Count(body, e.old)) == e.count {
+			body = strings.ReplaceAll(body, e.old, e.new)
 		}
 	}
+	return body
 }
 
 // subEdit — вызов sub OLD NEW FILE...: индексы слов OLD и файлов в Args
 type subEdit struct {
-	old    int
-	files  []int
+	old   int
+	files []int
+	// count -n N словом, по умолчанию "1"; сверяется с числом совпадений
+	// текстом: не число не совпадёт, и файл проверяется как есть
+	count  string
 	dryRun bool
 }
 
@@ -218,7 +258,7 @@ func subEditArgs(c shellcmd.Call) (subEdit, bool) {
 	if filepath.Base(c.Name) != "sub" {
 		return subEdit{}, false
 	}
-	var edit subEdit
+	edit := subEdit{count: "1"}
 	var positional []int
 	for i := 0; i < len(c.Args); i++ {
 		a := c.Args[i]
@@ -227,7 +267,12 @@ func subEditArgs(c shellcmd.Call) (subEdit, bool) {
 			edit.dryRun = true
 		case a == "-n":
 			i++
+			if i >= len(c.Args) {
+				return subEdit{}, false
+			}
+			edit.count = c.Args[i]
 		case strings.HasPrefix(a, "-n"):
+			edit.count = a[2:]
 		case strings.HasPrefix(a, "-"):
 			return subEdit{}, false
 		default:
@@ -533,7 +578,10 @@ func (p *commandPlan) readSource(src payloadSource) (body string, written bool, 
 		return "", false, fmt.Errorf("относительный путь, а каталог команды неизвестен")
 	}
 	body, err = readPayloadFile(abs)
-	return body, false, err
+	if err != nil {
+		return "", false, err
+	}
+	return p.applyEdits(src.at, src.raw, abs, body), false, nil
 }
 
 // describeSend адрес отправки для сообщений: аргумент с адресом комментария

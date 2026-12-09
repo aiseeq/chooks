@@ -232,10 +232,6 @@ PY
 ` + send,
 		"комментарий shell в пакете": "# 1. Онбординг\n" + generator + send,
 		"старый текст в замене sed":  `sed -i 's/на все три проекта/на все 3 проекта/' $S/c.json; ` + send,
-		// OLD у sub — текст, который правка убирает (ложный отказ 03.12,
-		// afbee126:7314)
-		"старый текст в правке sub":    `sub 'Пересмотр — отдельным' 'Оставлен' $S/c.json; ` + send,
-		"старый текст в правке sub -n": `sub -n 2 'Пересмотр — отдельным' 'Оставлен' $S/c.json; ` + send,
 	}
 	for name, command := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -268,9 +264,6 @@ print(json.dumps({"body": "в колонке Slippage — статус расч�
 EOF
 ` + send,
 		"новый текст замены sed": `sed -i 's/на все 3 проекта/на все три проекта/' $S/c.json;` + send,
-		"новый текст правки sub": `sub 'Оставлен' 'Пересмотр — отдельным' $S/c.json; ` + send,
-		// OLD убирается по месту слова: тот же текст в NEW проверяется
-		"старый текст и в новом": `sub 'а — б' 'в а — б' $S/c.json; ` + send,
 		"заголовок в теле":       jiraComment(t, "# Итог\nВыкачено на UAT"),
 	}
 	for name, command := range cases {
@@ -537,4 +530,50 @@ func testLogger(t *testing.T) core.Logger {
 		t.Fatalf("не удалось создать логгер: %v", err)
 	}
 	return logger
+}
+
+// Правка sub OLD NEW FILE перед отправкой файла: проверяется текст файла
+// после правки. Тире только в OLD — пропуск (ложный отказ 03.12,
+// afbee126:7314); тире в NEW, в нетронутой части файла или при правке,
+// которая не сработает (другое число совпадений, --dry-run), — отказ
+func TestJiraStyleSubEdit(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"edit.json":  `{"body":"Пересмотр — отдельным. Остальное без изменений."}`,
+		"part.json":  `{"body":"Пересмотр — отдельным. Второй пункт — с тире."}`,
+		"clean.json": `{"body":"Пересмотр отдельным. Остальное без изменений."}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const send = ` && curl -s -X PUT -d @edit.json "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`
+	to := func(file string) string { return strings.Replace(send, "edit.json", file, 1) }
+	cases := []struct {
+		name  string
+		cmd   string
+		allow bool
+	}{
+		{"тире только в OLD", `sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json` + send, true},
+		{"-n 1", `sub -n 1 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json` + send, true},
+		{"-n2 слитно при одном совпадении", `sub -n2 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json;` + strings.TrimPrefix(send, " &&"), false},
+		{"sub после отправки", strings.TrimPrefix(send, " && ") + `; sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json`, false},
+		{"путь в известной переменной", `F=edit.json && sub 'Пересмотр — отдельным' 'Пересмотр отдельным' "$F" && curl -s -X PUT -d @"$F" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, true},
+		{"тире в NEW", `sub 'Остальное без' 'Остальное — без' clean.json` + to("clean.json"), false},
+		{"тот же текст в NEW", `sub 'Пересмотр — отдельным' 'Итог: Пересмотр — отдельным' edit.json` + send, false},
+		{"тире в нетронутой части", `sub 'Пересмотр — отдельным' 'Пересмотр отдельным' part.json` + to("part.json"), false},
+		{"OLD не найден", `sub 'Нет такого — текста' 'x' edit.json;` + strings.TrimPrefix(send, " &&"), false},
+		{"-n 2 при одном совпадении", `sub -n 2 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json;` + strings.TrimPrefix(send, " &&"), false},
+		{"--dry-run", `sub --dry-run 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json` + send, false},
+		{"NEW вычисляется", `sub 'Пересмотр — отдельным' "$(cat part.json)" edit.json` + send, false},
+		{"путь в неизвестной переменной", `sub 'Пересмотр — отдельным' 'Пересмотр отдельным' "$X/edit.json" && curl -s -X PUT -d @"$X/edit.json" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result := validateJiraCommandIn(t, dir, tc.cmd)
+			if result.IsValid != tc.allow {
+				t.Fatalf("IsValid = %v, want %v: %v", result.IsValid, tc.allow, result.Suggestions)
+			}
+		})
+	}
 }

@@ -625,6 +625,9 @@ func TestJiraStyleBodyVarFile(t *testing.T) {
 		{"echo переменной в curl", `body=$(cat dash.json) && echo "$body" | curl -s -X PUT -d @- "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, false},
 		{"jq прямо в -d", `curl -s -X PUT -d "$(jq -Rs '{body:.}' dash.md)" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, false},
 		{"jq прямо в -d с чистым файлом", `curl -s -X PUT -d "$(jq -Rs '{body:.}' clean.md)" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, true},
+		{"двухступенчатая сборка", `text=$(cat dash.md) && body=$(jq -n --arg b "$text" '{body:$b}')` + send, false},
+		{"двухступенчатая сборка прямо в -d", `text=$(cat dash.md) && curl -s -X PUT -d "$(jq -n --arg b "$text" '{body:$b}')" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, false},
+		{"двухступенчатая сборка с чистым файлом", `text=$(cat clean.md) && body=$(jq -n --arg b "$text" '{body:$b}')` + send, true},
 		{"литерал в переменной", `body='{"body":"Выкатил на stage"}'` + send, true},
 	}
 	for _, tc := range cases {

@@ -545,12 +545,17 @@ func assignEnd(command string, at int) int {
 	return end
 }
 
-// callFiles файлы, которые читает вызов i: аргументы-файлы (argFiles) и
-// вход из файла (< f)
+// callFiles файлы, которые читает вызов i: аргументы-файлы (argFiles), вход
+// из файла (< f) и файлы переменных в аргументах: text=$(cat f) && curl -d
+// "$(jq -n --arg b "$text" …)". Рекурсия конечна: assignedFiles берёт только
+// вызовы раньше i
 func (p *commandPlan) callFiles(i int) []payloadSource {
 	files := p.argFiles(i)
 	if r := stdinRedir(p.calls[i].Redirs); r != nil && r.Op == "<" {
 		files = append(files, payloadSource{raw: p.path(r.Target, i, r.Tilde), cwd: p.cwds[i], at: i})
+	}
+	for _, a := range p.calls[i].Args {
+		files = append(files, p.assignedFiles(i, a)...)
 	}
 	return files
 }
@@ -575,11 +580,8 @@ func (p *commandPlan) stdinFiles(send *commentSend) []payloadSource {
 	var files []payloadSource
 	for stage := send.index; stage >= 0; stage = p.pipedFrom(stage) {
 		if stage != send.index {
-			files = append(files, p.argFiles(stage)...)
-			// echo "$body" | curl -d @-
-			for _, a := range p.calls[stage].Args {
-				files = append(files, p.assignedFiles(stage, a)...)
-			}
+			// echo "$body" | curl -d @-: переменные аргументов — в callFiles
+			files = append(files, p.callFiles(stage)...)
 		}
 		if r := stdinRedir(p.calls[stage].Redirs); r != nil {
 			if r.Op == "<" {

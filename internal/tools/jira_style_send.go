@@ -652,8 +652,10 @@ func (p *commandPlan) argFiles(index int) []payloadSource {
 		if script >= 0 {
 			add(script, true, false)
 		}
+		// sys.argv скрипта - чаще ключ, текст, ссылка, чем файл: файлом
+		// считается только слово с расширением ("$dir/c.md")
 		for _, ai := range args {
-			add(ai, true, true)
+			add(ai, true, fileNamed.MatchString(normalizeShellPath(c.Args[ai])))
 		}
 	default:
 		for ai, a := range c.Args {
@@ -707,9 +709,13 @@ func jqFileArgs(args []string) []int {
 // аргументов после него
 func pythonArgs(args []string) (script int, rest []int) {
 	script = -1
-	for i := range args {
-		a := args[i]
+	optionValue := false
+	for i, a := range args {
 		switch {
+		case optionValue:
+			optionValue = false
+		case a == "-W" || a == "-X":
+			optionValue = true
 		case a == "-c" || a == "-m":
 			return -1, indexesFrom(i+2, len(args))
 		case strings.HasPrefix(a, "-"):
@@ -719,6 +725,9 @@ func pythonArgs(args []string) (script int, rest []int) {
 	}
 	return -1, nil
 }
+
+// fileNamed слово - имя файла с расширением, без пробелов и кода
+var fileNamed = regexp.MustCompile(`^[^\s'"{}()|;,]*\.[A-Za-z0-9]{1,5}$`)
 
 // indexesFrom индексы from..n-1
 func indexesFrom(from, n int) []int {

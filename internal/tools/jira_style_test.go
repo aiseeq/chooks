@@ -677,6 +677,14 @@ func TestJiraStyleGeneratorVarPath(t *testing.T) {
 		{"путь из подстановки с пробелом", `root=$(git rev-parse --show-toplevel) && body=$(jq -Rs '{body:.}' "$root/dash.md") && curl -s -X PUT -d "$body"` + url, false},
 		{"--rawfile через переменную", `dir=$(pwd) && jq -n --rawfile b "$dir/clean.md" '{body:$b}' | curl -s -X PUT -d @-` + url, false},
 		{"python3 -c с переменной в коде", `python3 -c "import json; print(json.dumps({'body': 'сборка $BUILD'}))" | curl -s -X PUT -d @-` + url, true},
+		// аргументы скрипта python — не файлы, если без расширения (приёмка
+		// fe50330)
+		{"python3 -c с ключом", `body=$(python3 -c 'import json,sys;print(json.dumps({"body":sys.argv[1]}))' "$KEY") && curl -s -X PUT -d "$body"` + url, true},
+		{"python3 скрипт со ссылкой", `python3 -c 'import json,sys;print(json.dumps({"body":sys.argv[1]}))' "$JIRA_BASE_URL/browse/P-1" | curl -s -X PUT -d @-` + url, true},
+		{"python3 двухступенчатая с чистым файлом", `text=$(cat "$HOME/clean.md") && body=$(python3 -c 'import json,sys;print(json.dumps({"body":sys.argv[1]}))' "$text") && curl -s -X PUT -d "$body"` + url, true},
+		{"python3 двухступенчатая с тире", `text=$(cat "$HOME/dash.md") && body=$(python3 -c 'import json,sys;print(json.dumps({"body":sys.argv[1]}))' "$text") && curl -s -X PUT -d "$body"` + url, false},
+		{"python3 -W и файл через переменную", `dir=$(pwd) && python3 -W ignore -c 'import json,sys;print(json.dumps({"body":open(sys.argv[1]).read()}))' "$dir/clean.md" | curl -s -X PUT -d @-` + url, false},
+		{"python3 -W и скрипт через переменную", `dir=$(pwd) && python3 -W ignore "$dir/build.py" "$KEY" | curl -s -X PUT -d @-` + url, true},
 		{"python3 -c и файл через переменную", `dir=$(pwd) && python3 -c 'import json,sys; print(json.dumps({"body": open(sys.argv[1]).read()}))' "$dir/clean.md" | curl -s -X PUT -d @-` + url, false},
 	}
 	for _, tc := range cases {

@@ -616,6 +616,16 @@ func TestJiraStyleBodyVarFile(t *testing.T) {
 		{"${body}", `body=$(jq -Rs '{body:.}' dash.md) && curl -s -X PUT -d "${body}" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, false},
 		{"правка sub перед сборкой (afbee126:7314)", `sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.md && body=$(jq -Rs '{body:.}' edit.md)` + send, true},
 		{"правка sub в мёртвой ветке", `false && sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.md; body=$(jq -Rs '{body:.}' edit.md)` + send, false},
+		// присваивание после && akit не раскрывает (Unknown): вызовы — по месту
+		{"cd && body=", `cd . && body=$(jq -Rs '{body:.}' dash.md)` + send, false},
+		{"cd && body= с чистым файлом", `cd . && body=$(jq -Rs '{body:.}' clean.md)` + send, true},
+		{"путь в переменной", `F=dash.json && body=$(cat "$F")` + send, false},
+		{"присваивание в if", `if true; then body=$(cat dash.json); fi;` + strings.TrimPrefix(send, " &&"), false},
+		{"вход из файла в подстановке", `body=$(jq -Rs '{body:.}' < dash.md)` + send, false},
+		{"echo переменной в curl", `body=$(cat dash.json) && echo "$body" | curl -s -X PUT -d @- "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, false},
+		{"jq прямо в -d", `curl -s -X PUT -d "$(jq -Rs '{body:.}' dash.md)" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, false},
+		{"jq прямо в -d с чистым файлом", `curl -s -X PUT -d "$(jq -Rs '{body:.}' clean.md)" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, true},
+		{"литерал в переменной", `body='{"body":"Выкатил на stage"}'` + send, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

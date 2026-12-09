@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/aiseeq/akit/shellcmd"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // curlDataOptions опции curl с телом запроса. --data-urlencode несёт
@@ -494,50 +495,73 @@ func (p *commandPlan) payloadFiles(send *commentSend) []payloadSource {
 		case strings.Contains(value, "$(") || strings.Contains(value, "`"):
 			files = append(files, p.substitutedFiles(send, value)...)
 		default:
-			files = append(files, p.assignedFiles(send, value)...)
+			files = append(files, p.assignedFiles(send.index, value)...)
 		}
 	}
 	return files
 }
 
-// assignedFiles файлы тела в переменной, присвоенной подстановкой раньше
-// отправки: body=$(jq -Rs '{body:.}' f) && curl -d "$body". Читаются
-// операнды cat и аргументы-файлы генераторов внутри подстановки, как у
-// входа curl -d @- (argFiles)
-func (p *commandPlan) assignedFiles(send *commentSend, value string) []payloadSource {
+// assignedFiles файлы тела в переменных из value, присвоенных подстановкой
+// раньше вызова index: body=$(jq -Rs '{body:.}' f) && curl -d "$body".
+// Вызовы подстановки ищутся по месту присваивания в тексте команды: у
+// присваивания после && или в ветке akit не знает значения (Unknown, Value
+// пуст), а вызовы в нём те же. Значение может быть и другим (unsettled), но
+// лишнее чтение только строже. Присваивание во вложенном скрипте (bash -c
+// '…') не видно: ни значения, ни места на верхнем уровне текста
+func (p *commandPlan) assignedFiles(index int, value string) []payloadSource {
 	var files []payloadSource
-	at := p.callOffset(send.index)
+	at := p.callOffset(index)
 	for _, m := range shellVarRef.FindAllStringSubmatch(value, -1) {
-		name := m[1] + m[2]
-		// значение может быть и другим (unsettled), но лишнее чтение только
-		// строже
-		v, ok := p.vars.lastVisible(name, at)
-		if !ok || (!strings.Contains(v.assign.Value, "$(") && !strings.Contains(v.assign.Value, "`")) {
+		v, ok := p.vars.lastVisible(m[1]+m[2], at)
+		if !ok {
 			continue
 		}
-		for i := range send.index {
+		start, end := v.assign.Offset, assignEnd(p.command, v.assign.Offset)
+		for i := range index {
 			c := &p.calls[i]
-			if strings.Contains(v.assign.Value, c.Raw) {
-				files = append(files, p.argFiles(i)...)
+			if c.Offset > start && c.Offset < end {
+				files = append(files, p.callFiles(i)...)
 			}
 		}
 	}
 	return files
 }
 
-// substitutedFiles файлы, которые cat читает в подстановке -d "$(cat f)"
+// assignEnd конец присваивания NAME=… на смещении at в тексте команды; -1 —
+// его нет на верхнем уровне текста (вложенный скрипт) или команда не
+// разобрана: тогда вызовы присваивания не найти
+func assignEnd(command string, at int) int {
+	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
+	if err != nil { //nolint:silent-error-handling команду, которую не разобрать, уже не разобрал shellcmd.Calls (предупреждение в журнале ValidateTool); вызовов присваивания тогда и нет
+		return -1
+	}
+	end := -1
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if a, ok := node.(*syntax.Assign); ok && int(a.Pos().Offset()) == at {
+			end = int(a.End().Offset())
+		}
+		return end < 0
+	})
+	return end
+}
+
+// callFiles файлы, которые читает вызов i: аргументы-файлы (argFiles) и
+// вход из файла (< f)
+func (p *commandPlan) callFiles(i int) []payloadSource {
+	files := p.argFiles(i)
+	if r := stdinRedir(p.calls[i].Redirs); r != nil && r.Op == "<" {
+		files = append(files, payloadSource{raw: p.path(r.Target, i, r.Tilde), cwd: p.cwds[i], at: i})
+	}
+	return files
+}
+
+// substitutedFiles файлы, которые читают вызовы подстановки в значении -d:
+// -d "$(cat f)", -d "$(jq -Rs '{body:.}' f)", -d "$(jq … < f)"
 func (p *commandPlan) substitutedFiles(send *commentSend, value string) []payloadSource {
 	var files []payloadSource
 	for i := range p.calls {
-		c := &p.calls[i]
-		if c.Name != "cat" || i <= send.index || !strings.Contains(value, c.Raw) {
-			continue
-		}
-		for ai, a := range c.Args {
-			if strings.HasPrefix(a, "-") {
-				continue
-			}
-			files = append(files, payloadSource{raw: p.path(a, send.index, c.ArgTilde(ai)), cwd: send.cwd, at: send.index})
+		if i > send.index && strings.Contains(value, p.calls[i].Raw) {
+			files = append(files, p.callFiles(i)...)
 		}
 	}
 	return files
@@ -552,6 +576,10 @@ func (p *commandPlan) stdinFiles(send *commentSend) []payloadSource {
 	for stage := send.index; stage >= 0; stage = p.pipedFrom(stage) {
 		if stage != send.index {
 			files = append(files, p.argFiles(stage)...)
+			// echo "$body" | curl -d @-
+			for _, a := range p.calls[stage].Args {
+				files = append(files, p.assignedFiles(stage, a)...)
+			}
 		}
 		if r := stdinRedir(p.calls[stage].Redirs); r != nil {
 			if r.Op == "<" {

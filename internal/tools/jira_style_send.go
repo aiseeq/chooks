@@ -198,6 +198,47 @@ func (p *commandPlan) addWrites(index int, cwd string) {
 			}
 		}
 	}
+	if edit, ok := subEditArgs(*c); ok && !edit.dryRun {
+		for _, ai := range edit.files {
+			p.addWritten(index, c.Args[ai], c.ArgTilde(ai), cwd)
+		}
+	}
+}
+
+// subEdit — вызов sub OLD NEW FILE...: индексы слов OLD и файлов в Args
+type subEdit struct {
+	old    int
+	files  []int
+	dryRun bool
+}
+
+// subEditArgs разбирает sub [-n N] [--dry-run] OLD NEW FILE...; форма
+// правок блоками (-F, stdin) — не она
+func subEditArgs(c shellcmd.Call) (subEdit, bool) {
+	if filepath.Base(c.Name) != "sub" {
+		return subEdit{}, false
+	}
+	var edit subEdit
+	var positional []int
+	for i := 0; i < len(c.Args); i++ {
+		a := c.Args[i]
+		switch {
+		case a == "--dry-run":
+			edit.dryRun = true
+		case a == "-n":
+			i++
+		case strings.HasPrefix(a, "-n"):
+		case strings.HasPrefix(a, "-"):
+			return subEdit{}, false
+		default:
+			positional = append(positional, i)
+		}
+	}
+	if len(positional) < 3 {
+		return subEdit{}, false
+	}
+	edit.old, edit.files = positional[0], positional[2:]
+	return edit, true
 }
 
 func (p *commandPlan) addWritten(index int, raw string, tilde shellcmd.Tilde, cwd string) {

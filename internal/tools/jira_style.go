@@ -44,6 +44,51 @@ func stripSedPatterns(command string) string {
 	return b.String()
 }
 
+// stripSubOld убирает из команды старый текст правок sub OLD NEW FILE...:
+// как левая часть замены sed, это то, что команда и убирает (ложный отказ
+// 03.12, afbee126:7314). Место — по слову вызова, а не поиском строки: тот
+// же текст в NEW остаётся и проверяется
+// Слова вызова sub не разобраны — его OLD остаётся в проверке (строже, а не
+// мягче), ошибка — в журнал
+func stripSubOld(command string, calls []shellcmd.Call, logger core.Logger) string {
+	var cuts [][2]int
+	for i := range calls {
+		edit, ok := subEditArgs(calls[i])
+		if !ok {
+			continue
+		}
+		at, words, err := callWords(command, calls[i])
+		if err != nil {
+			logger.Warn("jira_style: старый текст sub не убран", "error", err)
+			continue
+		}
+		// words[0] — имя вызова, аргументы — следом
+		if len(words) <= edit.old+1 {
+			continue
+		}
+		w := words[edit.old+1]
+		cuts = append(cuts, [2]int{at + w[0], at + w[1]})
+	}
+	slices.SortFunc(cuts, func(a, b [2]int) int { return a[0] - b[0] })
+	var b strings.Builder
+	last := 0
+	for _, cut := range cuts {
+		if cut[0] < last {
+			continue
+		}
+		b.WriteString(command[last:cut[0]])
+		last = cut[1]
+	}
+	b.WriteString(command[last:])
+	return b.String()
+}
+
+// editedText — команда без старого текста правок sub и sed: его команда и
+// убирает
+func (t *JiraStyleTool) editedText(command string, calls []shellcmd.Call) string {
+	return stripSedPatterns(stripSubOld(command, calls, t.Logger()))
+}
+
 // maxPayloadFileSize файл больше этого размера телом комментария не является
 const maxPayloadFileSize = 1 << 20
 
@@ -117,7 +162,7 @@ func (t *JiraStyleTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 			bodies = append(bodies, body)
 		}
 	}
-	result := t.checkTexts(stripSedPatterns(input.Command), bodies)
+	result := t.checkTexts(t.editedText(input.Command, calls), bodies)
 	if len(unreadable) == 0 {
 		return result, nil
 	}

@@ -493,6 +493,33 @@ func (p *commandPlan) payloadFiles(send *commentSend) []payloadSource {
 			files = append(files, payloadSource{raw: p.path(path, send.index, mark), cwd: send.cwd, at: send.index})
 		case strings.Contains(value, "$(") || strings.Contains(value, "`"):
 			files = append(files, p.substitutedFiles(send, value)...)
+		default:
+			files = append(files, p.assignedFiles(send, value)...)
+		}
+	}
+	return files
+}
+
+// assignedFiles файлы тела в переменной, присвоенной подстановкой раньше
+// отправки: body=$(jq -Rs '{body:.}' f) && curl -d "$body". Читаются
+// операнды cat и аргументы-файлы генераторов внутри подстановки, как у
+// входа curl -d @- (argFiles)
+func (p *commandPlan) assignedFiles(send *commentSend, value string) []payloadSource {
+	var files []payloadSource
+	at := p.callOffset(send.index)
+	for _, m := range shellVarRef.FindAllStringSubmatch(value, -1) {
+		name := m[1] + m[2]
+		// значение может быть и другим (unsettled), но лишнее чтение только
+		// строже
+		v, ok := p.vars.lastVisible(name, at)
+		if !ok || (!strings.Contains(v.assign.Value, "$(") && !strings.Contains(v.assign.Value, "`")) {
+			continue
+		}
+		for i := range send.index {
+			c := &p.calls[i]
+			if strings.Contains(v.assign.Value, c.Raw) {
+				files = append(files, p.argFiles(i)...)
+			}
 		}
 	}
 	return files

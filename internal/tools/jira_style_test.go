@@ -588,3 +588,41 @@ func TestJiraStyleSubEdit(t *testing.T) {
 		})
 	}
 }
+
+// Тело в переменной, присвоенной подстановкой раньше отправки:
+// body=$(jq -Rs '{body:.}' f) && curl -d "$body" — файл f читается
+// (jira-style-body-var-file)
+func TestJiraStyleBodyVarFile(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"dash.md":   "Готово — выкачено.",
+		"clean.md":  "Выкатил на stage, проверь вход.",
+		"dash.json": `{"body":"Готово — выкачено."}`,
+		"edit.md":   "Пересмотр — отдельным. Остальное без изменений.",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const send = ` && curl -s -X PUT -d "$body" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`
+	cases := []struct {
+		name  string
+		cmd   string
+		allow bool
+	}{
+		{"jq по файлу с тире", `body=$(jq -Rs '{body:.}' dash.md)` + send, false},
+		{"jq по чистому файлу", `body=$(jq -Rs '{body:.}' clean.md)` + send, true},
+		{"cat файла с тире", `body=$(cat dash.json)` + send, false},
+		{"${body}", `body=$(jq -Rs '{body:.}' dash.md) && curl -s -X PUT -d "${body}" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, false},
+		{"правка sub перед сборкой (afbee126:7314)", `sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.md && body=$(jq -Rs '{body:.}' edit.md)` + send, true},
+		{"правка sub в мёртвой ветке", `false && sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.md; body=$(jq -Rs '{body:.}' edit.md)` + send, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result := validateJiraCommandIn(t, dir, tc.cmd)
+			if result.IsValid != tc.allow {
+				t.Fatalf("IsValid = %v, want %v: %v", result.IsValid, tc.allow, result.Suggestions)
+			}
+		})
+	}
+}

@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aiseeq/akit/transcript"
 	"github.com/aiseeq/chooks/internal/marks"
 )
 
@@ -36,6 +38,16 @@ func writeMarksSession(t *testing.T, home, uuid, name, utc, final string, more .
 	}
 }
 
+func marksTestLookup(names map[string]string) sessionMetaLookup {
+	return func(_ string, sources []transcript.Source) (map[string]sessionFileMeta, error) {
+		out := make(map[string]sessionFileMeta, len(sources))
+		for _, src := range sources {
+			out[src.Path] = sessionFileMeta{Name: names[src.ID]}
+		}
+		return out, nil
+	}
+}
+
 func TestMarksDryRunSessionsAndReport(t *testing.T) {
 	home := t.TempDir()
 	cet := time.FixedZone("CET", 3600)
@@ -45,7 +57,8 @@ func TestMarksDryRunSessionsAndReport(t *testing.T) {
 	writeMarksSession(t, home, "cccccccc-1111-2222-3333-444444444444", "chooks-master", "2026-12-08T12:00:00Z", "✅ на 13:00")
 	writeMarksSession(t, home, "dddddddd-1111-2222-3333-444444444444", "lead", "2026-11-01T12:00:00Z", "✅ на 13:00")
 	opts := marksOptions{home: home, since: time.Date(2026, 12, 1, 0, 0, 0, 0, cet), sessions: []string{"lead"}, loc: cet}
-	report, err := runMarksDryRun(opts)
+	lookup := marksTestLookup(map[string]string{"aaaaaaaa": "lead", "bbbbbbbb": "lead", "cccccccc": "chooks-master", "dddddddd": "lead"})
+	report, err := runMarksDryRunWithLookup(opts, lookup, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +96,9 @@ func TestMarksDryRunSessionsAndReport(t *testing.T) {
 		[2]string{"2026-12-08T12:30:00Z", "✅ на 13:30"})
 	opts.sessions = nil
 	opts.until = time.Date(2026, 12, 8, 12, 50, 0, 0, cet)
-	report, err = runMarksDryRun(opts)
+	report, err = runMarksDryRunWithLookup(opts, marksTestLookup(map[string]string{
+		"aaaaaaaa": "lead", "bbbbbbbb": "lead", "cccccccc": "chooks-master", "dddddddd": "lead", "eeeeeeee": "dream",
+	}), &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +111,9 @@ func TestMarksDryRunCommandJSON(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	writeMarksSession(t, home, "aaaaaaaa-1111-2222-3333-444444444444", "lead", time.Now().UTC().Format(time.RFC3339), "✅ на 00:00 UTC")
+	oldLookup := marksSessionMetadataLookup
+	marksSessionMetadataLookup = marksTestLookup(map[string]string{"aaaaaaaa": "lead"})
+	t.Cleanup(func() { marksSessionMetadataLookup = oldLookup })
 	cmd := newMarksDryRunCmd()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -119,6 +137,79 @@ func TestMarksDryRunCommandJSON(t *testing.T) {
 	}
 }
 
+func TestMarksDryRunIndexUnavailableFallsBackOnce(t *testing.T) {
+	home := t.TempDir()
+	writeMarksSession(t, home, "aaaaaaaa-1111-2222-3333-444444444444", "lead", "2026-12-08T11:41:47Z", "✅ на 13:00 CET")
+	opts := marksOptions{home: home, since: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), sessions: []string{"lead"}, loc: time.UTC}
+	var stderr bytes.Buffer
+	report, err := runMarksDryRunWithLookup(opts, func(string, []transcript.Source) (map[string]sessionFileMeta, error) {
+		return nil, errors.New("stub index unavailable")
+	}, &stderr)
+	if err != nil || report.Files != 1 || report.Turns != 1 {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+	if got := strings.Count(stderr.String(), "transcript index:"); got != 1 {
+		t.Fatalf("warning count=%d stderr=%q", got, stderr.String())
+	}
+}
+
+func TestMarksDryRunUsesIndexedRenamedNameAndSkipsAfterUntil(t *testing.T) {
+	home := t.TempDir()
+	id := "aaaaaaaa-1111-2222-3333-444444444444"
+	writeMarksSession(t, home, id, "old-name", "2026-12-01T10:00:00Z", "✅ на 10:01")
+	path := filepath.Join(home, ".claude", "projects", "-home-u", id+".jsonl")
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.WriteString(`{"type":"agent-name","agentName":"new-name"}` + "\n")
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeMarksSession(t, home, "bbbbbbbb-1111-2222-3333-444444444444", "future", "2026-12-04T10:00:00Z", "✅ на 10:01")
+	opts := marksOptions{home: home, since: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), until: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), sessions: []string{"new-name"}, loc: time.UTC}
+	lookup := func(_ string, sources []transcript.Source) (map[string]sessionFileMeta, error) {
+		out := make(map[string]sessionFileMeta, len(sources))
+		for _, src := range sources {
+			if src.ID == "aaaaaaaa" {
+				out[src.Path] = sessionFileMeta{Name: "new-name", First: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}
+			} else {
+				out[src.Path] = sessionFileMeta{Name: "future", First: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)}
+			}
+		}
+		return out, nil
+	}
+	report, err := runMarksDryRunWithLookup(opts, lookup, &bytes.Buffer{})
+	if err != nil || report.Files != 1 || report.Turns != 1 {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+}
+
+func TestMarksSessionFirstEventWindow(t *testing.T) {
+	until := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		meta  sessionFileMeta
+		until time.Time
+		want  bool
+	}{
+		{"after", sessionFileMeta{First: until.Add(time.Nanosecond)}, until, true},
+		{"at boundary", sessionFileMeta{First: until}, until, false},
+		{"unknown", sessionFileMeta{}, until, false},
+		{"no until", sessionFileMeta{First: until.Add(time.Hour)}, time.Time{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := sessionFileStartsAfter(tc.meta, tc.until)
+			if got != tc.want {
+				t.Fatalf("sessionFileStartsAfter()=%v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMarksSessionSelection(t *testing.T) {
 	for _, tc := range []struct {
 		selector string
@@ -127,5 +218,28 @@ func TestMarksSessionSelection(t *testing.T) {
 		if got := sessionSelected([]string{tc.selector}, "lead", "aaaaaaaa-1111-2222-3333-444444444444"); got != tc.want {
 			t.Errorf("selector %q = %v, want %v", tc.selector, got, tc.want)
 		}
+	}
+}
+
+// Файл, которого нет в индексе (свежая сессия), дочитывается из файла сам;
+// остальные берут имя из индекса и не читаются ради него
+func TestMarksDryRunReadsOnlyUnindexedFiles(t *testing.T) {
+	home := t.TempDir()
+	writeMarksSession(t, home, "aaaaaaaa-1111-2222-3333-444444444444", "lead", "2026-12-01T10:00:00Z", "✅ на 10:01")
+	writeMarksSession(t, home, "bbbbbbbb-1111-2222-3333-444444444444", "lead", "2026-12-01T11:00:00Z", "✅ на 11:01")
+	opts := marksOptions{home: home, since: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), sessions: []string{"lead"}, loc: time.UTC}
+	lookup := func(_ string, sources []transcript.Source) (map[string]sessionFileMeta, error) {
+		out := map[string]sessionFileMeta{}
+		for _, src := range sources {
+			if src.ID == "aaaaaaaa" {
+				out[src.Path] = sessionFileMeta{Name: "lead", First: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}
+			}
+		}
+		return out, nil
+	}
+	var stderr bytes.Buffer
+	report, err := runMarksDryRunWithLookup(opts, lookup, &stderr)
+	if err != nil || report.Files != 2 || report.Turns != 2 || stderr.Len() != 0 {
+		t.Fatalf("report=%+v err=%v stderr=%q", report, err, stderr.String())
 	}
 }

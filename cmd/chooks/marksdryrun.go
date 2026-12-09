@@ -1,16 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aiseeq/akit/timearg"
 	"github.com/aiseeq/akit/transcript"
+	"github.com/aiseeq/akit/transcriptdb"
 	"github.com/spf13/cobra"
 
 	"github.com/aiseeq/chooks/internal/marks"
@@ -148,16 +151,75 @@ func newMarksDryRunCmd() *cobra.Command {
 // runMarksDryRun разбирает транскрипты окна. Имя сессии — agent-name файла,
 // как у tl: у одной сессии за неделю несколько jsonl (рестарты)
 func runMarksDryRun(opts marksOptions) (marksReport, error) {
+	return runMarksDryRunWithLookup(opts, marksSessionMetadataLookup, os.Stderr)
+}
+
+var marksSessionMetadataLookup sessionMetaLookup = func(home string, sources []transcript.Source) (map[string]sessionFileMeta, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	client, _, err := transcriptdb.Connect("chooks", home)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(sources))
+	for i, src := range sources {
+		paths[i] = src.Path
+	}
+	rows, err := client.SelectTSV(ctx, transcriptdb.Query{
+		Name:   "marks-session-meta",
+		SQL:    "SELECT path, name, toUnixTimestamp64Milli(start_ts) FROM " + client.DB() + ".files FINAL WHERE path IN {paths:Array(String)}",
+		Params: map[string]string{"paths": transcriptdb.Strings(paths)},
+	})
+	if err != nil {
+		return nil, err
+	}
+	meta := make(map[string]sessionFileMeta, len(rows))
+	for _, row := range rows {
+		if len(row) != 3 {
+			return nil, fmt.Errorf("transcript index returned %d fields, want 3", len(row))
+		}
+		ms, err := strconv.ParseInt(row[2], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("transcript index start time: %w", err)
+		}
+		meta[row[0]] = sessionFileMeta{Name: row[1], First: time.UnixMilli(ms)}
+	}
+	// файлов, которых в индексе нет (свежая сессия), в карте нет: их
+	// метаданные дочитываются из файла по одному, остальные — из индекса
+	return meta, nil
+}
+
+type sessionFileMeta struct {
+	Name  string
+	First time.Time
+}
+
+type sessionMetaLookup func(string, []transcript.Source) (map[string]sessionFileMeta, error)
+
+func runMarksDryRunWithLookup(opts marksOptions, lookup sessionMetaLookup, stderr io.Writer) (marksReport, error) {
 	sources, err := transcript.AllSourcesWindow(opts.home, opts.since, opts.until, "", false, false)
 	if err != nil {
 		return marksReport{}, fmt.Errorf("list transcripts: %w", err)
 	}
 	report := marksReport{Since: opts.since, Until: opts.until, Sessions: opts.sessions, Reasons: map[string]int{}, Classes: map[string]int{}, RuleEnabled: opts.rule}
+	metadata, lookupErr := lookup(opts.home, sources)
+	if lookupErr != nil {
+		fmt.Fprintf(stderr, "chooks marks-dryrun: transcript index: %v; reading transcript metadata from files instead\n", lookupErr)
+		metadata = nil
+	}
 	var parsed []marksSession
 	for _, src := range sources {
-		meta, err := transcript.Read(src.Path, func([]byte) bool { return false }, func(transcript.Event) {})
-		if err != nil {
-			return report, fmt.Errorf("%s: %w", src.Path, err)
+		meta, indexed := metadata[src.Path]
+		if indexed {
+			if sessionFileStartsAfter(meta, opts.until) {
+				continue
+			}
+		} else {
+			fullMeta, readErr := transcript.Read(src.Path, func([]byte) bool { return false }, func(transcript.Event) {})
+			if readErr != nil {
+				return report, fmt.Errorf("%s: %w", src.Path, readErr)
+			}
+			meta.Name = fullMeta.Name
 		}
 		if len(opts.sessions) > 0 && !sessionSelected(opts.sessions, meta.Name, src.ID) {
 			continue
@@ -194,6 +256,10 @@ func runMarksDryRun(opts marksOptions) (marksReport, error) {
 	sort.SliceStable(turns, func(i, j int) bool { return turns[i].Written.Before(turns[j].Written) })
 	report.add(turns, opts.rule)
 	return report, nil
+}
+
+func sessionFileStartsAfter(meta sessionFileMeta, until time.Time) bool {
+	return !until.IsZero() && !meta.First.IsZero() && meta.First.After(until)
 }
 
 func sessionSelected(selectors []string, name, id string) bool {

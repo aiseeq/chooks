@@ -1,0 +1,118 @@
+package main
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/aiseeq/chooks/internal/hookctx"
+	"github.com/aiseeq/chooks/internal/unsentcheck"
+)
+
+// sentCacheMax — больше сообщений в кэш не кладётся: за неделю у
+// пользователя сотни, массовая синхронизация не держит память демона
+const sentCacheMax = 20000
+
+// reddySentCache — вывод reddy sent в памяти демона (тикет
+// time-norm-job-chooks-unsent-check: вызов reddy стоит 0,3–2 с, p95 хука
+// 1,4 с при планке 100 мс). В процессе CLI кэш живёт один вызов
+var reddySentCache sentCache
+
+// sentCache хранит последний успешный вывод reddy sent и ключ, снятый до
+// его запуска: запись в базу во время чтения меняет ключ, и следующий
+// вызов читает заново. Заполнение идёт под mutex: параллельный промах ждёт
+// и берёт свежий результат, а старое чтение не перезаписывает новое
+type sentCache struct {
+	mu       sync.Mutex
+	key      sentKey
+	at       time.Time
+	messages []unsentcheck.SentMessage
+	ok       bool
+}
+
+// fileStamp — mtime и размер файла; exists=false — файла нет
+type fileStamp struct {
+	mtime  time.Time
+	size   int64
+	exists bool
+}
+
+// sentKey — от чего зависит вывод reddy sent --offline: база Reddy и её
+// журнал WAL (-shm — индекс журнала, меняется и при чтении, в ключ не
+// входит), список пропуска чатов (путь из REDDY_SKIP и сам файл) и сам reddy
+type sentKey struct {
+	reddy, skipPath string
+	db, wal, skip   fileStamp
+}
+
+// load — сообщения из кэша, если ключ прежний и часы не шли назад (окно
+// отбирается от Now, а кэш не знает сообщений раньше своего окна); иначе
+// fill и, при успехе, кэш с ключом до fill. Ключ не снять — без кэша
+func (c *sentCache) load(now time.Time, key func() (sentKey, error), fill func() ([]unsentcheck.SentMessage, error)) ([]unsentcheck.SentMessage, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	k, keyErr := key()
+	if keyErr == nil && c.ok && c.key == k && !now.Before(c.at) {
+		return slices.Clone(c.messages), nil
+	}
+	messages, err := fill()
+	if err != nil {
+		return nil, err
+	}
+	c.ok = keyErr == nil && len(messages) <= sentCacheMax
+	if c.ok {
+		c.key, c.at, c.messages = k, now, slices.Clone(messages)
+	} else {
+		c.messages = nil
+	}
+	return messages, nil
+}
+
+// reddySentKey — ключ кэша по окружению запроса: база — в
+// $HOME/.local/share/reddy (reddy store.DefaultDir), список пропуска — из
+// REDDY_SKIP или $XDG_CONFIG_HOME/reddy/skip ($HOME/.config без него), как
+// у reddy skip.Path
+func reddySentKey(request hookctx.Context, reddy string) (sentKey, error) {
+	home := request.Path(hookctx.EnvHome)
+	if home == "" {
+		return sentKey{}, errors.New("HOME не задан")
+	}
+	skipPath, ok := request.LookupEnv("REDDY_SKIP")
+	if !ok {
+		config := request.Getenv("XDG_CONFIG_HOME")
+		if config == "" {
+			config = filepath.Join(home, ".config")
+		}
+		skipPath = filepath.Join(config, "reddy", "skip")
+	}
+	db := filepath.Join(home, ".local", "share", "reddy", "reddy.db")
+	key := sentKey{reddy: reddy, skipPath: skipPath}
+	var err error
+	for _, f := range []struct {
+		path  string
+		stamp *fileStamp
+	}{{db, &key.db}, {db + "-wal", &key.wal}, {skipPath, &key.skip}} {
+		if *f.stamp, err = stampOf(f.path); err != nil {
+			return sentKey{}, err
+		}
+	}
+	if !key.db.exists {
+		return sentKey{}, errors.New("нет базы Reddy")
+	}
+	return key, nil
+}
+
+func stampOf(path string) (fileStamp, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fileStamp{}, nil
+	}
+	if err != nil {
+		return fileStamp{}, err
+	}
+	return fileStamp{mtime: info.ModTime(), size: info.Size(), exists: true}, nil
+}

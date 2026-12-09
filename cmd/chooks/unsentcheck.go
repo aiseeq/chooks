@@ -69,6 +69,13 @@ func reddySent(ctx context.Context, request hookctx.Context) ([]unsentcheck.Sent
 	if err != nil {
 		return nil, err
 	}
+	return reddySentCache.load(request.Now(),
+		func() (sentKey, error) { return reddySentKey(request, path) },
+		func() ([]unsentcheck.SentMessage, error) { return runReddySent(ctx, request, path) })
+}
+
+// runReddySent — сам вызов reddy sent из кэша Reddy
+func runReddySent(ctx context.Context, request hookctx.Context, path string) ([]unsentcheck.SentMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, reddySentBudget)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "sent", "--json", "--offline", "--since", fmt.Sprintf("%dh", int(unsentcheck.SentWindow.Hours())))

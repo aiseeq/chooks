@@ -624,6 +624,11 @@ func TestKillGuardAllows(t *testing.T) {
 		`kill -l`,
 		`pkill -f '[f]arm-reflect-longcat'`,
 		`pkill -x sleep`,
+		// якорь $ в литеральном шаблоне — не подстановка (ложные отказы
+		// 02–09.12: af9810c5:90, ad6c34b0:82, ac04ae5e:55, a7796e4b:188)
+		`pkill '^cat$'`,
+		`pkill ^cat$`,
+		`pkill -f 'sleep 30$'`,
 		`killall opencode`,
 		`ps -eo pid,args | grep '[o]pencode'`,
 		`echo "kill $p"`,

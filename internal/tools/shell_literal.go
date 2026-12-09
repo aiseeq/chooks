@@ -60,6 +60,12 @@ func computedArg(arg string) bool {
 	return !literal
 }
 
+// argWord слово из shellcmd.Call.Args; литерал — без подстановки по разбору
+// (computedArg), а не по символу $: якорь в шаблоне pkill '^cat$' — литерал
+func argWord(a string) word {
+	return word{text: a, literal: !computedArg(a)}
+}
+
 // wholeSubstitution — слово из shellcmd.Call.Args целиком одна подстановка:
 // $X, "$X", ${X:-…}, "$(…)", `…`. Его текст при запуске — значение целиком,
 // и как скрипт оно не видно. Подстановка рядом с литералом ("make -C $DIR",

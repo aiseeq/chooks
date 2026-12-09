@@ -699,7 +699,7 @@ func sudoAssignment(c shellcmd.Call, calls []shellcmd.Call) bool {
 func (s *killScan) signal(c shellcmd.Call, calls []shellcmd.Call) error {
 	args := make([]word, 0, len(c.Args))
 	for _, a := range c.Args {
-		args = append(args, word{text: a, literal: !strings.ContainsAny(a, "$`")})
+		args = append(args, argWord(a))
 	}
 	via := ""
 	if slices.Contains(c.Via, "xargs") {
@@ -753,7 +753,7 @@ func (s *killScan) positionalSignal(calls []shellcmd.Call) error {
 		}
 		args := make([]word, 0, len(x.Args)-i-1)
 		for _, a := range x.Args[i+1:] {
-			args = append(args, word{text: a, literal: !strings.ContainsAny(a, "$`")})
+			args = append(args, argWord(a))
 		}
 		if err := s.check(filepath.Base(x.Args[i]), args, ""); err != nil {
 			return err

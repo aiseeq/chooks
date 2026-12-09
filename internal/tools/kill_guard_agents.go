@@ -461,7 +461,7 @@ func systemdRunPathName(c shellcmd.Call, calls []shellcmd.Call, k int) bool {
 func plainWords(args []string) []word {
 	out := make([]word, 0, len(args))
 	for _, a := range args {
-		out = append(out, word{text: a, literal: !strings.ContainsAny(a, "$`")})
+		out = append(out, argWord(a))
 	}
 	return out
 }

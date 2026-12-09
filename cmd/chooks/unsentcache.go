@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -112,7 +113,7 @@ func stampOf(path string) (fileStamp, error) {
 		return fileStamp{}, nil
 	}
 	if err != nil {
-		return fileStamp{}, err
+		return fileStamp{}, fmt.Errorf("stat %s: %w", path, err)
 	}
 	return fileStamp{mtime: info.ModTime(), size: info.Size(), exists: true}, nil
 }

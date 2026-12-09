@@ -668,6 +668,16 @@ func TestJiraStyleGeneratorVarPath(t *testing.T) {
 		{"HOME присвоен после &&", `true && HOME=/nonexistent; jq -Rs '{body:.}' "$HOME/clean.md" | curl -s -X PUT -d @-` + url, false},
 		{"фильтр jq с переменной и /", `text=$(cat "$HOME/clean.md") && jq -n --arg t "$text" '{body: ($t | split("/") | join(" "))}' | curl -s -X PUT -d @-` + url, true},
 		{"--arg с переменной", `x=1 && jq -n --arg b "$x" '{body:$b}' | curl -s -X PUT -d @-` + url, true},
+		// значения --arg, фильтр, аргументы printf — не файлы, как бы ни
+		// выглядели (регресс bf33ae5, приёмка a2cf871e)
+		{"--arg со ссылкой через переменную", `jq -n --arg b "Выкатил" --arg u "$JIRA_BASE_URL/browse/P-1" '{body:($b+" "+$u)}' | curl -s -X PUT -d @-` + url, true},
+		{"--arg с версией", `jq -n --arg v "$VERSION.1" '{body:$v}' | curl -s -X PUT -d @-` + url, true},
+		{"фильтр $ENV.USER", `jq -n '$ENV.USER' | curl -s -X PUT -d @-` + url, true},
+		{"printf со ссылкой", `printf '{"body":"%s"}' "$JIRA_BASE_URL/browse/P-1" | curl -s -X PUT -d @-` + url, true},
+		{"путь из подстановки с пробелом", `root=$(git rev-parse --show-toplevel) && body=$(jq -Rs '{body:.}' "$root/dash.md") && curl -s -X PUT -d "$body"` + url, false},
+		{"--rawfile через переменную", `dir=$(pwd) && jq -n --rawfile b "$dir/clean.md" '{body:$b}' | curl -s -X PUT -d @-` + url, false},
+		{"python3 -c с переменной в коде", `python3 -c "import json; print(json.dumps({'body': 'сборка $BUILD'}))" | curl -s -X PUT -d @-` + url, true},
+		{"python3 -c и файл через переменную", `dir=$(pwd) && python3 -c 'import json,sys; print(json.dumps({"body": open(sys.argv[1]).read()}))' "$dir/clean.md" | curl -s -X PUT -d @-` + url, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

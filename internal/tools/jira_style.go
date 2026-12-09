@@ -93,7 +93,7 @@ func (p *commandPlan) readBodies() (bodies, unreadable []string) {
 		for _, src := range p.payloadFiles(send) {
 			body, written, err := p.readSource(src)
 			switch {
-			case written, err != nil && src.optional && !unexpandedPath(src.raw):
+			case written, err != nil && src.optional && !(src.fileArg && unexpanded(src.raw)):
 				continue
 			case err != nil:
 				unreadable = append(unreadable, fmt.Sprintf("%s (%s): %v", src.raw, describeSend(send), err))

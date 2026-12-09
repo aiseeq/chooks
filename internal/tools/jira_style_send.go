@@ -339,18 +339,6 @@ func (p *commandPlan) expandHome(path string, index int) string {
 	return homeRef.ReplaceAllString(path, p.home+"$1")
 }
 
-// pathWithExt слово похоже на путь к файлу: есть / или расширение
-var pathWithExt = regexp.MustCompile(`/|\.[A-Za-z0-9]{1,5}$`)
-
-// unexpandedPath аргумент генератора — путь через переменную, которую до
-// запуска не раскрыть ("$dir/c.md"): файл тела не прочитать, а молча
-// пропустить его нельзя. Слово без / и расширения ("$x", фильтр jq) путём
-// не считается, как и код (фильтр jq со split("/"), python -c): в нём
-// пробелы, фигурные скобки, кавычки
-func unexpandedPath(raw string) bool {
-	return unexpanded(raw) && pathWithExt.MatchString(raw) && !strings.ContainsAny(raw, " \t\n{}'\"|;,")
-}
-
 // tildePath applies only the expansions identified by shellcmd. Other or
 // mode-dependent forms become an unresolvable path so callers fail closed.
 func tildePath(path string, mark shellcmd.Tilde, home string) string {
@@ -497,6 +485,9 @@ type payloadSource struct {
 	// optional - аргумент генератора в конвейере (jq . f, python3 x.py f):
 	// он бывает и не файлом (фильтр jq), поэтому нет такого файла - пропуск
 	optional bool
+	// fileArg - слово на месте файла: нераскрытый путь там - отказ, а не
+	// пропуск
+	fileArg bool
 }
 
 // payloadFiles файлы тела отправки: -d @f, --json @f, -d "$(cat f)",
@@ -633,18 +624,109 @@ func stdinRedir(redirs []shellcmd.Redir) *shellcmd.Redir {
 	return nil
 }
 
-// argFiles файлы, которые вызов конвейера читает аргументами: у cat - все
-// операнды (нет файла - отказ), у генератора - те, что есть на диске
+// argFiles файлы, которые вызов читает аргументами: у cat - все операнды
+// (нет файла - отказ), у генератора - те, что есть на диске. fileArg - слово
+// на месте файла (jq после фильтра, --rawfile, -f; python после скрипта):
+// путь через переменную, которую не раскрыть, там - отказ. Значения --arg,
+// фильтр jq, код python -c, аргументы printf файлами не бывают
 func (p *commandPlan) argFiles(index int) []payloadSource {
 	c := p.calls[index]
 	var files []payloadSource
-	for ai, a := range c.Args {
-		if strings.HasPrefix(a, "-") {
-			continue
+	add := func(ai int, optional, fileArg bool) {
+		files = append(files, payloadSource{raw: p.path(c.Args[ai], index, c.ArgTilde(ai)), cwd: p.cwds[index], at: index,
+			optional: optional, fileArg: fileArg})
+	}
+	switch name := filepath.Base(c.Name); {
+	case name == "cat":
+		for ai, a := range c.Args {
+			if !strings.HasPrefix(a, "-") {
+				add(ai, false, true)
+			}
 		}
-		files = append(files, payloadSource{raw: p.path(a, index, c.ArgTilde(ai)), cwd: p.cwds[index], at: index, optional: c.Name != "cat"})
+	case name == "jq":
+		for _, ai := range jqFileArgs(c.Args) {
+			add(ai, true, true)
+		}
+	case strings.HasPrefix(name, "python"):
+		script, args := pythonArgs(c.Args)
+		if script >= 0 {
+			add(script, true, false)
+		}
+		for _, ai := range args {
+			add(ai, true, true)
+		}
+	default:
+		for ai, a := range c.Args {
+			if !strings.HasPrefix(a, "-") {
+				add(ai, true, false)
+			}
+		}
 	}
 	return files
+}
+
+// jqFileArgs индексы слов-файлов вызова jq: файлы после фильтра, файлы
+// --rawfile/--slurpfile и фильтр из -f. Значения --arg/--argjson и всё после
+// --args/--jsonargs - не файлы
+func jqFileArgs(args []string) []int {
+	var files []int
+	filter := false
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; a {
+		case "--arg", "--argjson":
+			i += 2
+		case "--rawfile", "--slurpfile":
+			if i+2 < len(args) {
+				files = append(files, i+2)
+			}
+			i += 2
+		case "-f", "--from-file":
+			if i+1 < len(args) {
+				files = append(files, i+1)
+			}
+			filter = true
+			i++
+		case "--indent", "-L":
+			i++
+		case "--args", "--jsonargs":
+			return files
+		default:
+			switch {
+			case strings.HasPrefix(a, "-"):
+			case !filter:
+				filter = true
+			default:
+				files = append(files, i)
+			}
+		}
+	}
+	return files
+}
+
+// pythonArgs индекс скрипта (-1 - код из -c или модуль -m) и индексы
+// аргументов после него
+func pythonArgs(args []string) (script int, rest []int) {
+	script = -1
+	for i := range args {
+		a := args[i]
+		switch {
+		case a == "-c" || a == "-m":
+			return -1, indexesFrom(i+2, len(args))
+		case strings.HasPrefix(a, "-"):
+		default:
+			return i, indexesFrom(i+1, len(args))
+		}
+	}
+	return -1, nil
+}
+
+// indexesFrom индексы from..n-1
+func indexesFrom(from, n int) []int {
+	var out []int
+	for j := from; j < n; j++ {
+		out = append(out, j)
+	}
+	return out
 }
 
 // pipedFrom вызов, чей вывод идёт на вход отправки через |: между его

@@ -104,6 +104,12 @@ func reddySentKey(request hookctx.Context, reddy string) (sentKey, error) {
 	if !key.db.exists {
 		return sentKey{}, errors.New("нет базы Reddy")
 	}
+	// пустой -wal держит любой открытый reddy, даже на чтение, и убирает
+	// при закрытии: данных в нём нет, а ключ прыгал бы (промахи 09.12
+	// 05:12–05:46). Данные после сброса WAL - в mtime самой базы
+	if key.wal.size == 0 {
+		key.wal = fileStamp{}
+	}
 	return key, nil
 }
 

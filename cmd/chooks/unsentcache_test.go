@@ -166,6 +166,14 @@ func TestReddySentKey(t *testing.T) {
 	if keyOf(request()) != base {
 		t.Error("-shm изменил ключ")
 	}
+	// пустой -wal держит любой открытый reddy, даже на чтение (замер 09.12
+	// 06:04): данных в нём нет
+	if err := os.WriteFile(db+"-wal", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if keyOf(request()) != base {
+		t.Error("пустой -wal изменил ключ")
+	}
 	if keyOf(request("REDDY_SKIP="+filepath.Join(home, "other"))) == base {
 		t.Error("REDDY_SKIP не изменил ключ")
 	}

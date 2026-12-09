@@ -320,7 +320,35 @@ var perlInPlace = regexp.MustCompile(`^-[0-9alnp]*i`)
 // в команде раньше вызова. Неизвестная переменная остаётся в пути как $NAME
 func (p *commandPlan) path(raw string, index int, tilde shellcmd.Tilde) string {
 	raw = tildePath(normalizeShellPath(raw), tilde, p.home)
-	return p.vars.expand(raw, p.callOffset(index))
+	raw = p.vars.expand(raw, p.callOffset(index))
+	return p.expandHome(raw, index)
+}
+
+// homeRef $HOME или ${HOME} в начале пути
+var homeRef = regexp.MustCompile(`^\$(?:HOME|\{HOME\})(/|$)`)
+
+// expandHome $HOME в начале пути — домашний каталог, когда команда HOME не
+// присваивает: "$HOME/x/c.md" агенты пишут вместо ~/x/c.md
+func (p *commandPlan) expandHome(path string, index int) string {
+	if p.home == "" || !homeRef.MatchString(path) {
+		return path
+	}
+	if _, assigned := p.vars.lastVisible("HOME", p.callOffset(index)); assigned || p.vars.unsettled("HOME", p.callOffset(index)) {
+		return path
+	}
+	return homeRef.ReplaceAllString(path, p.home+"$1")
+}
+
+// pathWithExt слово похоже на путь к файлу: есть / или расширение
+var pathWithExt = regexp.MustCompile(`/|\.[A-Za-z0-9]{1,5}$`)
+
+// unexpandedPath аргумент генератора — путь через переменную, которую до
+// запуска не раскрыть ("$dir/c.md"): файл тела не прочитать, а молча
+// пропустить его нельзя. Слово без / и расширения ("$x", фильтр jq) путём
+// не считается, как и код (фильтр jq со split("/"), python -c): в нём
+// пробелы, фигурные скобки, кавычки
+func unexpandedPath(raw string) bool {
+	return unexpanded(raw) && pathWithExt.MatchString(raw) && !strings.ContainsAny(raw, " \t\n{}'\"|;,")
 }
 
 // tildePath applies only the expansions identified by shellcmd. Other or

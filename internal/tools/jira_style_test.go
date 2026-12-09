@@ -639,3 +639,42 @@ func TestJiraStyleBodyVarFile(t *testing.T) {
 		})
 	}
 }
+
+// Файл генератора по пути через переменную: $HOME раскрывается, нераскрытый
+// путь — отказ, а не молчаливый пропуск (jira-style-generator-var-path)
+func TestJiraStyleGeneratorVarPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for name, body := range map[string]string{"dash.md": "Готово — выкачено.", "clean.md": "Выкатил на stage, проверь вход."} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const url = ` "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`
+	cases := []struct {
+		name  string
+		cmd   string
+		allow bool
+	}{
+		{"$HOME в jq, тело в переменной", `body=$(jq -Rs '{body:.}' "$HOME/dash.md") && curl -s -X PUT -d "$body"` + url, false},
+		{"${HOME} в конвейере", `jq -Rs '{body:.}' "${HOME}/dash.md" | curl -s -X PUT -d @-` + url, false},
+		{"$HOME с чистым файлом", `body=$(jq -Rs '{body:.}' "$HOME/clean.md") && curl -s -X PUT -d "$body"` + url, true},
+		{"нераскрытый каталог", `dir=$(pwd) && curl -s -X PUT -d "$(jq -Rs '{body:.}' "$dir/clean.md")"` + url, false},
+		// HOME из команды, а не настоящий: /nonexistent/dash.md нет, и
+		// необязательный аргумент генератора пропускается
+		{"HOME присвоен в команде", `HOME=/nonexistent; jq -Rs '{body:.}' "$HOME/dash.md" | curl -s -X PUT -d @-` + url, true},
+		// значение HOME после && не известно: настоящий домашний каталог не
+		// подставляется, путь не раскрыть
+		{"HOME присвоен после &&", `true && HOME=/nonexistent; jq -Rs '{body:.}' "$HOME/clean.md" | curl -s -X PUT -d @-` + url, false},
+		{"фильтр jq с переменной и /", `text=$(cat "$HOME/clean.md") && jq -n --arg t "$text" '{body: ($t | split("/") | join(" "))}' | curl -s -X PUT -d @-` + url, true},
+		{"--arg с переменной", `x=1 && jq -n --arg b "$x" '{body:$b}' | curl -s -X PUT -d @-` + url, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result := validateJiraCommandIn(t, home, tc.cmd)
+			if result.IsValid != tc.allow {
+				t.Fatalf("IsValid = %v, want %v: %v", result.IsValid, tc.allow, result.Suggestions)
+			}
+		})
+	}
+}

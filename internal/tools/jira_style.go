@@ -83,6 +83,28 @@ func stripSubOld(command string, calls []shellcmd.Call, logger core.Logger) stri
 	return b.String()
 }
 
+// readBodies тексты файлов тела всех отправок и файлы, которые не
+// прочитать. Файл, записанный в этой же команде, и необязательный аргумент
+// генератора, которого нет на диске, пропускаются; нераскрытый путь
+// генератора ("$dir/c.md") — нет
+func (p *commandPlan) readBodies() (bodies, unreadable []string) {
+	for i := range p.sends {
+		send := &p.sends[i]
+		for _, src := range p.payloadFiles(send) {
+			body, written, err := p.readSource(src)
+			switch {
+			case written, err != nil && src.optional && !unexpandedPath(src.raw):
+				continue
+			case err != nil:
+				unreadable = append(unreadable, fmt.Sprintf("%s (%s): %v", src.raw, describeSend(send), err))
+				continue
+			}
+			bodies = append(bodies, body)
+		}
+	}
+	return bodies, unreadable
+}
+
 // editedText — команда без старого текста правок sub и sed: его команда и
 // убирает
 func (t *JiraStyleTool) editedText(command string, calls []shellcmd.Call) string {
@@ -147,21 +169,7 @@ func (t *JiraStyleTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 	// heredoc или генераторе в той же команде) и файлы тела. Остальная
 	// команда - код: шаблон grep, assert, комментарий shell. Левая часть
 	// замены sed - старый текст, который команда и убирает
-	var bodies, unreadable []string
-	for i := range plan.sends {
-		send := &plan.sends[i]
-		for _, src := range plan.payloadFiles(send) {
-			body, written, err := plan.readSource(src)
-			switch {
-			case written, err != nil && src.optional:
-				continue
-			case err != nil:
-				unreadable = append(unreadable, fmt.Sprintf("%s (%s): %v", src.raw, describeSend(send), err))
-				continue
-			}
-			bodies = append(bodies, body)
-		}
-	}
+	bodies, unreadable := plan.readBodies()
 	result := t.checkTexts(t.editedText(input.Command, calls), bodies)
 	if len(unreadable) == 0 {
 		return result, nil

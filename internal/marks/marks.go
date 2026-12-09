@@ -49,7 +49,7 @@ var checkWordRE = regexp.MustCompile(`(?i)провер\p{L}*\s*$`)
 
 // planRE — слово прямо перед «на» (через одно слово самое большее), после
 // которого время плановое: «перенёс на 22:20», «поставил таймер на 13:30»
-var planRE = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(перен[её]с\p{L}*|перенести|переношу|отлож\p{L}*|назнач\p{L}*|запланир\p{L}*|сдвин\p{L}*|таймер\p{L}*|будильник\p{L}*|срок\p{L}*|дедлайн\p{L}*)(\s+\S+)?\s*$`)
+var planRE = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(перен[её]с\p{L}*|перенести|переношу|отлож\p{L}*|назнач\p{L}*|запланир\p{L}*|сдвин\p{L}*|таймер\p{L}*|будильник\p{L}*|постав\p{L}*|сто[ия]т|срок\p{L}*|дедлайн\p{L}*)(\s+\S+)?\s*$`)
 
 // sourceRE — слово перед «на» (через два слова самое большее), после
 // которого время источника: «данные актуальны на 13:01»
@@ -100,7 +100,10 @@ func lineMark(line string, m []int, written time.Time, loc *time.Location) (Mark
 		return line[m[2*n]:m[2*n+1]]
 	}
 	prefix := line[:m[2]]
-	if strings.TrimSpace(group(1)) == "" && !(m[0] < len(line) && line[m[0]] == '(') && !bareMarkContextRE.MatchString(prefix) {
+	// без «на»: «(12:00 CET)» — только с поясом (иначе «(02:17)» — время
+	// таймера в списке), «по date сейчас 12:49»
+	bareInParens := m[0] < len(line) && line[m[0]] == '(' && group(7) != ""
+	if strings.TrimSpace(group(1)) == "" && !bareInParens && !bareMarkContextRE.MatchString(prefix) {
 		return Mark{}, false, nil
 	}
 	if strings.EqualFold(strings.TrimSpace(group(1)), "в") && !checkWordRE.MatchString(prefix) {

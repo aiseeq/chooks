@@ -207,9 +207,13 @@ func (p *commandPlan) addWrites(index int, cwd string) {
 // проверяется текст после неё — тире в нетронутой части файла видно
 type fileEdit struct {
 	index    int
+	at       int // смещение вызова sub в команде
 	raw, abs string
 	old, new string
 	count    string
+	// computedNew — NEW вычисляется при запуске: текст файла после правки
+	// до запуска не узнать
+	computedNew bool
 }
 
 // addSubEdit запоминает правку sub одного файла с литеральными OLD и NEW.
@@ -218,28 +222,45 @@ type fileEdit struct {
 func (p *commandPlan) addSubEdit(index int, cwd string) {
 	c := &p.calls[index]
 	edit, ok := subEditArgs(*c)
-	if !ok || edit.dryRun || len(edit.files) != 1 ||
-		computedArg(c.Args[edit.old]) || computedArg(c.Args[edit.old+1]) {
+	if !ok || edit.dryRun || len(edit.files) != 1 || c.Offset < 0 || computedArg(c.Args[edit.old]) {
 		return
 	}
 	ai := edit.files[0]
 	raw := p.path(c.Args[ai], index, c.ArgTilde(ai))
-	p.edits = append(p.edits, fileEdit{index: index, raw: raw, abs: absPath(raw, cwd),
-		old: c.Args[edit.old], new: c.Args[edit.old+1], count: edit.count})
+	p.edits = append(p.edits, fileEdit{index: index, at: c.Offset, raw: raw, abs: absPath(raw, cwd),
+		old: c.Args[edit.old], new: c.Args[edit.old+1], count: edit.count,
+		computedNew: computedArg(c.Args[edit.old+1])})
 }
 
 // applyEdits текст файла после правок sub до вызова index. sub меняет всё
 // или ничего: при другом числе совпадений файл остаётся прежним
-func (p *commandPlan) applyEdits(index int, raw, abs, body string) string {
+//
+// Правка учитывается, только когда она точно выполнена до чтения
+// (editRunsBefore): в мёртвой ветке (false && sub …; curl) файл уйдёт
+// прежним
+func (p *commandPlan) applyEdits(index int, raw, abs, body string) (string, error) {
+	readAt := p.callOffset(index)
 	for _, e := range p.edits {
-		if e.index >= index || (e.raw != raw && (abs == "" || e.abs != abs)) {
+		if e.index >= index || (e.raw != raw && (abs == "" || e.abs != abs)) ||
+			strconv.Itoa(strings.Count(body, e.old)) != e.count {
 			continue
 		}
-		if strconv.Itoa(strings.Count(body, e.old)) == e.count {
+		// NEW неизвестен, а правка может выполниться — в любой ветке
+		if e.computedNew {
+			return "", fmt.Errorf("правка sub с NEW из переменной или подстановки, текст файла до запуска не узнать")
+		}
+		if readAt < 0 {
+			continue
+		}
+		runs, err := editRunsBefore(p.command, e.at, readAt)
+		if err != nil {
+			return "", fmt.Errorf("правка sub: %w", err)
+		}
+		if runs {
 			body = strings.ReplaceAll(body, e.old, e.new)
 		}
 	}
-	return body
+	return body, nil
 }
 
 // subEdit — вызов sub OLD NEW FILE...: индексы слов OLD и файлов в Args
@@ -581,7 +602,8 @@ func (p *commandPlan) readSource(src payloadSource) (body string, written bool, 
 	if err != nil {
 		return "", false, err
 	}
-	return p.applyEdits(src.at, src.raw, abs, body), false, nil
+	body, err = p.applyEdits(src.at, src.raw, abs, body)
+	return body, false, err
 }
 
 // describeSend адрес отправки для сообщений: аргумент с адресом комментария

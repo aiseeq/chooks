@@ -566,6 +566,17 @@ func TestJiraStyleSubEdit(t *testing.T) {
 		{"-n 2 при одном совпадении", `sub -n 2 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json;` + strings.TrimPrefix(send, " &&"), false},
 		{"--dry-run", `sub --dry-run 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json` + send, false},
 		{"NEW вычисляется", `sub 'Пересмотр — отдельным' "$(cat part.json)" edit.json` + send, false},
+		{"правка в мёртвой ветке", `false && sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json;` + strings.TrimPrefix(send, " &&"), false},
+		{"правка в if", `if false; then sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json; fi;` + strings.TrimPrefix(send, " &&"), false},
+		{"правка после ||", `true || sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json;` + strings.TrimPrefix(send, " &&"), false},
+		{"правка после || в цепочке отправки", `true || sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json` + send, false},
+		{"правка в подстановке", `echo "$(false && sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json)";` + strings.TrimPrefix(send, " &&"), false},
+		{"правка в фоне", `sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json &` + strings.TrimPrefix(send, " &&"), false},
+		{"правка во вложенном скрипте", `bash -c "false && sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json";` + strings.TrimPrefix(send, " &&"), false},
+		{"правка первой строкой", "sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json\n" + strings.TrimPrefix(send, " && "), true},
+		{"cd и правка в цепочке", "cd . && sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json" + send, true},
+		{"чтение в конвейере", "sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.json && jq . edit.json | curl -s -X PUT -d @- \"$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5\"", true},
+		{"NEW из переменной", `N=$(cat part.json) && sub 'Остальное без' "$N" clean.json` + to("clean.json"), false},
 		{"путь в неизвестной переменной", `sub 'Пересмотр — отдельным' 'Пересмотр отдельным' "$X/edit.json" && curl -s -X PUT -d @"$X/edit.json" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, false},
 	}
 	for _, tc := range cases {

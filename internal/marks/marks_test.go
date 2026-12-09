@@ -11,6 +11,8 @@ func TestMarksForms(t *testing.T) {
 		text, mark, class, at string
 	}{
 		{"✅ Готово, на 9:05.", "на 9:05", ClassStatus, "09:05"},
+		{"✅ Готово (12:00 CET)", "12:00 CET", ClassStatus, "12:00"},
+		{"По date сейчас 12:49 CET", "12:49 CET", ClassText, "12:49"},
 		{"- ✅ Готово на 09:05 CET", "на 09:05 CET", ClassStatus, "09:05"},
 		{"**⚠️ Расхождение** (на 12:38)", "на 12:38", ClassStatus, "12:38"},
 		{"⚠ без селектора, на 12:38", "на 12:38", ClassStatus, "12:38"},
@@ -47,6 +49,75 @@ func TestMarksForms(t *testing.T) {
 			t.Errorf("%q: marks = %+v, want none", text, got)
 		}
 	}
+}
+
+func TestRuleForwardThreshold(t *testing.T) {
+	written := time.Date(2026, 12, 8, 12, 0, 0, 0, cet)
+	for _, tc := range []struct {
+		seconds int
+		want    bool
+	}{{20, false}, {21, true}} {
+		turn := ruleTurn(t, written, written.Add(time.Duration(tc.seconds)*time.Second).Format("15:04:05"))
+		CheckRule(&turn)
+		if got := len(turn.RuleFlags) > 0; got != tc.want {
+			t.Errorf("+%ds flagged=%v want %v", tc.seconds, got, tc.want)
+		}
+	}
+}
+
+func TestRuleBackwardThreshold(t *testing.T) {
+	written := time.Date(2026, 12, 8, 12, 2, 0, 0, cet)
+	for _, tc := range []struct {
+		at   string
+		want bool
+	}{{"12:01:00", false}, {"12:00:59", true}, {"12:00:58", true}} {
+		parsed, err := time.Parse("15:04:05", tc.at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mark := time.Date(2026, 12, 8, parsed.Hour(), parsed.Minute(), parsed.Second(), 0, cet)
+		turn := Turn{Ref: "12345678:1", Written: written, Marks: []Mark{{Text: tc.at, Time: mark, Class: ClassStatus}}}
+		CheckRule(&turn)
+		if got := len(turn.RuleFlags) > 0; got != tc.want {
+			t.Errorf("%s flagged=%v want %v", tc.at, got, tc.want)
+		}
+	}
+}
+
+func TestRuleRecentContextWindow(t *testing.T) {
+	written := time.Date(2026, 12, 8, 12, 0, 0, 0, cet)
+	mark := written.Add(-2 * time.Minute)
+	for _, tc := range []struct {
+		age  time.Duration
+		want bool
+	}{{30 * time.Minute, false}, {29*time.Minute + 59*time.Second, false}, {30*time.Minute + time.Second, true}} {
+		turn := Turn{Written: written, Text: "✅ на 11:58", Marks: []Mark{{Text: "на 11:58", Time: mark, Class: ClassStatus}}, Context: []visibleText{{At: written.Add(-tc.age), Text: "команда вывела 11:58 CET"}}}
+		CheckRule(&turn)
+		if got := len(turn.RuleFlags) > 0; got != tc.want {
+			t.Errorf("age %s flagged=%v want %v", tc.age, got, tc.want)
+		}
+	}
+}
+
+func TestRuleClockPresentInOutputAndAbsent(t *testing.T) {
+	written := time.Date(2026, 12, 8, 12, 0, 0, 0, cet)
+	mark := written.Add(-2 * time.Minute)
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{{"в выводе 11:58:00", false}, {"в выводе 11:57:00", true}} {
+		turn := Turn{Written: written, Text: "✅ на 11:58", Marks: []Mark{{Text: "на 11:58", Time: mark, Class: ClassStatus}}, Context: []visibleText{{At: written.Add(-time.Minute), Text: tc.text}}}
+		CheckRule(&turn)
+		if got := len(turn.RuleFlags) > 0; got != tc.want {
+			t.Errorf("%q flagged=%v want %v", tc.text, got, tc.want)
+		}
+	}
+}
+
+func ruleTurn(t *testing.T, written time.Time, text string) Turn {
+	t.Helper()
+	marks := mustMarks(t, "✅ на "+text, written)
+	return Turn{Ref: "12345678:1", Written: written, Text: "✅ на " + text, Marks: marks}
 }
 
 func TestMarksMidnightAndFence(t *testing.T) {

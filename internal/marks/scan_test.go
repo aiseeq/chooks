@@ -362,3 +362,37 @@ func TestCheckSkipsFencedStatusLines(t *testing.T) {
 		t.Fatalf("unmarked = %v", turn.Unmarked)
 	}
 }
+
+// Источник метки «назад» — только то, что агент мог увидеть: вывод команды
+// источник, свой прежний текст и ввод вызова — нет
+func TestScanRuleSourceIsVisibleTextOnly(t *testing.T) {
+	cases := []struct {
+		name   string
+		before func(j *jsonl)
+		flag   bool
+	}{
+		{"вывод команды", func(j *jsonl) { j.bash("2026-12-08T11:35:00Z", "tk show x", "закрыт в 12:30") }, false},
+		{"письмо", func(j *jsonl) {
+			j.origin("2026-12-08T11:35:00Z", "peer", `<cross-session-message from-name="graft">готово в 12:30</cross-session-message>`)
+		}, false},
+		{"свой текст", func(j *jsonl) { j.text("2026-12-08T11:35:00Z", "промежуточное: на 12:30 закрыт") }, true},
+		{"ввод вызова", func(j *jsonl) { j.bash("2026-12-08T11:35:00Z", "echo 12:30", "") }, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			j := &jsonl{t: t}
+			j.user("2026-12-08T11:30:00Z", "что с тикетом?")
+			c.before(j)
+			j.text("2026-12-08T11:41:47Z", "✅ На 12:30 тикет закрыт.")
+			j.end("2026-12-08T11:42:02Z")
+			f := j.scan()
+			if len(f.Turns) != 1 {
+				t.Fatalf("turns = %d", len(f.Turns))
+			}
+			got := f.Turns[0].RuleFlags
+			if flagged := len(got) == 1 && got[0].Reason == ReasonRuleBack; flagged != c.flag || len(got) > 1 {
+				t.Fatalf("rule flags = %+v, want flag %v", got, c.flag)
+			}
+		})
+	}
+}

@@ -40,7 +40,9 @@ const notLetter = `(?:^|[^\p{L}\p{N}_])`
 
 // markRE: «на 9:05», «на 09:05 CET», «На 08.12 13:00», «проверил в 12:59».
 // Группы: 1 — предлог, 2–3 — день и месяц, 4–6 — часы, минуты, секунды, 7 — пояс
-var markRE = regexp.MustCompile(`(?i)` + notLetter + `(на|в)\s+(?:(\d{1,2})\.(\d{2})(?:\.\d{2,4})?\s+(?:в\s+)?)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(CET|CEST|UTC|GMT|MSK)\b)?`)
+var markRE = regexp.MustCompile(`(?i)` + notLetter + `((?:(?:на|в)\s+)|\s*)(?:(\d{1,2})\.(\d{2})(?:\.\d{2,4})?\s+(?:в\s+)?)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(CET|CEST|UTC|GMT|MSK)\b)?`)
+
+var bareMarkContextRE = regexp.MustCompile(`(?i)по\s+date\s+сейчас\s*$`)
 
 // checkWordRE — «в ЧЧ:ММ» метка только после слова проверки: «проверил в 12:59»
 var checkWordRE = regexp.MustCompile(`(?i)провер\p{L}*\s*$`)
@@ -98,7 +100,10 @@ func lineMark(line string, m []int, written time.Time, loc *time.Location) (Mark
 		return line[m[2*n]:m[2*n+1]]
 	}
 	prefix := line[:m[2]]
-	if strings.EqualFold(group(1), "в") && !checkWordRE.MatchString(prefix) {
+	if strings.TrimSpace(group(1)) == "" && !(m[0] < len(line) && line[m[0]] == '(') && !bareMarkContextRE.MatchString(prefix) {
+		return Mark{}, false, nil
+	}
+	if strings.EqualFold(strings.TrimSpace(group(1)), "в") && !checkWordRE.MatchString(prefix) {
 		return Mark{}, false, nil
 	}
 	hour, minute, second, err := clockOf(group(4), group(5), group(6))

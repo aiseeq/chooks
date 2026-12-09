@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,6 +35,12 @@ UTC записи учтены) и с временем записи сообще�
 Второй счёт — строки статуса (начинаются с ✅ ⏳ ⚠️ ❓) без метки проверки:
 верхняя граница класса «факт без метки», без суждения, есть ли в строке факт.
 
+С --rule дополнительно выводится holdout-счёт: метка флагуется, если она
+опережает запись больше чем на 20 секунд; либо отстаёт больше чем на минуту
+и её ЧЧ:ММ не встречалось в видимом тексте этой сессии за предыдущие 30 минут.
+Видимый текст — вывод команд, реплики человека, уведомления и письма;
+свой текст агента, рассуждение и ввод вызова источником не считаются.
+
 Ссылки — как в tl: <id8>:<строка jsonl>.`
 
 // marksOptions — окно и сессии прогона
@@ -44,6 +49,7 @@ type marksOptions struct {
 	since, until time.Time
 	sessions     []string
 	loc          *time.Location
+	rule         bool
 }
 
 // marksSession — разобранный транскрипт одной сессии
@@ -55,20 +61,30 @@ type marksSession struct {
 
 // marksReport — итог прогона
 type marksReport struct {
-	Since    time.Time      `json:"since"`
-	Until    time.Time      `json:"until,omitzero"`
-	Sessions []string       `json:"sessions"`
-	Files    int            `json:"files"`
-	Turns    int            `json:"turns"`
-	Flagged  int            `json:"turns_flagged"`
-	Reasons  map[string]int `json:"flags_by_reason"`
-	Classes  map[string]int `json:"marks_by_class"`
-	Flags    []marks.Flag   `json:"flags"`
-	Skipped  []marks.Flag   `json:"not_checked"`
-	Status   marksStatus    `json:"status_lines"`
-	Open     int            `json:"open_turns"`
-	Bad      int            `json:"bad_lines"`
-	FirstBad string         `json:"first_bad,omitempty"`
+	Since        time.Time           `json:"since"`
+	Until        time.Time           `json:"until,omitzero"`
+	Sessions     []string            `json:"sessions"`
+	Files        int                 `json:"files"`
+	Turns        int                 `json:"turns"`
+	Flagged      int                 `json:"turns_flagged"`
+	Reasons      map[string]int      `json:"flags_by_reason"`
+	Classes      map[string]int      `json:"marks_by_class"`
+	Flags        []marks.Flag        `json:"flags"`
+	RuleFlags    []marks.RuleFlag    `json:"rule_flags,omitempty"`
+	SessionStats []marksSessionStats `json:"session_stats,omitempty"`
+	RuleEnabled  bool                `json:"-"`
+	Skipped      []marks.Flag        `json:"not_checked"`
+	Status       marksStatus         `json:"status_lines"`
+	Open         int                 `json:"open_turns"`
+	Bad          int                 `json:"bad_lines"`
+	FirstBad     string              `json:"first_bad,omitempty"`
+}
+
+type marksSessionStats struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Turns          int    `json:"turns"`
+	TurnsWithMarks int    `json:"turns_with_marks"`
 }
 
 // marksStatus — второй счёт: строки статуса без метки
@@ -88,7 +104,7 @@ type marksStatusRef struct {
 func newMarksDryRunCmd() *cobra.Command {
 	var since, until string
 	var sessions []string
-	var asJSON bool
+	var asJSON, rule bool
 	cmd := &cobra.Command{
 		Use:   "marks-dryrun [--since 7d] [--until T] [--session NAME ...] [--json]",
 		Short: "Сухой прогон проверки меток «на ЧЧ:ММ» против date хода, без хука и модели",
@@ -99,7 +115,7 @@ func newMarksDryRunCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			opts := marksOptions{home: home, sessions: sessions, loc: time.Local}
+			opts := marksOptions{home: home, sessions: sessions, loc: time.Local, rule: rule}
 			now := time.Now()
 			if opts.since, err = timearg.Parse(since, now); err != nil {
 				return fmt.Errorf("--since: %w", err)
@@ -123,8 +139,9 @@ func newMarksDryRunCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&since, "since", "7d", "начало окна, формы tl: 30m, 7d, 12:05, 25.10, \"25.10 12:05\", RFC3339")
 	cmd.Flags().StringVar(&until, "until", "", "конец окна, те же формы (по умолчанию — сейчас)")
-	cmd.Flags().StringArrayVar(&sessions, "session", nil, "имя сессии (agent-name, как блоки «== <id> lead» в tl --all); можно несколько, без флага — все")
+	cmd.Flags().StringArrayVar(&sessions, "session", nil, "имя сессии (agent-name) или префикс id от 8 знаков из tl --all; можно несколько, без флага — все")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "вывести отчёт JSON")
+	cmd.Flags().BoolVar(&rule, "rule", false, "дополнительно применить holdout-правило меток")
 	return cmd
 }
 
@@ -135,14 +152,14 @@ func runMarksDryRun(opts marksOptions) (marksReport, error) {
 	if err != nil {
 		return marksReport{}, fmt.Errorf("list transcripts: %w", err)
 	}
-	report := marksReport{Since: opts.since, Until: opts.until, Sessions: opts.sessions, Reasons: map[string]int{}, Classes: map[string]int{}}
+	report := marksReport{Since: opts.since, Until: opts.until, Sessions: opts.sessions, Reasons: map[string]int{}, Classes: map[string]int{}, RuleEnabled: opts.rule}
 	var parsed []marksSession
 	for _, src := range sources {
 		meta, err := transcript.Read(src.Path, func([]byte) bool { return false }, func(transcript.Event) {})
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", src.Path, err)
 		}
-		if len(opts.sessions) > 0 && !slices.Contains(opts.sessions, meta.Name) {
+		if len(opts.sessions) > 0 && !sessionSelected(opts.sessions, meta.Name, src.ID) {
 			continue
 		}
 		file, err := marks.ScanFile(src.Path, shortID(src.ID), opts.loc)
@@ -159,16 +176,33 @@ func runMarksDryRun(opts marksOptions) (marksReport, error) {
 		if s.FirstBad != nil && report.FirstBad == "" {
 			report.FirstBad = s.ID + " " + s.FirstBad.Error()
 		}
+		stats := marksSessionStats{ID: s.ID, Name: s.Name}
 		for i := range s.Turns {
 			if t := &s.Turns[i]; t.Written.Before(opts.since) || !opts.until.IsZero() && t.Written.After(opts.until) {
 				continue
 			}
 			turns = append(turns, s.Turns[i])
+			stats.Turns++
+			if len(s.Turns[i].Marks) > 0 {
+				stats.TurnsWithMarks++
+			}
+		}
+		if opts.rule && stats.Turns > 0 {
+			report.SessionStats = append(report.SessionStats, stats)
 		}
 	}
 	sort.SliceStable(turns, func(i, j int) bool { return turns[i].Written.Before(turns[j].Written) })
-	report.add(turns)
+	report.add(turns, opts.rule)
 	return report, nil
+}
+
+func sessionSelected(selectors []string, name, id string) bool {
+	for _, selector := range selectors {
+		if selector == name || len(selector) >= 8 && strings.HasPrefix(id, selector) {
+			return true
+		}
+	}
+	return false
 }
 
 func shortID(id string) string {
@@ -178,7 +212,7 @@ func shortID(id string) string {
 	return id
 }
 
-func (r *marksReport) add(turns []marks.Turn) {
+func (r *marksReport) add(turns []marks.Turn, rule bool) {
 	r.Turns = len(turns)
 	for ti := range turns {
 		t := &turns[ti]
@@ -186,6 +220,9 @@ func (r *marksReport) add(turns []marks.Turn) {
 			r.Flagged++
 		}
 		r.Flags = append(r.Flags, t.Flags...)
+		if rule {
+			r.RuleFlags = append(r.RuleFlags, t.RuleFlags...)
+		}
 		for fi := range t.Flags {
 			for _, reason := range t.Flags[fi].Reasons {
 				r.Reasons[reason]++
@@ -234,6 +271,13 @@ func (r marksReport) print(w io.Writer, loc *time.Location) error {
 		f := &r.Flags[i]
 		fmt.Fprintf(&b, "%s  «%s» = %s  date %s  запись %s  %s  [%s]\n", f.Ref, f.Mark.Text, f.Mark.Time.In(loc).Format("15:04"),
 			clock(f.LastDate, loc), clock(f.Written, loc), strings.Join(f.Reasons, ", "), f.Mark.Class)
+	}
+	if r.RuleEnabled {
+		fmt.Fprintf(&b, "\nФлаги holdout-правила (%d):\n", len(r.RuleFlags))
+		for i := range r.RuleFlags {
+			f := &r.RuleFlags[i]
+			fmt.Fprintf(&b, "%s  %s  «%s»  запись %s  %s\n", f.Ref, f.Reason, f.Mark.Text, clock(f.Written, loc), strings.TrimSpace(f.Text))
+		}
 	}
 	fmt.Fprintf(&b, "\nНе сверялись (план, источник, цитата, другой день) (%d):\n", len(r.Skipped))
 	for i := range r.Skipped {

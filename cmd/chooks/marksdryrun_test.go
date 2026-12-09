@@ -118,3 +118,14 @@ func TestMarksDryRunCommandJSON(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestMarksSessionSelection(t *testing.T) {
+	for _, tc := range []struct {
+		selector string
+		want     bool
+	}{{"lead", true}, {"aaaaaaaa", true}, {"aaaaaaaa-1111", true}, {"other", false}, {"aaaaaaa", false}} {
+		if got := sessionSelected([]string{tc.selector}, "lead", "aaaaaaaa-1111-2222-3333-444444444444"); got != tc.want {
+			t.Errorf("selector %q = %v, want %v", tc.selector, got, tc.want)
+		}
+	}
+}

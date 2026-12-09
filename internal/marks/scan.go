@@ -26,6 +26,11 @@ const (
 // минутах, date — с секундами
 const dateSlack = time.Minute
 
+const (
+	ReasonRuleForward = "вперёд"
+	ReasonRuleBack    = "назад без источника"
+)
+
 // Flag — метка, которую хук вернул бы агенту
 type Flag struct {
 	Ref      string    `json:"ref"`
@@ -35,22 +40,75 @@ type Flag struct {
 	Reasons  []string  `json:"reasons"`
 }
 
+// RuleFlag — результат второго, экспериментального правила.
+type RuleFlag struct {
+	Ref     string    `json:"ref"`
+	Reason  string    `json:"reason"`
+	Mark    Mark      `json:"mark"`
+	Written time.Time `json:"written"`
+	Text    string    `json:"text"`
+}
+
+type visibleText struct {
+	At   time.Time
+	Text string
+}
+
 // Turn — ход с итоговым сообщением: от реплики, письма или уведомления до
 // конца ответа (нарезка claimcheck.ClassifyTurnLine)
 type Turn struct {
-	Ref       string    `json:"ref"` // tl-ссылка итогового сообщения
-	StartLine int       `json:"start_line"`
-	EndLine   int       `json:"end_line"`
-	Written   time.Time `json:"written"`
-	LastDate  time.Time `json:"last_date,omitzero"`
-	Text      string    `json:"-"`
-	Marks     []Mark    `json:"marks,omitempty"`
-	Flags     []Flag    `json:"flags,omitempty"`
+	Ref       string        `json:"ref"` // tl-ссылка итогового сообщения
+	StartLine int           `json:"start_line"`
+	EndLine   int           `json:"end_line"`
+	Written   time.Time     `json:"written"`
+	LastDate  time.Time     `json:"last_date,omitzero"`
+	Text      string        `json:"-"`
+	Marks     []Mark        `json:"marks,omitempty"`
+	Flags     []Flag        `json:"flags,omitempty"`
+	RuleFlags []RuleFlag    `json:"rule_flags,omitempty"`
+	Context   []visibleText `json:"-"`
 	// Unmarked — строки статуса без метки проверки (номера строк сообщения)
 	Unmarked []int `json:"unmarked,omitempty"`
 	// Covered — в сообщении есть метка проверки вне этих строк: строки
 	// статуса без метки могли быть под ней
 	Covered bool `json:"covered,omitempty"`
+}
+
+// CheckRule применяет holdout-правило к меткам проверки в ходе.
+func CheckRule(t *Turn) {
+	for _, m := range t.Marks {
+		if !m.Checked() {
+			continue
+		}
+		delta := m.Time.Sub(t.Written)
+		reason := ""
+		if delta > 20*time.Second {
+			reason = ReasonRuleForward
+		} else if delta < -time.Minute && !hasRecentClock(t.Context, t.Written, m.Time.Format("15:04")) {
+			reason = ReasonRuleBack
+		}
+		if reason != "" {
+			text := ""
+			lines := t.Lines()
+			if m.Line >= 0 && m.Line < len(lines) {
+				text = lines[m.Line]
+			}
+			t.RuleFlags = append(t.RuleFlags, RuleFlag{Ref: t.Ref, Reason: reason, Mark: m, Written: t.Written, Text: text})
+		}
+	}
+}
+
+func hasRecentClock(context []visibleText, written time.Time, clock string) bool {
+	for _, item := range context {
+		age := written.Sub(item.At)
+		if age <= 0 || age > 30*time.Minute {
+			continue
+		}
+		if strings.Contains(item.Text, clock) {
+			return true
+		}
+	}
+	return false
 }
 
 // Lines — строки итогового сообщения
@@ -175,13 +233,14 @@ func ScanFile(path, id string, loc *time.Location) (File, error) {
 // Scan — ScanFile по уже открытому потоку
 func Scan(r io.Reader, id string, loc *time.Location) (File, error) {
 	var out File
+	var history []visibleText
 	parser := transcript.NewParser()
 	rd := bufio.NewReaderSize(r, 1<<20)
 	state := newTurnState(1)
 	for line := 1; ; line++ {
 		raw, err := rd.ReadBytes('\n')
 		if len(raw) > 0 {
-			out.consume(parser, &state, raw, line, id, loc)
+			out.consume(parser, &state, raw, line, id, loc, &history)
 		}
 		if errors.Is(err, io.EOF) {
 			break
@@ -220,7 +279,7 @@ func (s *turnState) addAll(events []transcript.Event, line int, loc *time.Locati
 	return nil
 }
 
-func (out *File) consume(parser *transcript.Parser, state *turnState, raw []byte, line int, id string, loc *time.Location) {
+func (out *File) consume(parser *transcript.Parser, state *turnState, raw []byte, line int, id string, loc *time.Location, history *[]visibleText) {
 	raw = bytes.TrimRight(raw, "\r\n")
 	if len(raw) == 0 {
 		return
@@ -237,8 +296,22 @@ func (out *File) consume(parser *transcript.Parser, state *turnState, raw []byte
 	}
 	if events, err := parser.Parse(raw); err != nil {
 		out.skip(line, err)
-	} else if err := state.addAll(events, line, loc); err != nil {
-		out.skip(line, err)
+	} else {
+		if err := state.addAll(events, line, loc); err != nil {
+			out.skip(line, err)
+		}
+		for i := range events {
+			ev := &events[i]
+			if visibleSource(ev) {
+				*history = append(*history, visibleText{At: ev.Time.In(loc), Text: ev.Text})
+				cutoff := ev.Time.Add(-31 * time.Minute)
+				first := 0
+				for first < len(*history) && (*history)[first].At.Before(cutoff) {
+					first++
+				}
+				*history = (*history)[first:]
+			}
+		}
 	}
 	if kind != claimcheck.TurnEnds {
 		return
@@ -252,11 +325,27 @@ func (out *File) consume(parser *transcript.Parser, state *turnState, raw []byte
 			LastDate:  state.finalDate,
 			Text:      state.final.Text,
 		}
+		t.Context = append([]visibleText(nil), (*history)...)
 		if t.Marks, err = Marks(t.Text, t.Written, loc); err != nil {
 			out.skip(state.final.Line, err)
 		}
 		Check(&t)
+		CheckRule(&t)
 		out.Turns = append(out.Turns, t)
 	}
 	*state = newTurnState(line + 1)
+}
+
+// visibleSource — событие, чьё время агент мог увидеть, а не написать сам:
+// вывод инструмента, реплика человека, письмо, уведомление. Свой текст,
+// рассуждение и ввод вызова агента источником метки не считаются.
+func visibleSource(ev *transcript.Event) bool {
+	if ev.Sidechain || strings.TrimSpace(ev.Text) == "" {
+		return false
+	}
+	switch ev.Role {
+	case transcript.Agent, transcript.Think, transcript.Cmd:
+		return false
+	}
+	return true
 }

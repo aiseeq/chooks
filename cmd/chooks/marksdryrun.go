@@ -138,9 +138,6 @@ func runMarksDryRun(opts marksOptions) (marksReport, error) {
 	report := marksReport{Since: opts.since, Until: opts.until, Sessions: opts.sessions, Reasons: map[string]int{}, Classes: map[string]int{}}
 	var parsed []marksSession
 	for _, src := range sources {
-		if transcript.SubAgentID(src.Path) != "" {
-			continue
-		}
 		meta, err := transcript.Read(src.Path, func([]byte) bool { return false }, func(transcript.Event) {})
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", src.Path, err)

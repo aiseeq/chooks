@@ -47,13 +47,24 @@ func (j *jsonl) text(utc, text string) int {
 		"content": []any{map[string]any{"type": "text", "text": text}}}})
 }
 
-// bash — вызов Bash и его вывод, записанный в utc
-func (j *jsonl) bash(utc, command, output string) {
+// part — запись ответа агента с одним блоком; ответ из нескольких записей
+// делит message.id
+func (j *jsonl) part(utc, message string, block map[string]any) int {
+	return j.put(map[string]any{"type": "assistant", "timestamp": utc, "message": map[string]any{"id": message, "role": "assistant",
+		"content": []any{block}}})
+}
+
+// tool — вызов инструмента в ответе message и его вывод, записанный в utc
+func (j *jsonl) tool(utc, message, name string, input map[string]any, output string) {
 	call := j.id("t")
-	j.put(map[string]any{"type": "assistant", "timestamp": utc, "message": map[string]any{"id": j.id("m"), "role": "assistant",
-		"content": []any{map[string]any{"type": "tool_use", "id": call, "name": "Bash", "input": map[string]any{"command": command}}}}})
+	j.part(utc, message, map[string]any{"type": "tool_use", "id": call, "name": name, "input": input})
 	j.put(map[string]any{"type": "user", "timestamp": utc, "message": map[string]any{"role": "user",
 		"content": []any{map[string]any{"type": "tool_result", "tool_use_id": call, "content": output}}}})
+}
+
+// bash — вызов Bash и его вывод, записанный в utc
+func (j *jsonl) bash(utc, command, output string) {
+	j.tool(utc, j.id("m"), "Bash", map[string]any{"command": command}, output)
 }
 
 func (j *jsonl) end(utc string) int {
@@ -224,5 +235,130 @@ func TestScanWithoutFinalText(t *testing.T) {
 	j.end("2026-12-08T10:00:21Z")
 	if f := j.scan(); len(f.Turns) != 0 || f.Open != 0 {
 		t.Fatalf("file = %+v", f)
+	}
+}
+
+// Второе событие, способное начать ход, посреди хода date не сбрасывает:
+// ход начинает первое после прошлого turn_duration (answerTurnStart)
+func TestScanSecondStarterKeepsDate(t *testing.T) {
+	starters := map[string]map[string]any{
+		"уведомление вложением": {"type": "queued_command", "commandMode": "task-notification",
+			"origin": map[string]any{"kind": "task-notification"}, "prompt": "<task-notification>done</task-notification>"},
+		"реплика из очереди": {"type": "queued_command", "origin": map[string]any{"kind": "human"}, "prompt": "и ещё"},
+	}
+	for name, attachment := range starters {
+		t.Run(name, func(t *testing.T) {
+			j := &jsonl{t: t}
+			j.user("2026-12-08T11:30:00Z", "что с тикетом?")
+			j.bash("2026-12-08T11:38:00Z", "date '+%T %Z'", "12:38:05 CET")
+			j.put(map[string]any{"type": "attachment", "timestamp": "2026-12-08T11:39:00Z", "attachment": attachment})
+			j.text("2026-12-08T11:41:47Z", "✅ Тикет закрыт, на 12:38.")
+			j.end("2026-12-08T11:42:02Z")
+			f := j.scan()
+			if len(f.Turns) != 1 || f.Turns[0].StartLine != 1 || reasons(f.Turns[0]) != nil {
+				t.Fatalf("turns = %+v", f.Turns)
+			}
+		})
+	}
+}
+
+// Итоговое сообщение из нескольких записей с одним message.id склеивается,
+// в том числе через рассуждение между ними; ссылка — на первую запись.
+// Вызов между записями ответ рвёт: итог — последняя запись
+func TestScanFinalMessageParts(t *testing.T) {
+	cases := []struct {
+		name    string
+		between func(j *jsonl)
+		glued   bool
+	}{
+		{"подряд", func(*jsonl) {}, true},
+		{"через рассуждение", func(j *jsonl) {
+			j.part("2026-12-08T11:41:46Z", "final", map[string]any{"type": "thinking", "thinking": "думаю", "signature": "s"})
+		}, true},
+		{"через вызов", func(j *jsonl) {
+			j.tool("2026-12-08T11:41:46Z", "final", "Bash", map[string]any{"command": "ls"}, "a")
+		}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			j := &jsonl{t: t}
+			j.user("2026-12-08T11:30:00Z", "что с тикетом?")
+			j.bash("2026-12-08T11:38:00Z", "date '+%T %Z'", "12:38:05 CET")
+			first := j.part("2026-12-08T11:41:45Z", "final", map[string]any{"type": "text", "text": "Итог:"})
+			c.between(j)
+			last := j.part("2026-12-08T11:41:47Z", "final", map[string]any{"type": "text", "text": "✅ Тикет закрыт, на 12:40."})
+			j.end("2026-12-08T11:42:02Z")
+			f := j.scan()
+			if len(f.Turns) != 1 {
+				t.Fatalf("turns = %+v", f.Turns)
+			}
+			got := f.Turns[0]
+			want, text := "abcdef12:"+strconv.Itoa(last), "✅ Тикет закрыт, на 12:40."
+			if c.glued {
+				want, text = "abcdef12:"+strconv.Itoa(first), "Итог:\n✅ Тикет закрыт, на 12:40."
+			}
+			if got.Ref != want || got.Text != text || len(got.Flags) != 1 || got.Flags[0].Ref != want || got.Flags[0].Mark.Line != len(got.Lines())-1 {
+				t.Fatalf("turn = %+v", got)
+			}
+		})
+	}
+}
+
+// Запись боковой ветки (суб-агент в транскрипте сессии) — не итог хода
+func TestScanSkipsSidechain(t *testing.T) {
+	j := &jsonl{t: t}
+	j.user("2026-12-08T11:30:00Z", "что с тикетом?")
+	j.bash("2026-12-08T11:38:00Z", "date '+%T %Z'", "12:38:05 CET")
+	line := j.text("2026-12-08T11:41:47Z", "✅ Тикет закрыт, на 12:38.")
+	j.put(map[string]any{"type": "assistant", "isSidechain": true, "timestamp": "2026-12-08T11:41:50Z",
+		"message": map[string]any{"id": "side", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "✅ на 12:59"}}}})
+	j.end("2026-12-08T11:42:02Z")
+	f := j.scan()
+	if len(f.Turns) != 1 || f.Turns[0].Ref != "abcdef12:"+strconv.Itoa(line) || reasons(f.Turns[0]) != nil {
+		t.Fatalf("turns = %+v", f.Turns)
+	}
+}
+
+// date — только вызов Bash: Read файла с именем date не проверка часов;
+// вывод без пояса у date -u и TZ=UTC — UTC
+func TestScanDateCalls(t *testing.T) {
+	cases := []struct {
+		name  string
+		tool  string
+		input map[string]any
+		out   string
+		want  [][]string
+	}{
+		{"Read файла date", "Read", map[string]any{"file_path": "date"}, "12:38:05 CET", [][]string{{ReasonNoDate}}},
+		{"date -u без пояса", "Bash", map[string]any{"command": "date -u +%T"}, "11:38:05", nil},
+		{"TZ=UTC date без пояса", "Bash", map[string]any{"command": "TZ=UTC date +%H:%M:%S"}, "11:38:05", nil},
+		{"-u у другой команды", "Bash", map[string]any{"command": "date +%T; sort -u f"}, "12:38:05", nil},
+		{"местный date без пояса", "Bash", map[string]any{"command": "date +%T"}, "12:38:05", nil},
+		{"-u у другой команды, вывод в UTC прочитан как местный", "Bash", map[string]any{"command": "date +%T; sort -u f"}, "11:38:05", [][]string{{ReasonAfterDate}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			j := &jsonl{t: t}
+			j.user("2026-12-08T11:30:00Z", "что с тикетом?")
+			j.tool("2026-12-08T11:38:10Z", j.id("m"), c.tool, c.input, c.out)
+			j.text("2026-12-08T11:41:47Z", "✅ Тикет закрыт, на 12:38.")
+			j.end("2026-12-08T11:42:02Z")
+			f := j.scan()
+			if len(f.Turns) != 1 {
+				t.Fatalf("turns = %+v", f.Turns)
+			}
+			if r := reasons(f.Turns[0]); !slices.EqualFunc(r, c.want, slices.Equal) {
+				t.Fatalf("reasons = %v, want %v (date %v)", r, c.want, f.Turns[0].LastDate)
+			}
+		})
+	}
+}
+
+// Строка статуса в блоке кода — пример, во второй счёт не идёт
+func TestCheckSkipsFencedStatusLines(t *testing.T) {
+	turn := Turn{Text: "Пример:\n```\n✅ строка примера\n```\n⏳ Идёт без метки", Written: time.Date(2026, 12, 8, 12, 41, 47, 0, cet)}
+	Check(&turn)
+	if !slices.Equal(turn.Unmarked, []int{4}) {
+		t.Fatalf("unmarked = %v", turn.Unmarked)
 	}
 }

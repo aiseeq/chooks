@@ -95,8 +95,14 @@ func Check(t *Turn) {
 			anyChecked = true
 		}
 	}
+	fenced := false
 	for i, line := range t.Lines() {
-		if StatusLine(line) && !checked[i] {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+			continue
+		}
+		// строка статуса в блоке кода — пример или цитата, не статус
+		if !fenced && StatusLine(line) && !checked[i] {
 			t.Unmarked = append(t.Unmarked, i)
 		}
 	}
@@ -107,7 +113,7 @@ func Check(t *Turn) {
 type turnState struct {
 	begun     bool
 	start     int
-	dateCalls map[string]bool
+	dateCalls map[string]*time.Location // вызов date — пояс его вывода без пояса
 	lastDate  time.Time
 	final     transcript.Event
 	finalDate time.Time // последний date до итогового сообщения
@@ -116,7 +122,7 @@ type turnState struct {
 }
 
 func newTurnState(start int) turnState {
-	return turnState{start: start, dateCalls: map[string]bool{}}
+	return turnState{start: start, dateCalls: map[string]*time.Location{}}
 }
 
 func (s *turnState) add(ev *transcript.Event, loc *time.Location) error {
@@ -135,12 +141,12 @@ func (s *turnState) add(ev *transcript.Event, loc *time.Location) error {
 	case transcript.Cmd:
 		s.any = true
 		if ev.Who == "Bash" && IsDateCommand(ev.Text) {
-			s.dateCalls[ev.CallID] = true
+			s.dateCalls[ev.CallID] = DateZone(ev.Text, loc)
 		}
 	case transcript.Out:
 		// вывод date годен и у упавшей команды: «date; false»
-		if s.dateCalls[ev.CallID] {
-			at, ok, err := DateOutput(ev.Text, ev.Time, loc)
+		if bare, ok := s.dateCalls[ev.CallID]; ok {
+			at, ok, err := DateOutput(ev.Text, ev.Time, bare, loc)
 			if err != nil {
 				return err
 			}

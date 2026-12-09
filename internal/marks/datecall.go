@@ -7,12 +7,26 @@ import (
 	"time"
 )
 
-// dateCommandRE — команда date словом команды: «date», «date '+%T %Z'»,
-// «$(date +%H:%M)», «TZ=UTC date»; не «--date=», не «update»
-var dateCommandRE = regexp.MustCompile("(?:^|[\\s;&|(`])date(?:$|[\\s;&|)`])")
+// dateCommandRE — date на месте команды: в начале, после ; & | ( ` или
+// перевода строки, можно после присваиваний («TZ=UTC date»); не «--date=»,
+// не «update», не аргумент («grep date f»)
+var dateCommandRE = regexp.MustCompile("(?:^|[;&|(`\\n])\\s*(?:\\w+=\\S*\\s+)*date(?:$|[\\s;&|)`])")
+
+// utcDateRE — date, чей вывод без пояса — UTC: «date -u», «date +%T --utc»,
+// «TZ=UTC date»; ключ ищется только в аргументах того же date
+var utcDateRE = regexp.MustCompile("(?:TZ=(?:UTC0?|GMT|Etc/UTC)\\s+(?:\\w+=\\S*\\s+)*date(?:$|[\\s;&|)`])|(?:^|[\\s;&|(`])date(?:\\s+[^;&|)`\\n]*)?\\s(?:-u|--utc|--universal)(?:$|[\\s;&|)`]))")
 
 // IsDateCommand — команда Bash вызывает date
 func IsDateCommand(command string) bool { return dateCommandRE.MatchString(command) }
+
+// DateZone — пояс вывода date без пояса: UTC у date -u, --utc и TZ=UTC,
+// иначе loc
+func DateZone(command string, loc *time.Location) *time.Location {
+	if utcDateRE.MatchString(command) {
+		return time.UTC
+	}
+	return loc
+}
 
 // clockRE — время суток в выводе: 09:30, 09:30:12, 09:30:12.123, с AM/PM и
 // поясом (CET, UTC, +01:00, Z). Группы: 1–3 — часы, минуты, секунды, 4 —
@@ -28,9 +42,10 @@ const dateWindow = 2 * time.Hour
 // раньше её на dateWindow; время с поясом (вывод date '+%T %Z') важнее
 // времени без пояса (строки tl после date), из равных — самое позднее.
 // Время записи jsonl — UTC, вывод date — в своём поясе: сравниваются
-// моменты, не цифры. ok=false — времени в выводе нет: это не проверка часов.
+// моменты, не цифры. Время без пояса — в поясе bare (DateZone команды),
+// итог — в loc. ok=false — времени в выводе нет: это не проверка часов.
 // Ошибка — число времени не разобралось
-func DateOutput(output string, written time.Time, loc *time.Location) (time.Time, bool, error) {
+func DateOutput(output string, written time.Time, bare, loc *time.Location) (time.Time, bool, error) {
 	var best time.Time
 	bestZoned := false
 	for _, m := range clockRE.FindAllStringSubmatch(output, -1) {
@@ -54,7 +69,7 @@ func DateOutput(output string, written time.Time, loc *time.Location) (time.Time
 		zone := zoneLocation(m[5], nil)
 		zoned := zone != nil
 		if !zoned {
-			zone = loc
+			zone = bare
 		}
 		at := nearestClock(hour, minute, second, zone, written)
 		if at.After(written.Add(time.Minute)) || at.Before(written.Add(-dateWindow)) {

@@ -83,7 +83,12 @@ func TestIsDateCommand(t *testing.T) {
 			t.Errorf("%q — date", cmd)
 		}
 	}
-	for _, cmd := range []string{"git log --date=iso", "go run ./update", "validate x", "jq .date f", "dated", "date-check"} {
+	for _, cmd := range []string{"if true; then\n  date +%T\nfi", "X=1 Y=2 date"} {
+		if !IsDateCommand(cmd) {
+			t.Errorf("%q — date", cmd)
+		}
+	}
+	for _, cmd := range []string{"git log --date=iso", "go run ./update", "validate x", "jq .date f", "dated", "date-check", "grep date f", "psql -c 'select date from t'"} {
 		if IsDateCommand(cmd) {
 			t.Errorf("%q — не date", cmd)
 		}
@@ -99,6 +104,8 @@ func TestDateOutput(t *testing.T) {
 		{"11:41:13 UTC", "12:41:13"},
 		{"2026-12-08T11:41:13+00:00", "12:41:13"},
 		{"2026-12-08T12:41:13+01:00", "12:41:13"},
+		{"2026-12-08T06:41:13-05:00", "12:41:13"},
+		{"2026-12-08T06:41:13-0500", "12:41:13"},
 		{"Tue  8 Dec 12:41:13 CET 2026", "12:41:13"},
 		{"12:41", "12:41:00"},
 		{"12:42:40 CET", "12:42:40"}, // в пределах минуты после записи
@@ -162,9 +169,26 @@ func mustMarks(t *testing.T, text string, written time.Time) []Mark {
 
 func mustDate(t *testing.T, output string, written time.Time) (time.Time, bool) {
 	t.Helper()
-	got, ok, err := DateOutput(output, written, cet)
+	got, ok, err := DateOutput(output, written, cet, cet)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return got, ok
+}
+
+func TestDateZone(t *testing.T) {
+	for _, cmd := range []string{"date -u", "date -u +%T", "date '+%T' --utc", "date --universal", "TZ=UTC date", "TZ=Etc/UTC date +%T", "x; date -Iseconds -u"} {
+		if DateZone(cmd, cet) != time.UTC {
+			t.Errorf("%q — UTC", cmd)
+		}
+	}
+	for _, cmd := range []string{"date", "date +%T; sort -u f", "date | uniq -u", "TZ=UTC tl lead; date", "TZ=Europe/Berlin date", "date +%T-u"} {
+		if DateZone(cmd, cet) != cet {
+			t.Errorf("%q — местный пояс", cmd)
+		}
+	}
+	got, ok, err := DateOutput("11:38:05", time.Date(2026, 12, 8, 11, 41, 47, 0, time.UTC), time.UTC, cet)
+	if err != nil || !ok || got.Format("15:04:05") != "12:38:05" || got.Location() != cet {
+		t.Fatalf("UTC без пояса: %v %v %v", got, ok, err)
+	}
 }

@@ -1,0 +1,226 @@
+// Package marks — сухой прогон проверки меток времени «на ЧЧ:ММ» в итоговых
+// сообщениях агента: каждая метка сверяется с последним выводом date в том же
+// ходе и с временем записи сообщения. Без модели: только разбор транскрипта
+package marks
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Классы меток. Сверяются статус и текст; остальные — не метка проверки и
+// только считаются
+const (
+	ClassStatus = "статус"      // метка в строке статуса (✅ ⏳ ⚠️ ❓)
+	ClassText   = "текст"       // метка вне строки статуса: не отличить от времени события
+	ClassPlan   = "план"        // плановое время: «перенёс на 22:20»
+	ClassSource = "источник"    // время источника: «данные актуальны на 13:01»
+	ClassQuote  = "цитата"      // внутри «…», `…`, "…" или блока кода
+	ClassOther  = "другой день" // явная дата дальше полусуток от записи
+)
+
+// Mark — метка времени в итоговом сообщении
+type Mark struct {
+	Text  string    `json:"text"`
+	Time  time.Time `json:"time"`
+	Class string    `json:"class"`
+	// Line — строка сообщения, где стоит метка, с 0
+	Line int `json:"line"`
+}
+
+// Checked — метка проверки: её сверяют с date и временем записи
+func (m Mark) Checked() bool { return m.Class == ClassStatus || m.Class == ClassText }
+
+const notLetter = `(?:^|[^\p{L}\p{N}_])`
+
+// markRE: «на 9:05», «на 09:05 CET», «На 08.12 13:00», «проверил в 12:59».
+// Группы: 1 — предлог, 2–3 — день и месяц, 4–6 — часы, минуты, секунды, 7 — пояс
+var markRE = regexp.MustCompile(`(?i)` + notLetter + `(на|в)\s+(?:(\d{1,2})\.(\d{2})(?:\.\d{2,4})?\s+(?:в\s+)?)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(CET|CEST|UTC|GMT|MSK)\b)?`)
+
+// checkWordRE — «в ЧЧ:ММ» метка только после слова проверки: «проверил в 12:59»
+var checkWordRE = regexp.MustCompile(`(?i)провер\p{L}*\s*$`)
+
+// planRE — слово прямо перед «на» (через одно слово самое большее), после
+// которого время плановое: «перенёс на 22:20», «поставил таймер на 13:30»
+var planRE = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(перен[её]с\p{L}*|перенести|переношу|отлож\p{L}*|назнач\p{L}*|запланир\p{L}*|сдвин\p{L}*|таймер\p{L}*|будильник\p{L}*|срок\p{L}*|дедлайн\p{L}*)(\s+\S+)?\s*$`)
+
+// sourceRE — слово перед «на» (через два слова самое большее), после
+// которого время источника: «данные актуальны на 13:01»
+var sourceRE = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(актуальн\p{L}*|обновл\p{L}*|записан\p{L}*|снят\p{L}*|снимок\p{L}*|выгрузк\p{L}*)(\s+\S+){0,2}\s*$`)
+
+// labelRE — «(на ЧЧ:ММ)» в скобках и «проверил … на» — метка проверки,
+// какое бы слово ни стояло раньше
+var labelRE = regexp.MustCompile(`(?i)(\(\s*|провер\p{L}*(\s+\S+){0,2}\s*)$`)
+
+// zoneOffsets — пояса, которые пишут в метках и выводит date
+var zoneOffsets = map[string]int{"CET": 1, "CEST": 2, "UTC": 0, "GMT": 0, "Z": 0, "MSK": 3, "EET": 2, "EEST": 3}
+
+// Marks — метки итогового сообщения, записанного в written; loc — местный
+// пояс. Ошибка — число в метке не разобралось; метки до неё отданы
+func Marks(text string, written time.Time, loc *time.Location) ([]Mark, error) {
+	var out []Mark
+	fenced := false
+	for i, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+			continue
+		}
+		for _, m := range markRE.FindAllStringSubmatchIndex(line, -1) {
+			mark, ok, err := lineMark(line, m, written, loc)
+			if err != nil {
+				return out, fmt.Errorf("message line %d: %w", i, err)
+			}
+			if !ok {
+				continue
+			}
+			mark.Line = i
+			if fenced {
+				mark.Class = ClassQuote
+			}
+			out = append(out, mark)
+		}
+	}
+	return out, nil
+}
+
+// lineMark — метка по совпадению markRE; ok=false — не метка («в» без
+// слова проверки, 25:00)
+func lineMark(line string, m []int, written time.Time, loc *time.Location) (Mark, bool, error) {
+	group := func(n int) string {
+		if m[2*n] < 0 {
+			return ""
+		}
+		return line[m[2*n]:m[2*n+1]]
+	}
+	prefix := line[:m[2]]
+	if strings.EqualFold(group(1), "в") && !checkWordRE.MatchString(prefix) {
+		return Mark{}, false, nil
+	}
+	hour, minute, second, err := clockOf(group(4), group(5), group(6))
+	if err != nil {
+		return Mark{}, false, err
+	}
+	if hour > 23 || minute > 59 || second > 59 {
+		return Mark{}, false, nil
+	}
+	zone := zoneLocation(strings.ToUpper(group(7)), loc)
+	var at time.Time
+	if group(2) != "" {
+		day, month, _, err := clockOf(group(2), group(3), "")
+		if err != nil {
+			return Mark{}, false, err
+		}
+		local := written.In(zone)
+		at = time.Date(local.Year(), time.Month(month), day, hour, minute, second, 0, zone)
+	} else {
+		at = nearestClock(hour, minute, second, zone, written)
+	}
+	mark := Mark{Text: strings.TrimSpace(line[m[2]:m[1]]), Time: at.In(loc), Class: classify(line, prefix, at, written)}
+	return mark, true, nil
+}
+
+func classify(line, prefix string, at, written time.Time) string {
+	label := labelRE.MatchString(prefix)
+	switch {
+	case quoted(prefix):
+		return ClassQuote
+	case !label && planRE.MatchString(prefix):
+		return ClassPlan
+	case !label && sourceRE.MatchString(prefix):
+		return ClassSource
+	case at.Sub(written).Abs() > 12*time.Hour:
+		return ClassOther
+	case StatusLine(line):
+		return ClassStatus
+	}
+	return ClassText
+}
+
+// quoted — позиция после prefix внутри «…», `…` или "…"
+func quoted(prefix string) bool {
+	return strings.Count(prefix, "«") > strings.Count(prefix, "»") ||
+		strings.Count(prefix, "`")%2 == 1 || strings.Count(prefix, `"`)%2 == 1
+}
+
+// statusSigns — знаки строки статуса; ⚠ — с селектором варианта и без
+var statusSigns = []string{"✅", "⏳", "⚠", "❓"}
+
+// StatusLine — строка начинается знаком статуса, возможно после маркера
+// списка или выделения
+func StatusLine(line string) bool {
+	s := strings.TrimSpace(line)
+	for _, p := range []string{"- ", "* ", "**", "> "} {
+		s = strings.TrimSpace(strings.TrimPrefix(s, p))
+	}
+	for _, sign := range statusSigns {
+		if strings.HasPrefix(s, sign) {
+			return true
+		}
+	}
+	return false
+}
+
+func zoneLocation(name string, loc *time.Location) *time.Location {
+	if offset, ok := zoneOffsets[name]; ok {
+		return time.FixedZone(name, offset*3600)
+	}
+	if strings.HasPrefix(name, "+") || strings.HasPrefix(name, "-") {
+		digits := strings.ReplaceAll(name[1:], ":", "")
+		if len(digits) == 4 {
+			h, errH := strconv.Atoi(digits[:2])
+			mm, errM := strconv.Atoi(digits[2:])
+			if errH == nil && errM == nil {
+				offset := h*3600 + mm*60
+				if name[0] == '-' {
+					offset = -offset
+				}
+				return time.FixedZone(name, offset)
+			}
+		}
+	}
+	return loc
+}
+
+// nearestClock — время суток в поясе zone, ближайшее к ref: метка в 23:59
+// у записи в 00:01 — вчерашняя
+func nearestClock(hour, minute, second int, zone *time.Location, ref time.Time) time.Time {
+	local := ref.In(zone)
+	best := time.Time{}
+	for _, day := range []int{-1, 0, 1} {
+		at := time.Date(local.Year(), local.Month(), local.Day()+day, hour, minute, second, 0, zone)
+		if best.IsZero() || at.Sub(ref).Abs() < best.Sub(ref).Abs() {
+			best = at
+		}
+	}
+	return best
+}
+
+// clockOf — три числа из групп regexp (часы, минуты, секунды или день и
+// месяц); пустая третья группа — необязательные секунды — 0
+func clockOf(first, second, third string) (a, b, c int, err error) {
+	if third == "" {
+		third = "0"
+	}
+	var errs [3]error
+	a, errs[0] = strconv.Atoi(first)
+	b, errs[1] = strconv.Atoi(second)
+	c, errs[2] = strconv.Atoi(third)
+	if err = errors.Join(errs[:]...); err != nil {
+		return 0, 0, 0, fmt.Errorf("clock %s:%s:%s: %w", first, second, third, err)
+	}
+	return a, b, c, nil
+}
+
+// Short — строка в одну строку не длиннее width рун
+func Short(s string, width int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) <= width {
+		return s
+	}
+	return string([]rune(s)[:width]) + "…"
+}

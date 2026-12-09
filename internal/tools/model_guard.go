@@ -118,7 +118,7 @@ func (t *ModelGuardTool) validateShellPrefix(input *core.ToolInput) *core.Valida
 	return nil
 }
 
-const shellPrefixFailure = "Claude Code запускает хуки через этот префикс одним словом; не путь к исполняемому файлу — все хуки молча падают со статусом 127"
+const shellPrefixFailure = "префикс CLAUDE_CODE_SHELL_PREFIX: Claude Code запускает хуки через него одним словом; не путь к исполняемому файлу — все хуки молча падают со статусом 127"
 
 const executableMode = 0111
 
@@ -425,7 +425,8 @@ func shellEnvValues(command, name string, logger core.Logger) ([]string, bool) {
 	dynamic = dynamic || callDynamic
 	if callErr != nil {
 		logger.Warn("model_guard: обёртки shell-присваиваний не разобраны", "name", name, "error", callErr)
-		dynamic = true
+		// как у неразобранной команды выше: без имени присваивания нет
+		dynamic = dynamic || strings.Contains(command, name)
 	}
 	nestedValues, nestedDynamic := shellNestedEnvValues(file, name, logger)
 	values = append(values, nestedValues...)

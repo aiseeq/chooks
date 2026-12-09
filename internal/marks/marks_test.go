@@ -58,7 +58,7 @@ func TestRuleForwardThreshold(t *testing.T) {
 	for _, tc := range []struct {
 		seconds int
 		want    bool
-	}{{20, false}, {21, true}} {
+	}{{30, false}, {31, true}} {
 		turn := ruleTurn(t, written, written.Add(time.Duration(tc.seconds)*time.Second).Format("15:04:05"))
 		CheckRule(&turn)
 		if got := len(turn.RuleFlags) > 0; got != tc.want {

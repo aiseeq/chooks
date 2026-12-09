@@ -82,7 +82,9 @@ func CheckRule(t *Turn) {
 		}
 		delta := m.Time.Sub(t.Written)
 		reason := ""
-		if delta > 20*time.Second {
+		// до 30 с вперёд — округление до ближайшей минуты: разметчики
+		// расходились на 25 с (fed786ea:989), тикет marks-rule-holdout
+		if delta > 30*time.Second {
 			reason = ReasonRuleForward
 		} else if delta < -time.Minute && !hasRecentClock(t.Context, t.Written, m.Time.Format("15:04")) {
 			reason = ReasonRuleBack

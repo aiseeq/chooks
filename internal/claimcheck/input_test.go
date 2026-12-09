@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -549,5 +550,27 @@ func TestExcerptWithWordsClipsLongMatchingLineInsideMultilineOutput(t *testing.T
 	}
 	if size := utf8.RuneCountInString(got); size > 500 {
 		t.Fatalf("excerpt length=%d exceeds limit 500", size)
+	}
+}
+
+// Время во входе судьи — местное со сдвигом, как его пишут агенты: 02:17:58Z
+// рядом с «на 03:18 CET» судья принимал за давнее (разметка v9 09.12)
+func TestInputTimesLocal(t *testing.T) {
+	saved := time.Local
+	time.Local = time.FixedZone("CET", 3600)
+	t.Cleanup(func() { time.Local = saved })
+	in := Input{AnswerTime: "2026-12-09T02:18:04.120Z", LastEventTime: "2026-12-09T02:18:03Z",
+		TurnTools: []Tool{{Time: "2026-12-09T02:17:58.500Z", Name: "Bash"}}, UserPrompt: &Prompt{}}
+	data, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"answerTime":"2026-12-09T03:18:04+01:00"`, `"lastEventTime":"2026-12-09T03:18:03+01:00"`, `"time":"2026-12-09T03:17:58+01:00"`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("нет %s в %s", want, data)
+		}
+	}
+	if got := localTimestamp("t2"); got != "t2" {
+		t.Errorf("условная метка: %q", got)
 	}
 }

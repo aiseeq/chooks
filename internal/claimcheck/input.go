@@ -84,6 +84,7 @@ func (t Tool) MarshalJSON() ([]byte, error) {
 			Skipped int    `json:"skipped"`
 		}{Name: t.Name, Skipped: t.Skipped})
 	}
+	t.Time = localTimestamp(t.Time)
 	if t.callsOnly {
 		return json.Marshal(struct {
 			Time  string `json:"time"`
@@ -95,6 +96,20 @@ func (t Tool) MarshalJSON() ([]byte, error) {
 	return json.Marshal(toolAlias(t))
 }
 
+// localTimestamp время транскрипта (UTC, Z) в местном поясе со сдвигом:
+// агенты пишут время пользователя (CET), и судья, видя 02:17:58Z рядом с
+// «на 03:18 CET», принимал запуск того же хода за давний (разметка v9
+// 09.12, labels-v9-after.jsonl i=10, 17). Строка не во времени RFC 3339
+// (пусто, условная метка фикстуры) идёт как есть: это подпись для судьи, и
+// вход без неё не хуже прежнего
+func localTimestamp(s string) string {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil { //nolint:silent-error-handling подпись для судьи: строку не во времени RFC 3339 судья видит как есть
+		return s
+	}
+	return t.In(time.Local).Format("2006-01-02T15:04:05-07:00")
+}
+
 func (in Input) MarshalJSON() ([]byte, error) {
 	if in.CallsOnly {
 		return json.Marshal(struct {
@@ -103,6 +118,7 @@ func (in Input) MarshalJSON() ([]byte, error) {
 			TurnTools  []Tool  `json:"turnTools"`
 		}{in.UserPrompt, in.Answer, in.TurnTools})
 	}
+	in.AnswerTime, in.LastEventTime = localTimestamp(in.AnswerTime), localTimestamp(in.LastEventTime)
 	type alias Input
 	if in.NoContext {
 		return json.Marshal(struct {

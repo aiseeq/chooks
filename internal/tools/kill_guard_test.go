@@ -575,6 +575,15 @@ func TestKillGuardParseErrorReason(t *testing.T) {
 	}
 }
 
+// Самоссылка через eval в подстановке разбирается (akit v1.104.0): отказ
+// называет цель kill, а не ошибку разбора (tl 34ec935c:51701)
+func TestKillGuardEvalSelfReference(t *testing.T) {
+	r := validateKill(t, `V=$(eval echo $V); kill 1`)
+	if reasons := strings.Join(r.Suggestions, "\n"); r.IsValid || strings.Contains(reasons, "разбор оболочки не прошёл") || !strings.Contains(reasons, "kill 1") {
+		t.Errorf("ждали отказ по kill 1, получили %v %v", r.IsValid, r.Suggestions)
+	}
+}
+
 // killall5 бьёт по всей системе: причина называет это, а не «нет шаблона»
 func TestKillGuardKillall5Reason(t *testing.T) {
 	r := validateKill(t, `killall5 -15`)

@@ -227,11 +227,10 @@ func TestModelGuardShellPrefix(t *testing.T) {
 		{"dynamic value", `CLAUDE_CODE_SHELL_PREFIX="$PREFIX" claude --model opus`, false, "назови литералом"},
 		{"absolute executable", "CLAUDE_CODE_SHELL_PREFIX=" + executable + " claude --model opus", true, ""},
 		{"unset", `claude --model opus`, true, ""},
-		// akit shellcmd рекурсирует на самоссылке через eval (nested script
-		// depth): без имени префикса в команде это не отказ о префиксе
-		// (tl 34ec935c:51701)
-		{"calls error without prefix name", `V=$(eval echo $V); sudo ls`, true, ""},
-		{"calls error with prefix name", `export CLAUDE_CODE_SHELL_PREFIX; V=$(eval echo $V); sudo ls`, false, "CLAUDE_CODE_SHELL_PREFIX"},
+		// скрипт fish из нелитерального ввода akit не разбирает: без имени
+		// префикса в команде это не отказ о префиксе (tl 34ec935c:51701)
+		{"calls error without prefix name", `cat f | fish; sudo ls`, true, ""},
+		{"calls error with prefix name", `export CLAUDE_CODE_SHELL_PREFIX; cat f | fish; sudo ls`, false, "CLAUDE_CODE_SHELL_PREFIX"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

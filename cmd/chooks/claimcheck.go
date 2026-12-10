@@ -16,6 +16,7 @@ import (
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/desktop"
 	"github.com/aiseeq/chooks/internal/hookctx"
+	"github.com/aiseeq/chooks/internal/marks"
 	"github.com/aiseeq/chooks/internal/questioncheck"
 	"github.com/aiseeq/chooks/internal/tools/notifier"
 	"github.com/aiseeq/chooks/internal/understandcheck"
@@ -124,6 +125,7 @@ func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, 
 		SlotDir:     slotDir,
 		Slots:       deps.slots,
 		Budget:      budget,
+		LateMarks:   marks.Late,
 		Now:         func() time.Time { return time.Now().In(request.Location()) },
 		Warn:        logger.Warn,
 		Notify:      notify,

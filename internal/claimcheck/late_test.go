@@ -1,0 +1,125 @@
+package claimcheck
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// lateHook — хук, для которого в ответе стоит метка на 79 с позже отправки
+func lateHook(t *testing.T, judge Asker) Hook {
+	t.Helper()
+	h := testHook(t, judge)
+	h.LateMarks = func(text string, _ time.Time) ([]TimeMark, error) {
+		return []TimeMark{{Text: "на 13:00", Line: text, AheadS: 79}}, nil
+	}
+	return h
+}
+
+const lateText = "«на 13:00» (на 1m19s позже)"
+
+// timeMarked — строки журнала с возвратом по метке
+func timeMarked(entries []Entry) int {
+	n := 0
+	for _, e := range entries {
+		if len(e.TimeMarks) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// Судья замечаний не дал: возврат по одной метке
+func TestStopLateMarkBlocks(t *testing.T) {
+	h := lateHook(t, &stubJudge{answer: answerOf(okClaim)})
+	got := h.Stop(context.Background(), stopEvent(t))
+	if !got.Block || !strings.Contains(got.Reason, lateText) || strings.Contains(got.Reason, reasonTail) {
+		t.Fatalf("outcome %+v", got)
+	}
+	entries := journal(t, h)
+	if !slices.Equal(outcomes(entries), []string{OutcomeBlock}) || timeMarked(entries) != 1 {
+		t.Fatalf("journal %+v", entries)
+	}
+}
+
+// Метка и замечание судьи — один возврат и одна строка журнала, обе причины:
+// исправленный ответ судья уже не смотрит (stop_hook_active)
+func TestStopLateMarkJoinsJudge(t *testing.T) {
+	h := lateHook(t, &stubJudge{answer: answerOf(flagClaim)})
+	got := h.Stop(context.Background(), stopEvent(t))
+	if !got.Block || !strings.Contains(got.Reason, lateText) || !strings.Contains(got.Reason, "«тест прошёл» — unchecked") {
+		t.Fatalf("outcome %+v", got)
+	}
+	entries := journal(t, h)
+	if !slices.Equal(outcomes(entries), []string{OutcomeBlock}) || timeMarked(entries) != 1 || entries[0].Flags != 1 {
+		t.Fatalf("journal %+v", entries)
+	}
+}
+
+// То же на промпте итога хода: живой claim-stop судит им
+func TestStopLateMarkJoinsFinalJudge(t *testing.T) {
+	h := lateHook(t, &stubJudge{answer: func(string) (string, error) {
+		return `{"final":"тест прошёл","sourced":false,"marked":false,"evidence":"go test"}`, nil
+	}})
+	h.Prompt = "v9"
+	got := h.Stop(context.Background(), stopEvent(t))
+	if !got.Block || !strings.Contains(got.Reason, lateText) || !strings.Contains(got.Reason, "Итоговое утверждение: «тест прошёл»") {
+		t.Fatalf("outcome %+v", got)
+	}
+	if entries := journal(t, h); !slices.Equal(outcomes(entries), []string{OutcomeBlock}) || timeMarked(entries) != 1 {
+		t.Fatalf("journal %+v", entries)
+	}
+}
+
+// Сбой судьи метку не снимает: сбой и возврат — отдельными строками
+// журнала, признак метки — только у возврата
+func TestStopLateMarkSurvivesJudgeFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		judge *stubJudge
+		event func(*StopEvent)
+		want  string // reason строки сбоя
+	}{
+		{"упал", &stubJudge{answer: func(string) (string, error) { return "", errors.New("boom") }}, nil, FailJudge},
+		{"молчит", &stubJudge{answer: answerOf(okClaim), delay: time.Minute}, nil, FailTimeout},
+		{"ответ не разобрался", &stubJudge{answer: func(string) (string, error) { return "не JSON", nil }}, nil, FailParse},
+		{"транскрипт не прочитан", &stubJudge{answer: answerOf(okClaim)}, func(e *StopEvent) { e.TranscriptPath = "/nonexistent" }, FailInput},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := lateHook(t, tc.judge)
+			h.Budget = 300 * time.Millisecond
+			event := stopEvent(t)
+			if tc.event != nil {
+				tc.event(&event)
+			}
+			got := h.Stop(context.Background(), event)
+			if !got.Block || got.Result != OutcomeBlock || !strings.Contains(got.Reason, lateText) {
+				t.Fatalf("outcome %+v", got)
+			}
+			entries := journal(t, h)
+			if !slices.Equal(outcomes(entries), []string{OutcomeError, OutcomeBlock}) || entries[0].Reason != tc.want ||
+				timeMarked(entries) != 1 || len(entries[1].TimeMarks) != 1 || entries[1].Error != "" || entries[1].Usage != nil {
+				t.Fatalf("journal %+v", entries)
+			}
+		})
+	}
+}
+
+// Без меток исход прежний, признака в журнале нет; метки сверяются с
+// временем запуска хука
+func TestStopNoLateMarks(t *testing.T) {
+	h := testHook(t, &stubJudge{answer: answerOf(okClaim)})
+	sent := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	h.Now = func() time.Time { return sent }
+	asked := time.Time{}
+	h.LateMarks = func(_ string, at time.Time) ([]TimeMark, error) { asked = at; return nil, nil }
+	if got := h.Stop(context.Background(), stopEvent(t)); got.Block || got.Result != OutcomePass {
+		t.Fatalf("outcome %+v", got)
+	}
+	if entries := journal(t, h); !asked.Equal(sent) || timeMarked(entries) != 0 {
+		t.Fatalf("asked %s, journal %+v", asked, entries)
+	}
+}

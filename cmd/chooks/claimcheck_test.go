@@ -454,6 +454,51 @@ func TestClaimStopHook(t *testing.T) {
 	}
 }
 
+// claim-stop сверяет метки ответа с часами: метка вперёд возвращает ход и
+// без замечаний судьи, с причиной и признаком в журнале
+func TestClaimStopLateMark(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		shift time.Duration
+		want  bool
+	}{
+		{"вперёд", 5 * time.Minute, true},
+		{"назад", -5 * time.Minute, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newClaimEnv(t)
+			var stdout bytes.Buffer
+			request := e.request(&stdout)
+			answer := "Готово, на " + time.Now().In(request.Location()).Add(tc.shift).Format("15:04")
+			transcript := writeStopTranscript(t, e.root, answer)
+			calls := 0
+			deps := claimDeps{judge: fixedAsker{answer: `{"claims":[]}`, calls: &calls}, notify: func(string, string) error { return nil }}
+			ctx := context.WithValue(hookctx.WithRequest(context.Background(), request), claimDepsKey{}, deps)
+			config, logger := silentConfig(t)
+			data, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "hook_event_name": "Stop",
+				"last_assistant_message": answer})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runClaimStop(ctx, data, config, logger, &stdout)
+			if calls != 1 {
+				t.Errorf("judge calls %d, want 1", calls)
+			}
+			if got := strings.Contains(stdout.String(), "Время в ответе позже его отправки"); got != tc.want {
+				t.Fatalf("blocked %v, want %v: %q", got, tc.want, stdout.String())
+			}
+			stateDir, err := request.StateDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries := readJournal(t, claimcheck.JournalPath(stateDir))
+			if len(entries) != 1 || (entries[0]["time_marks"] != nil) != tc.want {
+				t.Fatalf("journal %v", entries)
+			}
+		})
+	}
+}
+
 // Учётки по умолчанию — ~/.codex, затем ~/.codex-personal; config.yaml их
 // заменяет, ~/ — от HOME запроса
 func TestClaimAccounts(t *testing.T) {

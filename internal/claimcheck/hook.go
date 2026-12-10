@@ -91,8 +91,11 @@ type Hook struct {
 	Budget time.Duration
 	// Build overrides input construction when provided.
 	Build func(context.Context, string, int, Options) (*Input, error)
-	Now   func() time.Time
-	Warn  func(msg string, args ...any)
+	// LateMarks — метки времени ответа, которые позже его отправки
+	// (marks.Late); nil — метки не проверяются
+	LateMarks func(text string, sent time.Time) ([]TimeMark, error)
+	Now       func() time.Time
+	Warn      func(msg string, args ...any)
 	// Notify — уведомление на рабочий стол о сбоях подряд; nil — без него
 	Notify func(title, message string) error
 }
@@ -123,6 +126,9 @@ type Entry struct {
 	Claims     int   `json:"claims"`
 	Flags      int   `json:"flags"`
 	Unknown    int   `json:"unknown,omitempty"`
+	// TimeMarks — метки позже отправки ответа: есть только у строки возврата
+	// (block), в том числе возврата вместе с замечанием судьи
+	TimeMarks []TimeMark `json:"time_marks,omitempty"`
 	// Flagged — утверждения с флагом: по ним меряют реакцию агента
 	Flagged       []Claim        `json:"flagged,omitempty"`
 	UnknownClaims []UnknownClaim `json:"unknown_claims,omitempty"`
@@ -137,6 +143,15 @@ type Entry struct {
 	Note          string `json:"note,omitempty"`
 	AfterFailures int    `json:"after_failures,omitempty"`
 	FailingSince  string `json:"failing_since,omitempty"`
+}
+
+// TimeMark — метка времени ответа позже его отправки
+type TimeMark struct {
+	Text string `json:"text"`
+	// Line — строка ответа с меткой
+	Line string `json:"line"`
+	// AheadS — на сколько секунд метка позже отправки
+	AheadS int `json:"ahead_s"`
 }
 
 // Outcome — что хук отдаёт Claude Code
@@ -199,38 +214,75 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.Budget)
 	defer cancel()
+	late := h.lateMarks(event.LastMessage, started)
+	judged := entry
+	reasons, err := h.stopReasons(ctx, event, &judged, started)
+	if err != nil { //nolint:silent-error-handling stopReasons logs the failure in the journal before returning
+		if len(late) == 0 {
+			return Outcome{Result: judged.Outcome}
+		}
+		// Сбой судьи уже в журнале своей строкой, возврат по метке — своей
+		judged = entry
+	}
+	if len(late) > 0 {
+		judged.TimeMarks = late
+		reasons = append(reasons, lateReason(late, started))
+	}
+	if len(reasons) == 0 {
+		judged.Outcome = OutcomePass
+		h.finish(judged, started)
+		return Outcome{Result: OutcomePass}
+	}
+	judged.Outcome = OutcomeBlock
+	h.finish(judged, started)
+	return Outcome{Block: true, Reason: strings.Join(reasons, "\n\n"), Result: OutcomeBlock}
+}
+
+// stopReasons — причины возврата ответа от судьи; пусто — замечаний нет.
+// Ошибка — сбой судьи или входа: она уже в журнале, исход — в entry.Outcome
+func (h Hook) stopReasons(ctx context.Context, event StopEvent, entry *Entry, started time.Time) ([]string, error) {
 	input, err := h.stopInput(ctx, event)
 	if err != nil {
-		return h.fail(entry, started, FailInput, err)
+		entry.Outcome = h.fail(*entry, started, FailInput, err).Result
+		return nil, err
 	}
 	if FinalOnly(h.Prompt) {
 		input.Answer = mask(event.LastMessage)
 		input.CallsOnly = CallsOnly(h.Prompt)
 	}
-	verdict, err := h.verdict(ctx, &entry, input, started)
-	if err != nil { //nolint:silent-error-handling verdict logs failures through h.fail and records queue timeouts before returning
-		return Outcome{Result: entry.Outcome}
+	verdict, err := h.verdict(ctx, entry, input, started)
+	if err != nil {
+		return nil, err
 	}
 	if FinalOnly(h.Prompt) {
-		reasons := finalReasons(entry)
-		if len(reasons) == 0 {
-			entry.Outcome = OutcomePass
-			h.finish(entry, started)
-			return Outcome{Result: OutcomePass}
-		}
-		entry.Outcome = OutcomeBlock
-		h.finish(entry, started)
-		return Outcome{Block: true, Reason: strings.Join(reasons, "\n\n"), Result: OutcomeBlock}
+		return finalReasons(*entry), nil
 	}
-	flagged := verdict.FlaggedClaims()
-	if len(flagged) == 0 {
-		entry.Outcome = OutcomePass
-		h.finish(entry, started)
-		return Outcome{Result: OutcomePass}
+	if flagged := verdict.FlaggedClaims(); len(flagged) > 0 {
+		return []string{StopReason(flagged)}, nil
 	}
-	entry.Outcome = OutcomeBlock
-	h.finish(entry, started)
-	return Outcome{Block: true, Reason: StopReason(flagged), Result: OutcomeBlock}
+	return nil, nil
+}
+
+// lateMarks — метки ответа позже его отправки
+func (h Hook) lateMarks(text string, sent time.Time) []TimeMark {
+	if h.LateMarks == nil {
+		return nil
+	}
+	late, err := h.LateMarks(text, sent)
+	if err != nil {
+		h.warn("claim check time marks not parsed", "error", err)
+	}
+	return late
+}
+
+// lateReason — текст возврата по меткам позже отправки ответа
+func lateReason(late []TimeMark, sent time.Time) string {
+	quoted := make([]string, len(late))
+	for i, m := range late {
+		quoted[i] = fmt.Sprintf("«%s» (на %s позже)", m.Text, time.Duration(m.AheadS)*time.Second)
+	}
+	return fmt.Sprintf("Время в ответе позже его отправки в %s: %s. Если это время проверки, выполни date, перепроверь факт и поставь время из вывода. Если это время будущего события (срок, таймер), ответь одной строкой, что это за время, и итог не повторяй.",
+		sent.Format("15:04:05"), strings.Join(quoted, ", "))
 }
 
 // Send судит письмо другой сессии. Тот же текст после отказа проходит

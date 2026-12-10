@@ -120,36 +120,16 @@ func TestStopNoLateMarks(t *testing.T) {
 	}
 }
 
-// Метки сверяются с записью ответа в транскрипте в поясе запроса, а без неё —
-// с запуском хука; то же время стоит в тексте возврата
+// Метки сверяются с запуском хука; это же время — в тексте возврата
 func TestStopLateMarksSentTime(t *testing.T) {
-	cet := time.FixedZone("CET", 3600)
-	started := time.Date(2026, 1, 1, 1, 0, 9, 0, cet)
-	boom := func(string) (string, error) { return "", errors.New("boom") }
-	for _, tc := range []struct {
-		name  string
-		judge *stubJudge
-		lost  bool // транскрипт не прочитан
-		want  time.Time
-	}{
-		{"запись ответа", &stubJudge{answer: answerOf(okClaim)}, false, time.Date(2026, 1, 1, 1, 0, 3, 0, cet)},
-		{"судья упал", &stubJudge{answer: boom}, false, time.Date(2026, 1, 1, 1, 0, 3, 0, cet)},
-		{"записи нет", &stubJudge{answer: answerOf(okClaim)}, true, started},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := lateHook(t, tc.judge)
-			h.Now = func() time.Time { return started }
-			blocks := h.LateMarks
-			var sent time.Time
-			h.LateMarks = func(text string, at time.Time) ([]TimeMark, error) { sent = at; return blocks(text, at) }
-			event := stopEvent(t)
-			if tc.lost {
-				event.TranscriptPath = "/nonexistent"
-			}
-			got := h.Stop(context.Background(), event)
-			if !sent.Equal(tc.want) || sent.Location() != cet || !strings.Contains(got.Reason, tc.want.Format("15:04:05")) {
-				t.Fatalf("sent %s, want %s; reason %q", sent, tc.want, got.Reason)
-			}
-		})
+	started := time.Date(2026, 1, 1, 1, 0, 9, 0, time.FixedZone("CET", 3600))
+	h := lateHook(t, &stubJudge{answer: answerOf(okClaim)})
+	h.Now = func() time.Time { return started }
+	blocks := h.LateMarks
+	var sent time.Time
+	h.LateMarks = func(text string, at time.Time) ([]TimeMark, error) { sent = at; return blocks(text, at) }
+	got := h.Stop(context.Background(), stopEvent(t))
+	if sent != started || !strings.Contains(got.Reason, "в 01:00:09") {
+		t.Fatalf("sent %s, reason %q", sent, got.Reason)
 	}
 }

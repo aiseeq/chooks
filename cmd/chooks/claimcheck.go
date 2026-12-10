@@ -115,16 +115,17 @@ func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, 
 	slotDir := filepath.Join(request.RuntimeDir(), "claimcheck")
 	deps := claimDepsOf(ctx)
 	prompt := config.Tools[claimCheckTool].Prompt
+	accounts, err := claimAccounts(config, request)
+	if err != nil {
+		return claimcheck.Hook{}, err
+	}
 	judge := deps.judge
 	if judge == nil {
 		judge, err = newClaimJudge(request, slotDir, prompt)
 		if err != nil {
-			judge = brokenJudge{err}
+			// учётки тут ни при чём: их метки «нет кредитов» не ставятся
+			judge, accounts = brokenJudge{err}, nil
 		}
-	}
-	accounts, err := claimAccounts(config, request)
-	if err != nil {
-		return claimcheck.Hook{}, err
 	}
 	workerMarks, err := workerAccountMarks(request)
 	if err != nil {

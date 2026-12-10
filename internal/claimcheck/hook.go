@@ -213,8 +213,10 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	ctx, cancel := context.WithTimeout(ctx, h.Budget)
 	defer cancel()
 	judged := entry
-	reasons, sent, err := h.stopReasons(ctx, event, &judged, started)
-	late := h.lateMarks(event.LastMessage, sent)
+	reasons, err := h.stopReasons(ctx, event, &judged, started)
+	// Отправка ответа — запуск хука: на 752 живых ответах он позже записи
+	// ответа в транскрипте не больше чем на 0,4 с (тикет claim-stop-future-time-on)
+	late := h.lateMarks(event.LastMessage, started)
 	if err != nil { //nolint:silent-error-handling stopReasons logs the failure in the journal before returning
 		if len(late) == 0 {
 			return Outcome{Result: judged.Outcome}
@@ -224,7 +226,7 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	}
 	if len(late) > 0 {
 		judged.TimeMarks = late
-		reasons = append(reasons, lateReason(late, sent))
+		reasons = append(reasons, lateReason(late, started))
 	}
 	if len(reasons) == 0 {
 		judged.Outcome = OutcomePass
@@ -236,36 +238,29 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	return Outcome{Block: true, Reason: strings.Join(reasons, "\n\n"), Result: OutcomeBlock}
 }
 
-// stopReasons — причины возврата ответа от судьи (пусто — замечаний нет) и
-// время отправки ответа: его запись в транскрипте, без неё — запуск хука.
+// stopReasons — причины возврата ответа от судьи; пусто — замечаний нет.
 // Ошибка — сбой судьи или входа: она уже в журнале, исход — в entry.Outcome
-func (h Hook) stopReasons(ctx context.Context, event StopEvent, entry *Entry, started time.Time) ([]string, time.Time, error) {
+func (h Hook) stopReasons(ctx context.Context, event StopEvent, entry *Entry, started time.Time) ([]string, error) {
 	input, err := h.stopInput(ctx, event)
 	if err != nil {
 		entry.Outcome = h.fail(*entry, started, FailInput, err).Result
-		return nil, started, err
+		return nil, err
 	}
-	sent, err := time.Parse(time.RFC3339, input.AnswerTime)
-	if err != nil {
-		h.warn("claim check answer time unknown, hook start taken", "error", err)
-		sent = started
-	}
-	sent = sent.In(started.Location())
 	if FinalOnly(h.Prompt) {
 		input.Answer = mask(event.LastMessage)
 		input.CallsOnly = CallsOnly(h.Prompt)
 	}
 	verdict, err := h.verdict(ctx, entry, input, started)
 	if err != nil {
-		return nil, sent, err
+		return nil, err
 	}
 	if FinalOnly(h.Prompt) {
-		return finalReasons(*entry), sent, nil
+		return finalReasons(*entry), nil
 	}
 	if flagged := verdict.FlaggedClaims(); len(flagged) > 0 {
-		return []string{StopReason(flagged)}, sent, nil
+		return []string{StopReason(flagged)}, nil
 	}
-	return nil, sent, nil
+	return nil, nil
 }
 
 // lateMarks — метки ответа позже его отправки

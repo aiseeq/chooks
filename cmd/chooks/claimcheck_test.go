@@ -455,10 +455,9 @@ func TestClaimStopHook(t *testing.T) {
 	}
 }
 
-// claim-stop сверяет метки ответа с его записью в транскрипте: метка вперёд
+// claim-stop сверяет метки ответа с часами: метка вперёд
 // возвращает ход без замечаний судьи и без самого судьи, с признаком в журнале
 func TestClaimStopLateMark(t *testing.T) {
-	sent := time.Date(2026, 11, 23, 0, 0, 5, 0, time.UTC) // writeStopTranscript
 	for _, tc := range []struct {
 		name  string
 		shift time.Duration
@@ -476,7 +475,7 @@ func TestClaimStopLateMark(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := e.request(&stdout)
-			answer := "Готово, на " + sent.In(request.Location()).Add(tc.shift).Format("15:04")
+			answer := "Готово, на " + time.Now().In(request.Location()).Add(tc.shift).Format("15:04")
 			deps := claimDeps{judge: tc.judge, notify: func(string, string) error { return nil }}
 			ctx := context.WithValue(hookctx.WithRequest(context.Background(), request), claimDepsKey{}, deps)
 			config, logger := silentConfig(t)
@@ -495,6 +494,9 @@ func TestClaimStopLateMark(t *testing.T) {
 			for _, entry := range readJournal(t, claimcheck.JournalPath(stateDir)) {
 				outcomes = append(outcomes, entry["outcome"].(string))
 				marked = entry["time_marks"] != nil
+				if tc.judge == nil && entry["account"] != nil {
+					t.Errorf("account %v tried without a judge", entry["account"])
+				}
 			}
 			block := tc.shift > 0
 			if !slices.Equal(outcomes, tc.want) || marked != block {

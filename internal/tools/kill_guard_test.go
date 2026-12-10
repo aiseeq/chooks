@@ -578,6 +578,9 @@ func TestKillGuardParseErrorReason(t *testing.T) {
 // Самоссылка через eval в подстановке разбирается (akit v1.104.0): отказ
 // называет цель kill, а не ошибку разбора (tl 34ec935c:51701)
 func TestKillGuardEvalSelfReference(t *testing.T) {
+	if r := validateKill(t, `V=$(eval echo $V); sudo ls`); !r.IsValid {
+		t.Errorf("команда без kill получила отказ: %v", r.Suggestions)
+	}
 	r := validateKill(t, `V=$(eval echo $V); kill 1`)
 	if reasons := strings.Join(r.Suggestions, "\n"); r.IsValid || strings.Contains(reasons, "разбор оболочки не прошёл") || !strings.Contains(reasons, "kill 1") {
 		t.Errorf("ждали отказ по kill 1, получили %v %v", r.IsValid, r.Suggestions)

@@ -82,7 +82,7 @@ func CheckRule(t *Turn) {
 		}
 		delta := m.Time.Sub(t.Written)
 		reason := ""
-		if m.late(t.Written) {
+		if late(delta) {
 			reason = ReasonRuleForward
 		} else if delta < -time.Minute && !hasRecentClock(t.Context, t.Written, m.Time.Format("15:04")) {
 			reason = ReasonRuleBack

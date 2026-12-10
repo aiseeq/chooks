@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -454,46 +455,53 @@ func TestClaimStopHook(t *testing.T) {
 	}
 }
 
-// claim-stop сверяет метки ответа с часами: метка вперёд возвращает ход и
-// без замечаний судьи, с причиной и признаком в журнале
+// claim-stop сверяет метки ответа с его записью в транскрипте: метка вперёд
+// возвращает ход без замечаний судьи и без самого судьи, с признаком в журнале
 func TestClaimStopLateMark(t *testing.T) {
+	sent := time.Date(2026, 11, 23, 0, 0, 5, 0, time.UTC) // writeStopTranscript
 	for _, tc := range []struct {
 		name  string
 		shift time.Duration
-		want  bool
+		judge claimcheck.Asker // nil — настоящий, который не собрать: нет списка моделей
+		want  []string         // исходы в журнале
 	}{
-		{"вперёд", 5 * time.Minute, true},
-		{"назад", -5 * time.Minute, false},
+		{"вперёд", 5 * time.Minute, fixedAsker{answer: `{"claims":[]}`, calls: new(int)}, []string{"block"}},
+		{"назад", -5 * time.Minute, fixedAsker{answer: `{"claims":[]}`, calls: new(int)}, []string{"pass"}},
+		{"вперёд, судьи нет", 5 * time.Minute, nil, []string{"error", "block"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newClaimEnv(t)
 			var stdout bytes.Buffer
+			if err := os.Remove(filepath.Join(e.root, "approved")); err != nil {
+				t.Fatal(err)
+			}
 			request := e.request(&stdout)
-			answer := "Готово, на " + time.Now().In(request.Location()).Add(tc.shift).Format("15:04")
-			transcript := writeStopTranscript(t, e.root, answer)
-			calls := 0
-			deps := claimDeps{judge: fixedAsker{answer: `{"claims":[]}`, calls: &calls}, notify: func(string, string) error { return nil }}
+			answer := "Готово, на " + sent.In(request.Location()).Add(tc.shift).Format("15:04")
+			deps := claimDeps{judge: tc.judge, notify: func(string, string) error { return nil }}
 			ctx := context.WithValue(hookctx.WithRequest(context.Background(), request), claimDepsKey{}, deps)
 			config, logger := silentConfig(t)
-			data, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "hook_event_name": "Stop",
-				"last_assistant_message": answer})
+			data, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": writeStopTranscript(t, e.root, answer),
+				"hook_event_name": "Stop", "last_assistant_message": answer})
 			if err != nil {
 				t.Fatal(err)
 			}
 			runClaimStop(ctx, data, config, logger, &stdout)
-			if calls != 1 {
-				t.Errorf("judge calls %d, want 1", calls)
-			}
-			if got := strings.Contains(stdout.String(), "Время в ответе позже его отправки"); got != tc.want {
-				t.Fatalf("blocked %v, want %v: %q", got, tc.want, stdout.String())
-			}
 			stateDir, err := request.StateDir()
 			if err != nil {
 				t.Fatal(err)
 			}
-			entries := readJournal(t, claimcheck.JournalPath(stateDir))
-			if len(entries) != 1 || (entries[0]["time_marks"] != nil) != tc.want {
-				t.Fatalf("journal %v", entries)
+			var outcomes []string
+			marked := false
+			for _, entry := range readJournal(t, claimcheck.JournalPath(stateDir)) {
+				outcomes = append(outcomes, entry["outcome"].(string))
+				marked = entry["time_marks"] != nil
+			}
+			block := tc.shift > 0
+			if !slices.Equal(outcomes, tc.want) || marked != block {
+				t.Fatalf("journal %v, marked %v", outcomes, marked)
+			}
+			if got := strings.Contains(stdout.String(), "Время в ответе позже его отправки"); got != block {
+				t.Fatalf("blocked %v: %q", got, stdout.String())
 			}
 		})
 	}

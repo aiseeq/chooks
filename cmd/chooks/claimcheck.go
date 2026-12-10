@@ -78,6 +78,30 @@ func (a codexAsker) Ask(ctx context.Context, account, input string) (string, que
 	return judge.Ask(ctx, input)
 }
 
+// brokenJudge — судья, который не собрался: его ошибка — сбой судьи в
+// журнале, а проверка меток времени идёт без него
+type brokenJudge struct{ err error }
+
+func (brokenJudge) Model() string { return claimModel + "/" + claimEffort }
+
+func (j brokenJudge) Ask(context.Context, string, string) (string, questioncheck.Usage, error) {
+	return "", questioncheck.Usage{}, j.err
+}
+
+// newClaimJudge — судья codex с промптом и схемой ответа версии prompt
+func newClaimJudge(request hookctx.Context, slotDir, prompt string) (claimcheck.Asker, error) {
+	cli, err := newJudgeForRequest(claimModel, claimEffort, request)
+	if err != nil {
+		return nil, err
+	}
+	cli.Prompt = claimcheck.PromptText(prompt)
+	cli.OutputSchema, err = writeClaimSchemaVersion(slotDir, prompt)
+	if err != nil {
+		return nil, err
+	}
+	return codexAsker{judge: cli}, nil
+}
+
 // newClaimHook собирает проверку с путями запроса
 func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, budget time.Duration) (claimcheck.Hook, error) {
 	request, ok := hookctx.Request(ctx)
@@ -93,16 +117,10 @@ func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, 
 	prompt := config.Tools[claimCheckTool].Prompt
 	judge := deps.judge
 	if judge == nil {
-		cli, err := newJudgeForRequest(claimModel, claimEffort, request)
+		judge, err = newClaimJudge(request, slotDir, prompt)
 		if err != nil {
-			return claimcheck.Hook{}, err
+			judge = brokenJudge{err}
 		}
-		cli.Prompt = claimcheck.PromptText(prompt)
-		cli.OutputSchema, err = writeClaimSchemaVersion(slotDir, prompt)
-		if err != nil {
-			return claimcheck.Hook{}, err
-		}
-		judge = codexAsker{judge: cli}
 	}
 	accounts, err := claimAccounts(config, request)
 	if err != nil {

@@ -50,14 +50,14 @@ func TestLate(t *testing.T) {
 	}
 }
 
-// В журнал идут метка и её строка; верная метка рядом не мешает
+// Верная метка рядом не мешает
 func TestLateFields(t *testing.T) {
 	sent := time.Date(2026, 12, 10, 12, 0, 0, 0, time.FixedZone("CET", 3600))
 	got, err := Late("✅ Тесты прошли на 11:59\n- Сборка идёт, на 12:05", sent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Text != "на 12:05" || got[0].Line != "- Сборка идёт, на 12:05" || got[0].AheadS != 300 {
+	if len(got) != 1 || got[0].Text != "на 12:05" || got[0].AheadS != 300 {
 		t.Fatalf("got %+v", got)
 	}
 }

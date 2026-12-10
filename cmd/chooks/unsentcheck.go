@@ -69,7 +69,7 @@ func reddySent(ctx context.Context, request hookctx.Context) ([]unsentcheck.Sent
 	if err != nil {
 		return nil, err
 	}
-	return reddySentCache.load(request.Now(),
+	return reddySentCache.load(time.Now,
 		func() (sentKey, error) { return reddySentKey(request, path) },
 		func() ([]unsentcheck.SentMessage, error) { return runReddySent(ctx, request, path) })
 }

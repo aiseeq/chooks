@@ -46,16 +46,20 @@ type fileStamp struct {
 // журнал WAL (-shm — индекс журнала, меняется и при чтении, в ключ не
 // входит), список пропуска чатов (путь из REDDY_SKIP и сам файл) и сам reddy
 type sentKey struct {
-	reddy, skipPath string
-	db, wal, skip   fileStamp
+	reddy, dbPath, skipPath string
+	db, wal, skip           fileStamp
 }
 
 // load — сообщения из кэша, если ключ прежний и часы не шли назад (окно
 // отбирается от Now, а кэш не знает сообщений раньше своего окна); иначе
-// fill и, при успехе, кэш с ключом до fill. Ключ не снять — без кэша
-func (c *sentCache) load(now time.Time, key func() (sentKey, error), fill func() ([]unsentcheck.SentMessage, error)) ([]unsentcheck.SentMessage, error) {
+// fill и, при успехе, кэш с ключом до fill. Ключ не снять — без кэша.
+// Часы читаются под mutex: параллельные запросы берут его не по порядку
+// своих Now, и Now запроса раньше метки — ещё не откат. Время стенное
+// (Round снимает монотонное показание): по монотонному откат не виден
+func (c *sentCache) load(clock func() time.Time, key func() (sentKey, error), fill func() ([]unsentcheck.SentMessage, error)) ([]unsentcheck.SentMessage, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := clock().Round(0)
 	k, keyErr := key()
 	if keyErr == nil && c.ok && c.key == k && !now.Before(c.at) {
 		return slices.Clone(c.messages), nil
@@ -76,7 +80,8 @@ func (c *sentCache) load(now time.Time, key func() (sentKey, error), fill func()
 // reddySentKey — ключ кэша по окружению запроса: база — в
 // $HOME/.local/share/reddy (reddy store.DefaultDir), список пропуска — из
 // REDDY_SKIP или $XDG_CONFIG_HOME/reddy/skip ($HOME/.config без него), как
-// у reddy skip.Path
+// у reddy skip.Path; относительный путь — от каталога, где запустится reddy,
+// а не от каталога демона
 func reddySentKey(request hookctx.Context, reddy string) (sentKey, error) {
 	home := request.Path(hookctx.EnvHome)
 	if home == "" {
@@ -90,8 +95,11 @@ func reddySentKey(request hookctx.Context, reddy string) (sentKey, error) {
 		}
 		skipPath = filepath.Join(config, "reddy", "skip")
 	}
+	if skipPath != "" && !filepath.IsAbs(skipPath) {
+		skipPath = filepath.Join(request.ChildDir(), skipPath)
+	}
 	db := filepath.Join(home, ".local", "share", "reddy", "reddy.db")
-	key := sentKey{reddy: reddy, skipPath: skipPath}
+	key := sentKey{reddy: reddy, dbPath: db, skipPath: skipPath}
 	var err error
 	for _, f := range []struct {
 		path  string

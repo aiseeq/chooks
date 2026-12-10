@@ -17,6 +17,10 @@ import (
 
 var cacheNow = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
+func at(now time.Time) func() time.Time {
+	return func() time.Time { return now }
+}
+
 func fixedKey(k sentKey) func() (sentKey, error) {
 	return func() (sentKey, error) { return k, nil }
 }
@@ -35,14 +39,14 @@ func TestSentCacheHitAndClockBack(t *testing.T) {
 	var calls atomic.Int32
 	key := fixedKey(sentKey{db: fileStamp{size: 1, exists: true}})
 	for _, now := range []time.Time{cacheNow, cacheNow.Add(5 * time.Minute)} {
-		if _, err := c.load(now, key, countingFill(&calls, 3)); err != nil {
+		if _, err := c.load(at(now), key, countingFill(&calls, 3)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("запусков reddy при прежнем ключе: %d, want 1", calls.Load())
 	}
-	if _, err := c.load(cacheNow.Add(-time.Hour), key, countingFill(&calls, 3)); err != nil {
+	if _, err := c.load(at(cacheNow.Add(-time.Second)), key, countingFill(&calls, 3)); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != 2 {
@@ -63,7 +67,7 @@ func TestSentCacheKeyBeforeFill(t *testing.T) {
 		return nil, nil
 	}
 	for range 2 {
-		if _, err := c.load(cacheNow, key, fill); err != nil {
+		if _, err := c.load(at(cacheNow), key, fill); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -86,7 +90,7 @@ func TestSentCacheConcurrentMiss(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			if got, err := c.load(cacheNow, key, fill); err != nil || len(got) != 2 {
+			if got, err := c.load(at(cacheNow), key, fill); err != nil || len(got) != 2 {
 				t.Errorf("load: %d сообщений, %v", len(got), err)
 			}
 		})
@@ -94,6 +98,49 @@ func TestSentCacheConcurrentMiss(t *testing.T) {
 	wg.Wait()
 	if calls.Load() != 1 {
 		t.Fatalf("запусков при параллельных промахах: %d, want 1", calls.Load())
+	}
+}
+
+// Часы читаются под mutex: запрос, ждущий чужого чтения, свою метку ещё не
+// снял, и опоздавший не выглядит откатом часов (сценарий 4)
+func TestSentCacheClockUnderLock(t *testing.T) {
+	var c sentCache
+	var calls, ticks atomic.Int32
+	clock := func() time.Time { ticks.Add(1); return cacheNow }
+	key := fixedKey(sentKey{db: fileStamp{size: 1, exists: true}})
+	var wg sync.WaitGroup
+	fill := func() ([]unsentcheck.SentMessage, error) {
+		calls.Add(1)
+		wg.Go(func() {
+			if _, err := c.load(clock, key, countingFill(&calls, 1)); err != nil {
+				t.Error(err)
+			}
+		})
+		time.Sleep(50 * time.Millisecond)
+		if ticks.Load() != 1 {
+			t.Errorf("чтений часов до освобождения mutex: %d, want 1", ticks.Load())
+		}
+		return nil, nil
+	}
+	if _, err := c.load(clock, key, fill); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("запусков reddy: %d, want 1", calls.Load())
+	}
+}
+
+// Метка кэша — стенное время: с монотонным показанием перевод системных
+// часов назад не виден (сценарий 2)
+func TestSentCacheWallClock(t *testing.T) {
+	var c sentCache
+	var calls atomic.Int32
+	if _, err := c.load(time.Now, fixedKey(sentKey{}), countingFill(&calls, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(c.at.String(), "m=") {
+		t.Fatalf("метка кэша с монотонным показанием: %s", c.at)
 	}
 }
 
@@ -121,12 +168,52 @@ func TestSentCacheNotStored(t *testing.T) {
 			var c sentCache
 			var calls atomic.Int32
 			for range 2 {
-				_, _ = c.load(cacheNow, tc.key, tc.fill(&calls))
+				_, _ = c.load(at(cacheNow), tc.key, tc.fill(&calls))
 			}
 			if calls.Load() != 2 {
 				t.Fatalf("запусков: %d, want 2", calls.Load())
 			}
 		})
+	}
+}
+
+// Относительный REDDY_SKIP — от каталога запроса, как у самого reddy; базы
+// разных HOME с одинаковыми метками — разные ключи (сценарий 5)
+func TestReddySentKeyPaths(t *testing.T) {
+	stamp := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
+	newHome := func() string {
+		home := t.TempDir()
+		db := filepath.Join(home, ".local", "share", "reddy", "reddy.db")
+		if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(db, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(db, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		return home
+	}
+	keyOf := func(home, dir, skip string) sentKey {
+		t.Helper()
+		r := hookctx.New(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, []string{"HOME=" + home, "REDDY_SKIP=" + skip}, dir, 1, 1)
+		k, err := reddySentKey(r, "/bin/reddy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	home, dir := newHome(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "skip"), []byte("chat"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if k := keyOf(home, dir, "skip"); !k.skip.exists {
+		t.Errorf("относительный REDDY_SKIP снят не из каталога запроса: %+v", k)
+	}
+	absent := filepath.Join(dir, "absent")
+	if keyOf(home, dir, absent) == keyOf(newHome(), dir, absent) {
+		t.Error("разные базы с одинаковыми метками дали один ключ")
 	}
 }
 

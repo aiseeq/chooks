@@ -103,9 +103,10 @@ var agentReaders = []string{
 
 // agentSafeCommands — читатели, проверки и команды, которые создают каталог
 // или удаляют файл: содержимого определения агента по названному пути они не
-// задают (пишущие и запускающие опции отсекает readerOptionWrites)
+// задают (пишущие и запускающие опции отсекает readerOptionWrites, у sed —
+// sedPrints)
 var agentSafeCommands = append(slices.Clone(agentReaders),
-	"rg", "file", "tree", "less", "more", "test", "[", "mkdir", "rm", "rmdir", "touch")
+	"rg", "sed", "file", "tree", "less", "more", "test", "[", "mkdir", "rm", "rmdir", "touch")
 
 var agentReaderGitSubcommands = []string{"diff", "log", "show", "status", "ls-files", "blame"}
 
@@ -431,8 +432,47 @@ func readsOnly(call *syntax.CallExpr, commands, gitSubcommands []string) bool {
 	} else if !slices.Contains(commands, name) {
 		return false
 	}
+	if name == "sed" {
+		return sedPrints(call.Args)
+	}
 	for _, arg := range args {
 		if readerOptionWrites(name, wordOwnText(arg)) {
+			return false
+		}
+	}
+	return true
+}
+
+// sedPrintScript — скрипт sed, который печатает строку или диапазон строк
+var sedPrintScript = regexp.MustCompile(`^\d+(?:,\d+)?p$`)
+
+// sedFileWord — начало слова-файла: не опция и не тильда (HOME=-i)
+var sedFileWord = regexp.MustCompile(`^[A-Za-z0-9_./]`)
+
+// sedPrints — вызов ровно `sed -n N,Mp файлы…`, каждое слово, включая имя,
+// bash передаёт как есть (literalWord): только печать строк. Имя sed сверил
+// вызывающий
+func sedPrints(words []*syntax.Word) bool {
+	if len(words) < 3 {
+		return false
+	}
+	for i, word := range words {
+		value, literal := literalValue(word)
+		if !literal || !literalWord(word) {
+			return false
+		}
+		known := false
+		switch i {
+		case 0:
+			known = true
+		case 1:
+			known = value == "-n"
+		case 2:
+			known = sedPrintScript.MatchString(value)
+		default:
+			known = sedFileWord.MatchString(value)
+		}
+		if !known {
 			return false
 		}
 	}

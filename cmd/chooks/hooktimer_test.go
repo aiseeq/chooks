@@ -174,7 +174,7 @@ func TestAwaitSkillCheckAbandonsAtHardDeadlineWithSubstage(t *testing.T) {
 	awaitSkillCheck(context.Background(), timer, logger, eventPostToolBatch, input, func() {
 		timer.setSubstage("notices")
 		<-finished
-	}, nil)
+	}, newSkillHandoff())
 	defer close(finished)
 	if time.Since(started) > 700*time.Millisecond {
 		t.Fatalf("хук ждал Check после жёсткого срока: %s", time.Since(started))
@@ -203,65 +203,64 @@ func recvWithin[T any](t *testing.T, ch <-chan T, what string) T {
 	return zero
 }
 
-func TestAwaitSkillCheckAbandonsBeforeNoticeClaim(t *testing.T) {
+func TestAwaitSkillCheckAbandonsBeforeOffer(t *testing.T) {
 	timer, _, logger := newTestTimer(t, hookUserPromptSubmit, upsSettings)
 	timer.start = time.Now().Add(-skillHardBudget + 40*time.Millisecond)
 	timer.now = func() time.Time { return timer.deadline(optionalBudget).Add(-time.Millisecond) }
-	handoff := &skillNoticeHandoff{}
-	entered := make(chan struct{})
+	handoff := newSkillHandoff()
 	release := make(chan struct{})
+	defer close(release)
 	result := make(chan bool, 1)
 	go func() {
 		result <- awaitSkillCheck(context.Background(), timer, logger, eventUserPromptSubmit,
-			&core.ToolInput{SessionID: "session-1"}, func() {
-				close(entered)
-				<-release
-			}, handoff.abandon)
+			&core.ToolInput{SessionID: "session-1"}, func() { <-release }, handoff)
 	}()
-	recvWithin(t, entered, "Check не начался")
-	if got := recvWithin(t, result, "awaitSkillCheck не вернулся"); got {
-		t.Fatal("awaitSkillCheck returned true before Check claimed the notice")
+	if recvWithin(t, result, "awaitSkillCheck не вернулся") {
+		t.Fatal("awaitSkillCheck returned true before Check offered the result")
 	}
-	close(release)
-	if handoff.claim() {
-		t.Fatal("Check claimed a notice after the hook abandoned it")
+	if handoff.offer(skillreload.Result{}) {
+		t.Fatal("Check offered a result after the hook abandoned it")
 	}
 }
 
-func TestAwaitSkillCheckWaitsAfterNoticeClaim(t *testing.T) {
-	timer, _, logger := newTestTimer(t, hookUserPromptSubmit, upsSettings)
-	timer.start = time.Now().Add(-skillHardBudget + 40*time.Millisecond)
-	timer.now = func() time.Time { return timer.deadline(optionalBudget).Add(-time.Millisecond) }
-	handoff := &skillNoticeHandoff{}
-	claimed := make(chan bool, 1)
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	abandonAttempted := make(chan struct{})
-	result := make(chan bool, 1)
-	go func() {
-		result <- awaitSkillCheck(context.Background(), timer, logger, eventUserPromptSubmit,
-			&core.ToolInput{SessionID: "session-1"}, func() {
-				claimed <- handoff.claim()
-				close(entered)
-				<-release
-			}, func() bool {
-				defer close(abandonAttempted)
-				return handoff.abandon()
-			})
-	}()
-	if !recvWithin(t, claimed, "Check не забрал итог") {
-		t.Fatal("Check failed to claim the notice")
+// Запись состояния идёт после итога: демон её не ждёт, CLI ждёт до срока и
+// всё равно выводит готовый итог
+func TestAwaitSkillCheckDoesNotWaitForSave(t *testing.T) {
+	daemon := context.WithValue(context.Background(), daemonCallKey{}, &daemonCall{})
+	for _, c := range []struct {
+		name  string
+		ctx   context.Context
+		waits bool
+	}{{"daemon", daemon, false}, {"cli", context.Background(), true}} {
+		t.Run(c.name, func(t *testing.T) {
+			timer, _, logger := newTestTimer(t, hookUserPromptSubmit, upsSettings)
+			timer.start, timer.now = time.Now().Add(-time.Second), time.Now
+			handoff := newSkillHandoff()
+			release := make(chan struct{})
+			defer close(release)
+			started := time.Now()
+			ok := awaitSkillCheck(c.ctx, timer, logger, eventUserPromptSubmit, &core.ToolInput{SessionID: "session-1"}, func() {
+				handoff.offer(skillreload.Result{NewLoads: 7})
+				<-release // запись стоит
+			}, handoff)
+			waited := time.Since(started)
+			if result, err := handoff.taken(); !ok || err != nil || result.NewLoads != 7 {
+				t.Fatalf("итог потерян: ok=%v %+v %v", ok, result, err)
+			}
+			if got := waited > time.Second; got != c.waits {
+				t.Fatalf("ждал %s, ждать запись: %v", waited, c.waits)
+			}
+		})
 	}
-	recvWithin(t, entered, "Check не начался")
-	recvWithin(t, abandonAttempted, "хук не отметил уход по сроку")
-	select {
-	case got := <-result:
-		t.Fatalf("awaitSkillCheck returned before Check completed: %t", got)
-	default:
-	}
-	close(release)
-	if got := recvWithin(t, result, "awaitSkillCheck не вернулся"); !got {
-		t.Fatal("awaitSkillCheck did not return the claimed result")
+}
+
+func TestSkillHandoffReturnsWarningsAfterOffer(t *testing.T) {
+	handoff := newSkillHandoff()
+	early, late := errors.New("early"), errors.New("save failed")
+	handoff.offer(skillreload.Result{Warnings: []error{early}})
+	got := handoff.finish(skillreload.Result{Warnings: []error{early, late}}, nil)
+	if len(got) != 1 || !errors.Is(got[0], late) {
+		t.Fatalf("предупреждения после итога = %v", got)
 	}
 }
 
@@ -317,7 +316,7 @@ func TestAwaitSlowSkillCheckerReturnsBeforeHardDeadline(t *testing.T) {
 	awaitSkillCheck(context.Background(), timer, logger, eventUserPromptSubmit, input, func() {
 		defer close(checkDone)
 		_, _ = checker.Check(skillreload.Event{SessionID: input.SessionID, TranscriptPath: transcript})
-	}, nil)
+	}, newSkillHandoff())
 	<-entered
 	// Check остаётся в lock callback после жёсткого срока; освобождаем его
 	// только после того, как awaitSkillCheck уже вернул управление.
@@ -336,7 +335,7 @@ func TestAwaitSkillCheckSkipsWhenOptionalBudgetSpent(t *testing.T) {
 	timer.start = time.Now().Add(-2100 * time.Millisecond)
 	timer.now = time.Now
 	called := false
-	awaitSkillCheck(context.Background(), timer, logger, eventUserPromptSubmit, &core.ToolInput{SessionID: "s1"}, func() { called = true }, nil)
+	awaitSkillCheck(context.Background(), timer, logger, eventUserPromptSubmit, &core.ToolInput{SessionID: "s1"}, func() { called = true }, newSkillHandoff())
 	if called {
 		t.Fatal("Check запущен после срока optionalBudget")
 	}
@@ -556,7 +555,7 @@ func TestAwaitSkillCheckLogsThreadWaitOfSlowCheck(t *testing.T) {
 		timer.setSubstage("save")
 		// Блокирующее чтение из pipe держит поток в ядре, как WriteAt на диске
 		_, _ = syscall.Read(int(reader.Fd()), make([]byte, 1))
-	}, nil) {
+	}, newSkillHandoff()) {
 		t.Fatal("Check закончился до жёсткого срока, а awaitSkillCheck вернул false")
 	}
 	// Строку пишет таймер в своей горутине: читать под mutex логгера

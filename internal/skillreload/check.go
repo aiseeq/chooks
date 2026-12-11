@@ -54,9 +54,10 @@ type Checker struct {
 	Location *time.Location
 	// Substage сообщает текущую подстадию для журнала таймаутов хука.
 	Substage func(string)
-	// ClaimNotice атомарно забирает сохранённое непустое напоминание для выдачи.
-	// false означает, что вызывающий уже отказался ждать итог.
-	ClaimNotice func() bool
+	// Ready отдаёт готовый итог до записи состояния: запись на btrfs стоит до
+	// секунд, и ждать её вызывающему незачем. false — вызывающий уже отказался
+	// от итога, и напоминание придёт следующим событием
+	Ready func(Result) bool
 	// StartCleanup запускает суточную чистку вне процесса хука.
 	// nil добавляет предупреждение: внутренний пакет не запускает процессы.
 	StartCleanup func(stateDir, textsDir string, now time.Time) error
@@ -141,14 +142,14 @@ func (c Checker) Check(event Event) (Result, error) {
 	return c.finishCheck(ctx, locked, state, t, result)
 }
 
-// finishCheck выдаёт напоминания и сохраняет состояние. Если хук уже ушёл,
-// возвращает состояние к снимку до выдачи, чтобы напоминание пришло снова.
+// finishCheck отдаёт напоминания и сохраняет состояние. Если хук уже ушёл,
+// сохраняет снимок до выдачи, чтобы напоминание пришло снова.
 func (c Checker) finishCheck(ctx context.Context, locked *lockedState, state *sessionState, t tracker, result Result) (Result, error) {
 	// Недочитанный транскрипт может ниже держать новый вызов того же скилла
 	// или заметку Claude Code: выдача по старому месту была бы ложной.
 	var beforeNotices []byte
 	if !result.Pending {
-		if c.ClaimNotice != nil {
+		if c.Ready != nil {
 			var err error
 			beforeNotices, err = json.Marshal(state)
 			if err != nil {
@@ -166,12 +167,7 @@ func (c Checker) finishCheck(ctx context.Context, locked *lockedState, state *se
 	if len(result.Notices) > 0 && c.expired(ctx) {
 		return Result{}, ErrNoTime
 	}
-	c.substage("save")
-	if err := locked.save(); err != nil {
-		// Без записи та же правка придёт ещё раз — лишнее лучше
-		// пропущенного, поэтому итог отдаётся
-		result.Warnings = append(result.Warnings, err)
-	} else if len(result.Notices) > 0 && c.ClaimNotice != nil && !c.ClaimNotice() {
+	if c.Ready != nil && !c.Ready(result) && len(result.Notices) > 0 {
 		// Декодируем в чистую структуру: Unmarshal поверх заполненных карт
 		// оставил бы ключи и поля, появившиеся при вычислении напоминания.
 		var restored sessionState
@@ -179,10 +175,13 @@ func (c Checker) finishCheck(ctx context.Context, locked *lockedState, state *se
 			return Result{}, fmt.Errorf("не удалось восстановить состояние после брошенной выдачи: %w", err)
 		}
 		*state = restored
-		if err := locked.save(); err != nil {
-			return Result{}, fmt.Errorf("не удалось сохранить откат брошенного напоминания: %w", err)
-		}
-		return Result{}, nil
+		result.Notices = nil
+	}
+	c.substage("save")
+	if err := locked.save(); err != nil {
+		// Без записи та же правка придёт ещё раз — лишнее лучше
+		// пропущенного, поэтому итог отдаётся
+		result.Warnings = append(result.Warnings, err)
 	}
 	return result, nil
 }

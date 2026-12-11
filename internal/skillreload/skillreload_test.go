@@ -244,7 +244,7 @@ func TestCheckAbandonedDuringSaveRedeliversNotice(t *testing.T) {
 	}
 
 	first := f.checker
-	first.ClaimNotice = func() bool { return false } // хук уже бросил ожидание на save
+	first.Ready = func(Result) bool { return false } // хук уже бросил ожидание
 	result, err := first.Check(Event{SessionID: "sess-1", TranscriptPath: f.transcript})
 	if err != nil || len(result.Notices) != 0 {
 		t.Fatalf("abandoned check result = %+v, %v", result, err)
@@ -277,10 +277,37 @@ func TestCheckClaimedNoticeDeliveredOnce(t *testing.T) {
 	f.writeSkill("# Rules\nVersion two.", base.Add(10*time.Minute))
 
 	checker := f.checker
-	checker.ClaimNotice = func() bool { return true }
+	stateName, err := stateFileName("sess-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(f.checker.StateDir, stateName)
+	readState := func() string {
+		t.Helper()
+		data, err := os.ReadFile(statePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	before := readState()
+	var ready Result
+	checker.Ready = func(result Result) bool {
+		ready = result
+		if readState() != before {
+			t.Error("состояние записано до выдачи итога: хук ждёт диск")
+		}
+		return true
+	}
 	result, err := checker.Check(Event{SessionID: "sess-1", TranscriptPath: f.transcript})
 	if err != nil || len(result.Notices) != 1 {
 		t.Fatalf("claimed check result = %+v, %v", result, err)
+	}
+	if len(ready.Notices) != 1 {
+		t.Fatalf("итог до записи без напоминания: %+v", ready)
+	}
+	if readState() == before {
+		t.Fatal("состояние после выдачи не записано")
 	}
 	if got := f.check(Event{}); len(got) != 0 {
 		t.Fatalf("claimed notice repeated: %+v", got)

@@ -70,23 +70,28 @@ func remindStaleSkills(ctx context.Context, eventName string, input *core.ToolIn
 	startCleanup := func(stateDir, textsDir string, now time.Time) error {
 		return selflaunch.StartSkillReloadCleanup(stateDir, textsDir, config.Logger.LogFile, now)
 	}
-	handoff := &skillNoticeHandoff{}
-	checker := skillreload.Checker{Context: ctx, StateDir: stateDir, Abs: request.Abs, Location: request.Location(), ScanBudget: skillScanBudget, Deadline: deadline, Substage: timer.setSubstage, StartCleanup: startCleanup, ClaimNotice: handoff.claim}
-	var result skillreload.Result
+	handoff := newSkillHandoff()
+	checker := skillreload.Checker{Context: ctx, StateDir: stateDir, Abs: request.Abs, Location: request.Location(), ScanBudget: skillScanBudget, Deadline: deadline, Substage: timer.setSubstage, StartCleanup: startCleanup, Ready: handoff.offer}
 	if awaitSkillCheck(ctx, timer, logger, eventName, input, func() {
-		result, err = checker.Check(skillreload.Event{
+		result, err := checker.Check(skillreload.Event{
 			SessionID: input.SessionID, AgentID: input.AgentID, AgentType: input.AgentType, TranscriptPath: input.TranscriptPath,
 		})
-	}, handoff.abandon) {
+		for _, warning := range handoff.finish(result, err) {
+			logger.Warn("skill reload check degraded", "hook", eventName, "session", input.SessionID, "agent", input.AgentID, "error", warning)
+		}
+	}, handoff) {
+		result, err := handoff.taken()
 		finishSkillCheck(eventName, input, logger, result, err, request.Stdout, request.Location())
 	}
 }
 
-// awaitSkillCheck ограничивает ожидание Check абсолютным сроком от старта
-// процесса. Ушедшая горутина может закончить начатую запись, но хук её не ждёт.
+// awaitSkillCheck ждёт итог Check не дольше срока от старта процесса; true —
+// итог в handoff. Запись состояния идёт после итога: в демоне её заканчивает
+// горутина, и хук её не ждёт (запись на btrfs стоит до секунд), а CLI ждёт её
+// до того же срока — его процесс после вывода кончается.
 // Паника в Check — паника запроса, пока его ждут, и строка в лог демона после
 // (goRequest): процесс демона она не роняет (ревью 2б-1, п. 5)
-func awaitSkillCheck(ctx context.Context, timer *hookTimer, logger core.Logger, eventName string, input *core.ToolInput, check func(), abandon func() bool) bool {
+func awaitSkillCheck(ctx context.Context, timer *hookTimer, logger core.Logger, eventName string, input *core.ToolInput, check func(), handoff *skillHandoff) bool {
 	if !timer.now().Before(timer.deadline(optionalBudget)) {
 		logger.Warn("skill reload skipped: hook budget spent", "hook", eventName, "session", input.SessionID, "agent", input.AgentID)
 		return false
@@ -103,26 +108,27 @@ func awaitSkillCheck(ctx context.Context, timer *hookTimer, logger core.Logger, 
 		}
 	})
 	defer slow.Stop()
-	wait := time.Until(timer.deadline(skillHardBudget))
-	if wait <= 0 {
-		if leaveSkillCheck(task, timer, abandon) {
-			return true
-		}
-		warnSkillAbandoned(timer, logger, eventName, input, probe)
-		return false
+	var ready <-chan struct{}
+	if _, daemon := ctx.Value(daemonCallKey{}).(*daemonCall); daemon {
+		ready = handoff.ready
 	}
 	select {
 	case <-task.done:
 		task.wait()
-		timer.setSubstage("")
-		return true
-	case <-time.After(wait):
-		if leaveSkillCheck(task, timer, abandon) {
-			return true
+	case <-ready:
+		task.leave()
+	case <-time.After(time.Until(timer.deadline(skillHardBudget))):
+		// Отказ отмечается до leave: после leave паника Check ушла бы в лог
+		// демона, а готовый итог хук ещё выводит
+		abandoned := handoff.abandon()
+		task.leave()
+		if abandoned {
+			warnSkillAbandoned(timer, logger, eventName, input, probe)
+			return false
 		}
-		warnSkillAbandoned(timer, logger, eventName, input, probe)
-		return false
 	}
+	timer.setSubstage("")
+	return true
 }
 
 // skillProbeAfter — когда проверка скиллов считается долгой и снимается
@@ -130,46 +136,63 @@ func awaitSkillCheck(ctx context.Context, timer *hookTimer, logger core.Logger, 
 // транскрипта ограничен skillScanBudget
 const skillProbeAfter = 1200 * time.Millisecond
 
-// leaveSkillCheck отпускает ожидание по сроку. true — Check уже забрал
-// напоминание: хук дожидается его возврата (он сразу за записью) и выводит
-// итог. Отказ отмечается до leave: после leave паника Check ушла бы в лог
-// демона, а забранный итог хук ещё ждёт
-func leaveSkillCheck(task *requestTask, timer *hookTimer, abandon func() bool) bool {
-	if abandon != nil && !abandon() {
-		task.wait()
-		timer.setSubstage("")
-		return true
-	}
-	task.leave()
-	return false
-}
-
-// skillNoticeHandoff согласует Check и срок хука: кто первым под mutex
-// забирает напоминание или отмечает отказ, тот определяет итог.
-type skillNoticeHandoff struct {
+// skillHandoff передаёт хуку итог Check. Кто первым под mutex отдал итог или
+// отметил отказ, тот определяет исход: брошенное напоминание Check не помечает
+// выданным.
+type skillHandoff struct {
+	ready     chan struct{} // закрыт, когда итог отдан
 	mu        sync.Mutex
-	claimed   bool
+	offered   bool
 	abandoned bool
+	result    skillreload.Result
+	err       error
 }
 
-func (h *skillNoticeHandoff) claim() bool {
+func newSkillHandoff() *skillHandoff {
+	return &skillHandoff{ready: make(chan struct{})}
+}
+
+// offer отдаёт итог до записи состояния; false — хук уже ушёл
+func (h *skillHandoff) offer(result skillreload.Result) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.put(result, nil)
+}
+
+// put — под mu
+func (h *skillHandoff) put(result skillreload.Result, err error) bool {
 	if h.abandoned {
 		return false
 	}
-	h.claimed = true
+	h.offered, h.result, h.err = true, result, err
+	close(h.ready)
 	return true
 }
 
-func (h *skillNoticeHandoff) abandon() bool {
+// finish принимает возврат Check: итог, если его ещё не отдали, а от уже
+// отданного — предупреждения, появившиеся после (сбой записи)
+func (h *skillHandoff) finish(result skillreload.Result, err error) []error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.claimed {
-		return false
+	if h.offered {
+		return result.Warnings[len(h.result.Warnings):]
 	}
-	h.abandoned = true
-	return true
+	h.put(result, err)
+	return nil
+}
+
+func (h *skillHandoff) taken() (skillreload.Result, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.result, h.err
+}
+
+// abandon — хук ушёл по сроку; false — итог уже отдан
+func (h *skillHandoff) abandon() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.abandoned = !h.offered
+	return h.abandoned
 }
 
 func warnSkillAbandoned(timer *hookTimer, logger core.Logger, eventName string, input *core.ToolInput, probe *threadProbe) {

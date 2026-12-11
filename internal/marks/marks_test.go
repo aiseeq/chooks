@@ -10,7 +10,7 @@ func TestMarksForms(t *testing.T) {
 	cases := []struct {
 		text, mark, class, at string
 	}{
-		{"✅ Готово, на 9:05.", "на 9:05", ClassStatus, "09:05"},
+		{"✅ Готово, на 09:05.", "на 09:05", ClassStatus, "09:05"},
 		{"✅ Готово (12:00 CET)", "12:00 CET", ClassStatus, "12:00"},
 		{"По date сейчас 12:49 CET", "12:49 CET", ClassText, "12:49"},
 		{"⏳ замер поставлен на 11:47", "на 11:47", ClassPlan, "11:47"},

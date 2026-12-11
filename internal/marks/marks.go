@@ -38,10 +38,11 @@ func (m Mark) Checked() bool { return m.Class == ClassStatus || m.Class == Class
 
 const notLetter = `(?:^|[^\p{L}\p{N}_])`
 
-// markRE: «на 9:05», «на 09:05 CET», «На 08.12 13:00», «проверил в 12:59».
+// markRE: «на 09:05», «на 09:05 CET», «На 08.12 13:00», «проверил в 12:59».
+// Час — две цифры, как у date: «на 3:37» — игровое время партии sc2go.
 // Группы: 1 — предлог, 2–3 — день и месяц, 4–6 — часы, минуты, секунды, 7 — пояс
 // (имя или «+02:00»; «-13:00» — конец интервала «на 12:05-13:00», не пояс)
-var markRE = regexp.MustCompile(`(?i)` + notLetter + `((?:(?:на|в)\s+)|\s*)(?:(\d{1,2})\.(\d{2})(?:\.\d{2,4})?\s+(?:в\s+)?)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*((?:CET|CEST|UTC|GMT|MSK)\b|\+\d{2}:?\d{2}\b))?`)
+var markRE = regexp.MustCompile(`(?i)` + notLetter + `((?:(?:на|в)\s+)|\s*)(?:(\d{1,2})\.(\d{2})(?:\.\d{2,4})?\s+(?:в\s+)?)?(\d{2}):(\d{2})(?::(\d{2}))?(?:\s*((?:CET|CEST|UTC|GMT|MSK)\b|\+\d{2}:?\d{2}\b))?`)
 
 var bareMarkContextRE = regexp.MustCompile(`(?i)по\s+date\s+сейчас\s*$`)
 

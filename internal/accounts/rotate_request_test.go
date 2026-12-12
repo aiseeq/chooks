@@ -42,7 +42,8 @@ func TestMaybeRotateRequestEnvDir(t *testing.T) {
 	}
 	env := []string{"CHOOKS_PROBE=request", "PATH=/usr/bin:/bin", "HOME=" + root}
 	req := hookctx.New(nil, nil, nil, env, cwd, 7, 6)
-	why, err := MaybeRotate(paths, &Store{}, nil, now, "/bin/sh", req, script)
+	unit := (&Store{}).PlanUnitForHome(now, req.Path(hookctx.EnvHome))
+	why, err := MaybeRotate(paths, &Store{}, nil, now, unit, "/bin/sh", req, script)
 	if err != nil || why == "" {
 		t.Fatalf("rotation not started: why=%q err=%v", why, err)
 	}
@@ -98,7 +99,8 @@ func TestMaybeRotateDeletedCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := hookctx.New(nil, nil, nil, []string{"PATH=/usr/bin:/bin", "HOME=" + root}, cwd, 7, 6)
-	if why, err := MaybeRotate(paths, &Store{}, nil, now, "/bin/sh", req, script); err != nil || why == "" {
+	unit := (&Store{}).PlanUnitForHome(now, req.Path(hookctx.EnvHome))
+	if why, err := MaybeRotate(paths, &Store{}, nil, now, unit, "/bin/sh", req, script); err != nil || why == "" {
 		t.Fatalf("rotation not started from a deleted cwd: why=%q err=%v", why, err)
 	}
 }

@@ -107,6 +107,27 @@ func readRecentSteps(path string, now time.Time) ([]limitStep, error) {
 			return nil, fmt.Errorf("cannot read the limits history: %w", io.EOF)
 		}
 	}
+	start := recentStart(data, now)
+	// Оставшаяся часть читается прежним путём: те же строки, ошибки и номера
+	// строк хвоста, что у полного чтения
+	var steps []limitStep
+	scanner := bufio.NewScanner(bytes.NewReader(data[start:]))
+	for line := bytes.Count(data[:start], []byte{'\n'}) + 1; scanner.Scan(); line++ {
+		var step limitStep
+		if err := json.Unmarshal(scanner.Bytes(), &step); err != nil {
+			return nil, fmt.Errorf("limits history %s tail line %d: %w", path, line, err)
+		}
+		steps = append(steps, step)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("cannot read the limits history: %w", err)
+	}
+	return steps, nil
+}
+
+// recentStart — начало строки хвоста data, с которой темпу пула на момент now
+// хватает записей
+func recentStart(data []byte, now time.Time) int {
 	// poolRate берёт из записей старше окна начало окна (первая запись журнала)
 	// и базу каждой недели окна (её поздняя по At запись до окна). Записи идут
 	// почти по времени (historyDisorder), поэтому чтение с конца
@@ -152,21 +173,7 @@ func readRecentSteps(path string, now time.Time) ([]limitStep, error) {
 		}
 		end = lineStart - 1
 	}
-	// Оставшаяся часть читается прежним путём: те же строки, ошибки и номера
-	// строк хвоста, что у полного чтения
-	var steps []limitStep
-	scanner := bufio.NewScanner(bytes.NewReader(data[start:]))
-	for line := bytes.Count(data[:start], []byte{'\n'}) + 1; scanner.Scan(); line++ {
-		var step limitStep
-		if err := json.Unmarshal(scanner.Bytes(), &step); err != nil {
-			return nil, fmt.Errorf("limits history %s tail line %d: %w", path, line, err)
-		}
-		steps = append(steps, step)
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("cannot read the limits history: %w", err)
-	}
-	return steps, nil
+	return start
 }
 
 // PoolForecast — прогноз пула по снимку и журналу шагов на диске

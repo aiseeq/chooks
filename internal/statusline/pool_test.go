@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -138,14 +137,9 @@ func TestReadRecentStepsMatchesFullReadSemantics(t *testing.T) {
 // readRecentStepsFull reproduces the former forward scanner for semantic
 // comparisons in tests.
 func readRecentStepsFull(path string) ([]limitStep, error) {
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	var steps []limitStep

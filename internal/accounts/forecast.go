@@ -135,24 +135,14 @@ func (s *Store) simulate(usage map[string]Usage, rate float64, now time.Time, co
 		}
 	}
 	var run poolRun
+	// Без collect треков нет: поиск в пустой карте даёт nil
 	var tracks map[string]*Track
 	if collect {
-		tracks = make(map[string]*Track, len(s.Accounts))
-		for i := range s.Accounts {
-			a := &s.Accounts[i]
-			tr := &Track{Email: a.Email, Points: []Point{{At: now, Used: weeks[a.Email].Used}}}
-			if w, ok := weeks[a.Email]; ok {
-				tr.Resets = append(tr.Resets, w.ResetsAt)
-			}
-			tracks[a.Email] = tr
-		}
+		tracks = s.startTracks(weeks, now)
 	}
 	mark := func(email string, at time.Time, used float64) {
-		if collect {
-			tr := tracks[email]
-			if tr != nil {
-				tr.Points = append(tr.Points, Point{At: at, Used: used})
-			}
+		if tr := tracks[email]; tr != nil {
+			tr.Points = append(tr.Points, Point{At: at, Used: used})
 		}
 	}
 	spender := ""
@@ -195,11 +185,8 @@ func (s *Store) simulate(usage map[string]Usage, rate float64, now time.Time, co
 		w, ok := weeks[a.Email]
 		if !ok {
 			w = Window{ResetsAt: t.Add(weekWindow)}
-			if collect {
-				tr := tracks[a.Email]
-				if tr != nil {
-					tr.Resets = append(tr.Resets, w.ResetsAt)
-				}
+			if tr := tracks[a.Email]; tr != nil {
+				tr.Resets = append(tr.Resets, w.ResetsAt)
 			}
 		}
 		if spender != a.Email {
@@ -215,15 +202,27 @@ func (s *Store) simulate(usage map[string]Usage, rate float64, now time.Time, co
 			run.plan = extend(run.plan, a.Email, t)
 		}
 	}
-	if collect {
-		for i := range s.Accounts {
-			if tr := tracks[s.Accounts[i].Email]; tr != nil {
-				tr.Points = append(tr.Points, Point{At: end, Used: weeks[tr.Email].Used})
-				run.tracks = append(run.tracks, *tr)
-			}
+	for i := range s.Accounts {
+		if tr := tracks[s.Accounts[i].Email]; tr != nil {
+			tr.Points = append(tr.Points, Point{At: end, Used: weeks[tr.Email].Used})
+			run.tracks = append(run.tracks, *tr)
 		}
 	}
 	return run
+}
+
+// startTracks — треки учёток с начальной точкой и сбросом текущей недели
+func (s *Store) startTracks(weeks map[string]Window, now time.Time) map[string]*Track {
+	tracks := make(map[string]*Track, len(s.Accounts))
+	for i := range s.Accounts {
+		a := &s.Accounts[i]
+		tr := &Track{Email: a.Email, Points: []Point{{At: now, Used: weeks[a.Email].Used}}}
+		if w, ok := weeks[a.Email]; ok {
+			tr.Resets = append(tr.Resets, w.ResetsAt)
+		}
+		tracks[a.Email] = tr
+	}
+	return tracks
 }
 
 // nextReset — ближайший сброс недели среди учёток

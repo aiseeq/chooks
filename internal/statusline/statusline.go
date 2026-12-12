@@ -641,7 +641,7 @@ var rotateArgs = []string{"account", "rotate"}
 
 // startRotation запускает фоновую ротацию; тесты подменяют его, чтобы не
 // запускать свой бинарь
-var startRotation = accounts.MaybeRotateWithUnit
+var startRotation = accounts.MaybeRotate
 
 // rotate запускает фоновую ротацию учёток, если ей есть работа. Снимок из
 // отрисовки, а без замера недели — с диска

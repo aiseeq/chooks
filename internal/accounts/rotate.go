@@ -628,14 +628,9 @@ func Forget(p Paths, name string) (string, error) {
 // MaybeRotate решает по снимку, есть ли ротации работа, и запускает её
 // фоновым процессом. Строка статуса не ждёт ни сети, ни блокировок Claude
 // Code, а прерванная таймаутом строки статуса ротация потеряла бы токен.
-// executable — свой бинарь, args — подкоманда ротации
-func MaybeRotate(p Paths, s *Store, usage map[string]Usage, now time.Time, executable string, request hookctx.Context, args ...string) (string, error) {
-	unit := s.PlanUnitForHome(now, request.Path(hookctx.EnvHome))
-	return MaybeRotateWithUnit(p, s, usage, now, unit, executable, request, args...)
-}
-
-// MaybeRotateWithUnit запускает ротацию с уже вычисленной единицей плана.
-func MaybeRotateWithUnit(p Paths, s *Store, usage map[string]Usage, now time.Time, unit Unit, executable string, request hookctx.Context, args ...string) (string, error) {
+// executable — свой бинарь, args — подкоманда ротации, unit — единица плана
+// учёток, уже посчитанная отрисовкой
+func MaybeRotate(p Paths, s *Store, usage map[string]Usage, now time.Time, unit Unit, executable string, request hookctx.Context, args ...string) (string, error) {
 	why, err := pendingWithUnit(p, s, usage, now, unit)
 	if err != nil || why == "" {
 		return "", err

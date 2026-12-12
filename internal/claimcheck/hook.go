@@ -204,9 +204,7 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 		entry.Prompt = h.Prompt
 	}
 	if event.StopHookActive {
-		entry.Outcome, entry.Answer = OutcomeSecondAnswer, questioncheck.Excerpt(event.LastMessage, answerExcerpt)
-		h.write(entry)
-		return Outcome{Result: OutcomeSecondAnswer}
+		return h.secondAnswer(entry, event.LastMessage, started)
 	}
 	if strings.TrimSpace(event.LastMessage) == "" {
 		return Outcome{Result: OutcomeSkip}
@@ -262,6 +260,29 @@ func (h Hook) stopReasons(ctx context.Context, event StopEvent, entry *Entry, st
 		return []string{StopReason(flagged)}, nil
 	}
 	return nil, nil
+}
+
+// secondAnswer — Stop после возврата Stop-хука в том же ходе (stop_hook_active).
+// Claude Code держит флаг до новой реплики пользователя, и за ним бывает долгое
+// продолжение хода: 11.12 возврат 23:16, отчёт 23:36 с «на 23:40» прошёл без
+// проверки (тикет claim-stop-missed-future-1211). Судья не зовётся, метки
+// проверяются; ответ одной строкой — формат объяснения будущего времени из
+// lateReason, его метки не сверяются, иначе петля
+func (h Hook) secondAnswer(entry Entry, text string, started time.Time) Outcome {
+	entry.Answer = questioncheck.Excerpt(text, answerExcerpt)
+	var late []TimeMark
+	if strings.Contains(strings.TrimSpace(text), "\n") {
+		late = h.lateMarks(text, started)
+	}
+	if len(late) == 0 {
+		entry.Outcome = OutcomeSecondAnswer
+		h.write(entry)
+		return Outcome{Result: OutcomeSecondAnswer}
+	}
+	entry.Outcome, entry.TimeMarks = OutcomeBlock, late
+	reason := lateReason(late, started)
+	h.finish(entry, started)
+	return Outcome{Block: true, Reason: reason, Result: OutcomeBlock}
 }
 
 // lateMarks — метки ответа позже его отправки

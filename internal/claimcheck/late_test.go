@@ -133,3 +133,41 @@ func TestStopLateMarksSentTime(t *testing.T) {
 		t.Fatalf("sent %s, reason %q", sent, got.Reason)
 	}
 }
+
+// Второй ответ (stop_hook_active) после долгого продолжения хода: возврат
+// 23:16 по «на 23:20», 20 мин работы, многострочный отчёт 23:36 с «на 23:40»
+// возвращается по метке; судья не зовётся (тикет claim-stop-missed-future-1211)
+func TestStopHookActiveLateMarkBlocks(t *testing.T) {
+	judge := &stubJudge{answer: answerOf(flagClaim)}
+	h := lateHook(t, judge)
+	event := stopEvent(t)
+	event.StopHookActive = true
+	event.LastMessage = "Отчёт на 13:00:\n\n⏳ прогон идёт"
+	got := h.Stop(context.Background(), event)
+	if !got.Block || got.Result != OutcomeBlock || !strings.Contains(got.Reason, lateText) || strings.Contains(got.Reason, reasonTail) {
+		t.Fatalf("outcome %+v", got)
+	}
+	if judge.calls.Load() != 0 {
+		t.Fatalf("judge called %d times on second answer", judge.calls.Load())
+	}
+	entries := journal(t, h)
+	if !slices.Equal(outcomes(entries), []string{OutcomeBlock}) || timeMarked(entries) != 1 {
+		t.Fatalf("journal %+v", entries)
+	}
+}
+
+// Ответ на возврат одной строкой — формат объяснения будущего времени,
+// который просит текст возврата: метки в нём не проверяются, петли нет
+func TestStopHookActiveOneLineSkipsMarks(t *testing.T) {
+	h := lateHook(t, &stubJudge{answer: answerOf(okClaim)})
+	event := stopEvent(t)
+	event.StopHookActive = true
+	event.LastMessage = "  Это срок таймера на 13:00, а не время проверки.\n"
+	if got := h.Stop(context.Background(), event); got.Block || got.Result != OutcomeSecondAnswer {
+		t.Fatalf("outcome %+v", got)
+	}
+	entries := journal(t, h)
+	if !slices.Equal(outcomes(entries), []string{OutcomeSecondAnswer}) || timeMarked(entries) != 0 {
+		t.Fatalf("journal %+v", entries)
+	}
+}

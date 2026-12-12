@@ -76,6 +76,8 @@ tasks:
     desc: тесты
     usage: <флаги go test, например -run TestX>
     tests: go
+    # heavy: p90 120 с по graft stats (12.12, git-admin перед релизом graft)
+    heavy: true
     run: ['go test -json -timeout 0 {args} ./...']
   test-race:
     desc: тесты с детектором гонок

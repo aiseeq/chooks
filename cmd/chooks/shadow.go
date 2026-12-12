@@ -559,7 +559,7 @@ var shadowNormalizers = []struct {
 		name:   "process_time",
 		reason: "строка «⏱ N ms» pre-tool-use --verbose — замер часов исполнителя (HookResponse.ProcessTime от time.Now в processor)",
 		apply: func(text string, _ [][2]string) string {
-			return processTimeRe.ReplaceAllString(text, "⏱  <ms> ms")
+			return processTimeRe().ReplaceAllString(text, "⏱  <ms> ms")
 		},
 	},
 	{
@@ -574,7 +574,9 @@ var shadowNormalizers = []struct {
 	},
 }
 
-var processTimeRe = regexp.MustCompile(`⏱  [0-9.]+ ms`)
+var processTimeRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`⏱  [0-9.]+ ms`)
+})
 
 func normalizeShadow(text string, roots [][2]string) string {
 	for _, n := range shadowNormalizers {

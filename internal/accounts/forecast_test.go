@@ -51,6 +51,41 @@ func TestForecastPoolNear(t *testing.T) {
 	}
 }
 
+func TestForecastPaceMatchesFullForecast(t *testing.T) {
+	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name  string
+		store *Store
+		usage map[string]Usage
+		rate  float64
+	}{
+		{
+			name:  "over",
+			store: &Store{Active: "a", Accounts: []Account{account("a", 20*day, now), account("b", 20*day, now)}},
+			usage: map[string]Usage{"a@example.com": {Week: Window{Used: 96, ResetsAt: now.Add(4 * day)}}},
+			rate:  3,
+		},
+		{
+			name:  "near",
+			store: &Store{Active: "a", Accounts: []Account{account("a", 20*day, now)}},
+			rate:  0.5,
+		},
+		{
+			name:  "safe",
+			store: &Store{Active: "a", Accounts: []Account{account("a", 20*day, now)}},
+			rate:  0.3,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := tc.store.Forecast(tc.usage, tc.rate, now).Pace
+			if got := tc.store.ForecastPace(tc.usage, tc.rate, now); got != want {
+				t.Fatalf("ForecastPace = %v, full forecast = %v", got, want)
+			}
+		})
+	}
+}
+
 // Разные тарифы помечаются: доли недели Max 5x и 20x несопоставимы
 func TestForecastMixedTiers(t *testing.T) {
 	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)

@@ -1,9 +1,15 @@
 package statusline
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -42,13 +48,115 @@ func TestReadRecentStepsTail(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Repeat(line, historyTail/len(line)+50)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	steps, err := readRecentSteps(path)
+	now := time.Date(2026, 10, 22, 11, 0, 0, 0, time.UTC)
+	steps, err := readRecentSteps(path, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n := len(steps); n == 0 || n > historyTail/len(line) {
 		t.Errorf("шагов в хвосте: %d", n)
 	}
+}
+
+func TestReadRecentStepsStopsAfterWindowBaselines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "limits-history.jsonl")
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	resets := now.Add(100 * time.Hour)
+	var log strings.Builder
+	for i := 100; i > 0; i-- {
+		at := now.Add(-poolRateWindow - time.Duration(i)*time.Hour)
+		fmt.Fprintf(&log, `{"at":%q,"sevenDayResetsAt":%q,"sevenDayUsedPercentage":%d}`+"\n", at.Format(time.RFC3339), resets.Format(time.RFC3339), i)
+	}
+	for i, ago := range []time.Duration{2 * time.Hour, time.Hour} {
+		at := now.Add(-ago)
+		fmt.Fprintf(&log, `{"at":%q,"sevenDayResetsAt":%q,"sevenDayUsedPercentage":%d}`+"\n", at.Format(time.RFC3339), resets.Format(time.RFC3339), 101+i)
+	}
+	// Неделя другой учётки началась в окне: базы у неё нет, чтение её не ждёт
+	fresh := now.Add(-10 * time.Hour)
+	fmt.Fprintf(&log, `{"at":%q,"sevenDayResetsAt":%q,"sevenDayUsedPercentage":1}`+"\n", fresh.Format(time.RFC3339), fresh.Add(weekWindow).Format(time.RFC3339))
+	if err := os.WriteFile(path, []byte(log.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	steps, err := readRecentSteps(path, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Две записи окна, база недели и первая запись старше запаса — на ней чтение остановилось
+	if len(steps) != 5 {
+		t.Fatalf("got %d steps, want three window records, the baseline and the stop record: %#v", len(steps), steps)
+	}
+	if !steps[0].At.Equal(now.Add(-poolRateWindow-2*time.Hour)) || !steps[1].At.Equal(now.Add(-poolRateWindow-time.Hour)) || !steps[2].At.Equal(now.Add(-2*time.Hour)) || !steps[3].At.Equal(now.Add(-time.Hour)) || !steps[4].At.Equal(fresh) {
+		t.Fatalf("unexpected chronological steps and baseline: %#v", steps)
+	}
+}
+
+func TestReadRecentStepsMatchesFullReadSemantics(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	resets := now.Add(100 * time.Hour).Format(time.RFC3339)
+	row := func(at time.Time, used int) string {
+		return fmt.Sprintf(`{"at":%q,"sevenDayResetsAt":%q,"sevenDayUsedPercentage":%d}`, at.Format(time.RFC3339), resets, used)
+	}
+	valid := strings.Join([]string{
+		row(now.Add(-2*time.Hour+time.Minute), 21),
+		row(now.Add(-2*time.Hour), 20),
+		row(now.Add(-time.Hour), 22),
+	}, "\n") // intentionally no final newline
+	path := filepath.Join(t.TempDir(), "limits-history.jsonl")
+	if err := os.WriteFile(path, []byte(valid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, gotErr := readRecentSteps(path, now)
+	want, wantErr := readRecentStepsFull(path)
+	if gotErr != nil || wantErr != nil {
+		t.Fatalf("errors: recent=%v, full=%v", gotErr, wantErr)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("recent steps = %#v, full sorted steps = %#v", got, want)
+	}
+
+	for name, contents := range map[string]string{
+		"malformed row":  strings.Replace(valid, row(now.Add(-time.Hour), 22), "{broken", 1),
+		"blank row":      strings.Replace(valid, row(now.Add(-time.Hour), 22), "", 1),
+		"truncated last": valid + "\n" + `{"at":"2026-12-12T11:00:00Z"`,
+		"final blank":    valid + "\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			stale := row(now.Add(-poolRateWindow-time.Hour-time.Minute), 0) + "\n"
+			if err := os.WriteFile(path, []byte(stale+contents), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, gotErr := readRecentSteps(path, now)
+			_, wantErr := readRecentStepsFull(path)
+			if (gotErr == nil) != (wantErr == nil) || fmt.Sprint(gotErr) != fmt.Sprint(wantErr) {
+				t.Fatalf("errors: recent=%v, full=%v", gotErr, wantErr)
+			}
+		})
+	}
+}
+
+// readRecentStepsFull reproduces the former forward scanner for semantic
+// comparisons in tests.
+func readRecentStepsFull(path string) ([]limitStep, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	var steps []limitStep
+	for line := 1; scanner.Scan(); line++ {
+		var step limitStep
+		if err := json.Unmarshal(scanner.Bytes(), &step); err != nil {
+			return nil, fmt.Errorf("limits history %s tail line %d: %w", path, line, err)
+		}
+		steps = append(steps, step)
+	}
+	return steps, scanner.Err()
 }
 
 // Частичный сброс недели — шаг вниз: расход считается от него, а не от
@@ -82,5 +190,55 @@ func TestPoolTextDry(t *testing.T) {
 	got := poolText(store, f, accounts.Unit{Scale: 2}, now)
 	if want := "Пул учёток: темп 48% в сутки (за 72 ч); пул кончится " + accounts.ShortTimeIn(dry, now.Location()) + ", до сброса work.example 40 ч"; got != want {
 		t.Errorf("строка пула:\n%s\nожидалось\n%s", got, want)
+	}
+}
+
+// Темп пула от чтения с конца совпадает с темпом от полного чтения: база недели
+// и начало окна берутся из записей старше окна, даже когда перед окном перерыв
+// журнала дольше запаса (ноутбук спал) или база у недели одна и старая
+func TestReadRecentStepsPoolRateMatchesFull(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	from := now.Add(-poolRateWindow)
+	weekA := now.Add(100 * time.Hour)
+	weekB := now.Add(30 * time.Hour)
+	row := func(at, resets time.Time, used int) string {
+		return fmt.Sprintf(`{"at":%q,"sevenDayResetsAt":%q,"sevenDayUsedPercentage":%d}`, at.Format(time.RFC3339), resets.Format(time.RFC3339), used)
+	}
+	cases := map[string][]string{
+		"перерыв перед окном": {
+			row(from.Add(-30*time.Hour), weekA, 5),
+			row(from.Add(-5*time.Hour), weekA, 10),
+			row(now.Add(-2*time.Hour), weekA, 20),
+			row(now.Add(-time.Hour), weekA, 22),
+		},
+		"база второй недели старше запаса": {
+			row(from.Add(-20*time.Hour), weekB, 40),
+			row(from.Add(-2*time.Hour), weekA, 9),
+			row(from.Add(-30*time.Minute), weekA, 10),
+			row(from.Add(time.Hour), weekA, 12),
+			row(now.Add(-3*time.Hour), weekB, 45),
+			row(now.Add(-time.Hour), weekA, 15),
+		},
+	}
+	for name, rows := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "limits-history.jsonl")
+			if err := os.WriteFile(path, []byte(strings.Join(rows, "\n")+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readRecentSteps(path, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			full, err := readRecentStepsFull(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotRate, gotSpan, gotErr := poolRate(got, now)
+			wantRate, wantSpan, wantErr := poolRate(full, now)
+			if gotRate != wantRate || gotSpan != wantSpan || !errors.Is(gotErr, wantErr) {
+				t.Fatalf("темп с конца %v за %v (%v), полный %v за %v (%v)", gotRate, gotSpan, gotErr, wantRate, wantSpan, wantErr)
+			}
+		})
 	}
 }

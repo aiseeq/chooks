@@ -2,6 +2,7 @@ package statusline
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,7 +78,7 @@ func poolRate(steps []limitStep, now time.Time) (float64, time.Duration, error) 
 
 // readRecentSteps читает хвост журнала шагов: первая неполная строка
 // хвоста пропускается
-func readRecentSteps(path string) ([]limitStep, error) {
+func readRecentSteps(path string, now time.Time) ([]limitStep, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -90,19 +91,56 @@ func readRecentSteps(path string) ([]limitStep, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot read the limits history: %w", err)
 	}
-	reader := bufio.NewReader(f)
-	if off := info.Size() - historyTail; off > 0 {
-		if _, err := f.Seek(off, io.SeekStart); err != nil {
-			return nil, fmt.Errorf("cannot read the limits history: %w", err)
-		}
-		reader.Reset(f)
-		if _, err := reader.ReadBytes('\n'); err != nil {
-			return nil, fmt.Errorf("cannot read the limits history: %w", err)
+	off := max(info.Size()-historyTail, int64(0))
+	data, err := io.ReadAll(io.NewSectionReader(f, off, info.Size()-off))
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the limits history: %w", err)
+	}
+	if off > 0 {
+		if nl := bytes.IndexByte(data, '\n'); nl >= 0 {
+			data = data[nl+1:]
+		} else {
+			return nil, fmt.Errorf("cannot read the limits history: %w", io.EOF)
 		}
 	}
+	// poolRate берёт из записей старше окна начало окна (первая запись журнала)
+	// и базу каждой недели окна (её последняя запись до окна). Чтение с конца
+	// останавливается на записи старше окна с запасом на перестановку, когда у
+	// всех недель окна, начатых до окна, база уже есть; сама эта запись
+	// остаётся. У недели, начатой в окне, записей до окна нет. Записи идут по
+	// времени: их дописывает mergeLimits под замком с At = now, запас — на
+	// переход часов назад
+	from := now.Add(-poolRateWindow)
+	cutoff := from.Add(-time.Hour)
+	noBase := map[int64]bool{}
+	start, end := 0, len(data)
+	if end > 0 && data[end-1] == '\n' {
+		end--
+	}
+	for end >= 0 {
+		lineStart := bytes.LastIndexByte(data[:end], '\n') + 1
+		start = lineStart
+		var step limitStep
+		if json.Unmarshal(data[lineStart:end], &step) == nil {
+			key := step.ResetsAt.Unix()
+			if !step.At.Before(from) {
+				if step.ResetsAt.Add(-weekWindow).Before(from) {
+					noBase[key] = true
+				}
+			} else {
+				delete(noBase, key)
+				if step.At.Before(cutoff) && len(noBase) == 0 {
+					break
+				}
+			}
+		}
+		end = lineStart - 1
+	}
+	// Оставшаяся часть читается прежним путём: те же строки, ошибки и номера
+	// строк хвоста, что у полного чтения
 	var steps []limitStep
-	scanner := bufio.NewScanner(reader)
-	for line := 1; scanner.Scan(); line++ {
+	scanner := bufio.NewScanner(bytes.NewReader(data[start:]))
+	for line := bytes.Count(data[:start], []byte{'\n'}) + 1; scanner.Scan(); line++ {
 		var step limitStep
 		if err := json.Unmarshal(scanner.Bytes(), &step); err != nil {
 			return nil, fmt.Errorf("limits history %s tail line %d: %w", path, line, err)
@@ -126,7 +164,7 @@ type PoolForecast struct {
 
 // forecastPool считает прогноз пула учёток store по снимку snapshot
 func forecastPool(store *accounts.Store, snapshot *limitsSnapshot, historyPath string, now time.Time) (PoolForecast, error) {
-	steps, err := readRecentSteps(historyPath)
+	steps, err := readRecentSteps(historyPath, now)
 	if err != nil {
 		return PoolForecast{}, err
 	}
@@ -138,6 +176,21 @@ func forecastPool(store *accounts.Store, snapshot *limitsSnapshot, historyPath s
 	f := store.Forecast(usage, rate, now)
 	pastTracks(f.Tracks, usage, steps, now)
 	return PoolForecast{Forecast: f, Pace: f.Pace.String(), RateSpanHours: span.Hours(), HorizonHours: accounts.PoolHorizon.Hours()}, nil
+}
+
+// forecastPoolPace performs only the calculation used by the statusline color.
+// Building account tracks and a rotation plan is needed by the limits report,
+// but neither is displayed in the statusline.
+func forecastPoolPace(store *accounts.Store, snapshot *limitsSnapshot, historyPath string, now time.Time) (accounts.Pace, error) {
+	steps, err := readRecentSteps(historyPath, now)
+	if err != nil {
+		return accounts.PaceSafe, err
+	}
+	rate, _, err := poolRate(steps, now)
+	if err != nil {
+		return accounts.PaceSafe, err
+	}
+	return store.ForecastPace(accountUsage(snapshot, now), rate, now), nil
 }
 
 // poolText — прогноз пула строкой сводки

@@ -92,15 +92,28 @@ type Forecast struct {
 // Forecast прогоняет темп rate вперёд по правилу ротации от расхода usage
 func (s *Store) Forecast(usage map[string]Usage, rate float64, now time.Time) Forecast {
 	f := Forecast{Rate: rate, MixedTiers: s.MixedTiers()}
-	run := s.simulate(usage, rate, now)
+	run := s.simulate(usage, rate, now, true)
 	f.DryAt, f.RefillAt, f.RefillEmail, f.Plan, f.Tracks = run.dryAt, run.refillAt, run.refillEmail, run.plan, run.tracks
 	switch {
 	case !f.DryAt.IsZero():
 		f.Pace = PaceOver
-	case !s.simulate(usage, rate*poolMargin, now).dryAt.IsZero():
+	case !s.simulate(usage, rate*poolMargin, now, true).dryAt.IsZero():
 		f.Pace = PaceNear
 	}
 	return f
+}
+
+// ForecastPace вычисляет только итоговый класс прогноза. Строке статуса не
+// нужны план и графики долей; при пустом пуле достаточно первого шага, чтобы
+// понять, что до сброса лимитов не хватит.
+func (s *Store) ForecastPace(usage map[string]Usage, rate float64, now time.Time) Pace {
+	if !s.simulate(usage, rate, now, false).dryAt.IsZero() {
+		return PaceOver
+	}
+	if !s.simulate(usage, rate*poolMargin, now, false).dryAt.IsZero() {
+		return PaceNear
+	}
+	return PaceSafe
 }
 
 // poolRun — итог одного прогона
@@ -112,7 +125,7 @@ type poolRun struct {
 }
 
 // simulate — один прогон пула шагами poolStep
-func (s *Store) simulate(usage map[string]Usage, rate float64, now time.Time) poolRun {
+func (s *Store) simulate(usage map[string]Usage, rate float64, now time.Time, collect bool) poolRun {
 	// Копия: прогон меняет активную, хранилище — нет
 	sim := &Store{Active: s.Active, Accounts: s.Accounts}
 	weeks := map[string]Window{}
@@ -122,24 +135,32 @@ func (s *Store) simulate(usage map[string]Usage, rate float64, now time.Time) po
 		}
 	}
 	var run poolRun
-	tracks := make(map[string]*Track, len(s.Accounts))
-	for i := range s.Accounts {
-		a := &s.Accounts[i]
-		tr := &Track{Email: a.Email, Points: []Point{{At: now, Used: weeks[a.Email].Used}}}
-		if w, ok := weeks[a.Email]; ok {
-			tr.Resets = append(tr.Resets, w.ResetsAt)
+	var tracks map[string]*Track
+	if collect {
+		tracks = make(map[string]*Track, len(s.Accounts))
+		for i := range s.Accounts {
+			a := &s.Accounts[i]
+			tr := &Track{Email: a.Email, Points: []Point{{At: now, Used: weeks[a.Email].Used}}}
+			if w, ok := weeks[a.Email]; ok {
+				tr.Resets = append(tr.Resets, w.ResetsAt)
+			}
+			tracks[a.Email] = tr
 		}
-		tracks[a.Email] = tr
 	}
 	mark := func(email string, at time.Time, used float64) {
-		if tr := tracks[email]; tr != nil {
-			tr.Points = append(tr.Points, Point{At: at, Used: used})
+		if collect {
+			tr := tracks[email]
+			if tr != nil {
+				tr.Points = append(tr.Points, Point{At: at, Used: used})
+			}
 		}
 	}
 	spender := ""
 	end := now.Add(PoolHorizon)
+	cur := make(map[string]Usage, len(weeks))
+	all := make([]state, 0, len(s.Accounts))
 	for t := now; t.Before(end); t = t.Add(poolStep) {
-		cur := make(map[string]Usage, len(weeks))
+		clear(cur)
 		for email, w := range weeks {
 			if !w.ResetsAt.After(t) {
 				mark(email, w.ResetsAt, w.Used)
@@ -150,7 +171,8 @@ func (s *Store) simulate(usage map[string]Usage, rate float64, now time.Time) po
 			cur[email] = Usage{Email: email, Week: w}
 		}
 		// Вход годен у всех учёток: его продлевает пользователь
-		best, all := pickFrom(sim, statesWith(sim, cur, t, func(*Account) bool { return true }))
+		all = statesWithInto(all, sim, cur, t, func(*Account) bool { return true })
+		best, all := pickFrom(sim, all)
 		if best == nil {
 			if spender != "" {
 				mark(spender, t, weeks[spender].Used)
@@ -158,7 +180,12 @@ func (s *Store) simulate(usage map[string]Usage, rate float64, now time.Time) po
 			}
 			if run.dryAt.IsZero() {
 				run.dryAt = t
-				run.refillAt, run.refillEmail = nextReset(all)
+				if collect {
+					run.refillAt, run.refillEmail = nextReset(all)
+				}
+			}
+			if !collect {
+				return run
 			}
 			run.plan = extend(run.plan, "", t)
 			continue
@@ -168,8 +195,11 @@ func (s *Store) simulate(usage map[string]Usage, rate float64, now time.Time) po
 		w, ok := weeks[a.Email]
 		if !ok {
 			w = Window{ResetsAt: t.Add(weekWindow)}
-			if tr := tracks[a.Email]; tr != nil {
-				tr.Resets = append(tr.Resets, w.ResetsAt)
+			if collect {
+				tr := tracks[a.Email]
+				if tr != nil {
+					tr.Resets = append(tr.Resets, w.ResetsAt)
+				}
 			}
 		}
 		if spender != a.Email {
@@ -181,12 +211,16 @@ func (s *Store) simulate(usage map[string]Usage, rate float64, now time.Time) po
 		}
 		w.Used += rate * poolStep.Hours()
 		weeks[a.Email] = w
-		run.plan = extend(run.plan, a.Email, t)
+		if collect {
+			run.plan = extend(run.plan, a.Email, t)
+		}
 	}
-	for i := range s.Accounts {
-		if tr := tracks[s.Accounts[i].Email]; tr != nil {
-			tr.Points = append(tr.Points, Point{At: end, Used: weeks[tr.Email].Used})
-			run.tracks = append(run.tracks, *tr)
+	if collect {
+		for i := range s.Accounts {
+			if tr := tracks[s.Accounts[i].Email]; tr != nil {
+				tr.Points = append(tr.Points, Point{At: end, Used: weeks[tr.Email].Used})
+				run.tracks = append(run.tracks, *tr)
+			}
 		}
 	}
 	return run

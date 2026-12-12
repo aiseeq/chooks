@@ -32,7 +32,7 @@ func isolateRender(t *testing.T) *[]rotationCall {
 	writeRates(t, "100")
 	var calls []rotationCall
 	saved := startRotation
-	startRotation = func(_ accounts.Paths, s *accounts.Store, usage map[string]accounts.Usage, _ time.Time, _ string, _ hookctx.Context, args ...string) (string, error) {
+	startRotation = func(_ accounts.Paths, s *accounts.Store, usage map[string]accounts.Usage, _ time.Time, _ accounts.Unit, _ string, _ hookctx.Context, args ...string) (string, error) {
 		calls = append(calls, rotationCall{store: s, usage: usage, args: args})
 		return "", nil
 	}

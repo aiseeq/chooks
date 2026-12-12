@@ -630,7 +630,13 @@ func Forget(p Paths, name string) (string, error) {
 // Code, а прерванная таймаутом строки статуса ротация потеряла бы токен.
 // executable — свой бинарь, args — подкоманда ротации
 func MaybeRotate(p Paths, s *Store, usage map[string]Usage, now time.Time, executable string, request hookctx.Context, args ...string) (string, error) {
-	why, err := pendingWithUnit(p, s, usage, now, s.PlanUnitForHome(now, request.Path(hookctx.EnvHome)))
+	unit := s.PlanUnitForHome(now, request.Path(hookctx.EnvHome))
+	return MaybeRotateWithUnit(p, s, usage, now, unit, executable, request, args...)
+}
+
+// MaybeRotateWithUnit запускает ротацию с уже вычисленной единицей плана.
+func MaybeRotateWithUnit(p Paths, s *Store, usage map[string]Usage, now time.Time, unit Unit, executable string, request hookctx.Context, args ...string) (string, error) {
+	why, err := pendingWithUnit(p, s, usage, now, unit)
 	if err != nil || why == "" {
 		return "", err
 	}

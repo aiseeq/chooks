@@ -130,7 +130,12 @@ func states(s *Store, usage map[string]Usage, now time.Time) []state {
 
 // statesWith — states с проверкой входа от вызывающего
 func statesWith(s *Store, usage map[string]Usage, now time.Time, usable func(*Account) bool) []state {
-	var out []state
+	return statesWithInto(nil, s, usage, now, usable)
+}
+
+// statesWithInto собирает состояния в переиспользуемый срез.
+func statesWithInto(out []state, s *Store, usage map[string]Usage, now time.Time, usable func(*Account) bool) []state {
+	out = out[:0]
 	for i := range s.Accounts {
 		a := &s.Accounts[i]
 		var st state

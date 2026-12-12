@@ -153,10 +153,10 @@ func Render(ctx context.Context, stdin io.Reader, logger core.Logger) (string, e
 		}
 	}
 	owner, snapshot := currentWeeklyLimit(ctx, &input, store, now, logger)
+	bar := weekBar{label: "нед", unit: store.PlanUnitForHome(now, request.Path(hookctx.EnvHome))}
 	if store != nil {
-		rotate(ctx, paths, store, snapshot, now, logger)
+		rotate(ctx, paths, store, snapshot, now, bar.unit, logger)
 	}
-	bar := weekBar{label: "нед"}
 	if store != nil && len(store.Accounts) > 1 && owner != "" {
 		// Учёток несколько: полоса подписана учёткой, чья неделя, без «нед»
 		// (пользователь 22.10: достаточно «<учётка> ▓▓▓▓▓▓▓▓▓░ 96%»)
@@ -167,8 +167,6 @@ func Render(ctx context.Context, stdin io.Reader, logger core.Logger) (string, e
 	}
 	// HOME запроса — через request.Path: у CLI как есть (как UserHomeDir из
 	// пакета os), у демона — от cwd запроса
-	home := request.Path(hookctx.EnvHome)
-	bar.unit = store.PlanUnitForHome(now, home)
 	visible := func() (bool, error) { return desktop.TabVisible(ctx) }
 	if input.Workspace.ProjectDir == "" && input.CWD == "" && input.Workspace.CurrentDir == "" {
 		input.CWD = request.Cwd
@@ -525,16 +523,16 @@ func poolPace(ctx context.Context, store *accounts.Store, snapshot *limitsSnapsh
 	if err == nil && snapshot == nil {
 		snapshot, err = loadLimits(path)
 	}
-	var f PoolForecast
+	var forecastPace accounts.Pace
 	if err == nil {
-		f, err = forecastPool(store, snapshot, limitsHistory(path), now)
+		forecastPace, err = forecastPoolPace(store, snapshot, limitsHistory(path), now)
 	}
 	if err != nil {
 		logger.Info("pool forecast unavailable, weekly bar colored by the active week", "error", err)
 		return nil
 	}
 	var p pace
-	switch f.Forecast.Pace {
+	switch forecastPace {
 	case accounts.PaceSafe:
 		p = paceSafe
 	case accounts.PaceNear:
@@ -643,11 +641,11 @@ var rotateArgs = []string{"account", "rotate"}
 
 // startRotation запускает фоновую ротацию; тесты подменяют его, чтобы не
 // запускать свой бинарь
-var startRotation = accounts.MaybeRotate
+var startRotation = accounts.MaybeRotateWithUnit
 
 // rotate запускает фоновую ротацию учёток, если ей есть работа. Снимок из
 // отрисовки, а без замера недели — с диска
-func rotate(ctx context.Context, paths accounts.Paths, store *accounts.Store, snapshot *limitsSnapshot, now time.Time, logger core.Logger) {
+func rotate(ctx context.Context, paths accounts.Paths, store *accounts.Store, snapshot *limitsSnapshot, now time.Time, unit accounts.Unit, logger core.Logger) {
 	var usage map[string]accounts.Usage
 	if snapshot != nil {
 		usage = accountUsage(snapshot, now)
@@ -673,7 +671,7 @@ func rotate(ctx context.Context, paths accounts.Paths, store *accounts.Store, sn
 		logger.Warn("account rotation not started: hook request is missing")
 		return
 	}
-	why, err := startRotation(paths, store, usage, now, executable, request, rotateArgs...)
+	why, err := startRotation(paths, store, usage, now, unit, executable, request, rotateArgs...)
 	if err != nil {
 		logger.Warn("account rotation not started", "error", err)
 		return

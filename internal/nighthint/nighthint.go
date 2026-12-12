@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sync"
 	"time"
 )
 
@@ -141,11 +142,13 @@ func Text(t time.Time) string {
 // маркера списка (`- `, `* `, `+ `, `N. `) и открытого выделения (`**❓`,
 // `__❓`); знак внутри строки — упоминание, не вопрос; цитата `> ❓` —
 // черновик чужого вопроса (тикет nighthint-qmark-line-start)
-var questionLine = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+][ \t]+|\d+[.)][ \t]+)?(?:\*\*|__)?` + regexp.QuoteMeta(questionMark))
+var questionLine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^[ \t]*(?:[-*+][ \t]+|\d+[.)][ \t]+)?(?:\*\*|__)?` + regexp.QuoteMeta(questionMark))
+})
 
 // HasQuestion сообщает, что в ответе агента есть строка, начинающаяся меткой ❓
 func HasQuestion(message string) bool {
-	return questionLine.MatchString(message)
+	return questionLine().MatchString(message)
 }
 
 // Run решает подсказку по событию. Дешёвые признаки (событие, час) — до

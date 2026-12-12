@@ -211,6 +211,21 @@ func TestReadRecentStepsPoolRateMatchesFull(t *testing.T) {
 			row(now.Add(-2*time.Hour), weekA, 20),
 			row(now.Add(-time.Hour), weekA, 22),
 		},
+		// Замер API записан на секунду раньше отрисовки, но позже неё в файле
+		// (время замера — до сетевого запроса): база — поздняя по времени
+		"перестановка на секунду у базы": {
+			row(now.Add(-74*time.Hour), now.Add(90*time.Hour), 20),
+			row(now.Add(-74*time.Hour-time.Second), now.Add(90*time.Hour), 21),
+			row(now.Add(-time.Hour), now.Add(90*time.Hour), 51),
+		},
+		// После поздней по файлу базы — запись старше неё в пределах запаса:
+		// настоящая база (позже по времени) лежит раньше в файле
+		"запись старше базы в пределах запаса": {
+			row(now.Add(-74*time.Hour), now.Add(90*time.Hour), 20),
+			row(now.Add(-74*time.Hour-20*time.Minute), now.Add(90*time.Hour), 19),
+			row(now.Add(-74*time.Hour-10*time.Minute), now.Add(90*time.Hour), 21),
+			row(now.Add(-time.Hour), now.Add(90*time.Hour), 51),
+		},
 		"база второй недели старше запаса": {
 			row(from.Add(-20*time.Hour), weekB, 40),
 			row(from.Add(-2*time.Hour), weekA, 9),

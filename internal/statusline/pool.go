@@ -30,6 +30,10 @@ const (
 	// historyTail — сколько хвоста журнала читает отрисовка: шагов за трое
 	// суток — сотни строк, около 20 КБ; полный журнал растёт без конца
 	historyTail = 256 << 10
+	// historyDisorder — насколько запись журнала может быть старше записи,
+	// дописанной до неё: время замера берётся до сетевого запроса и загрузки
+	// учёток (секунды), запас — и на переход часов назад
+	historyDisorder = time.Hour
 )
 
 // errShortHistory — истории шагов меньше poolRateMin
@@ -104,15 +108,25 @@ func readRecentSteps(path string, now time.Time) ([]limitStep, error) {
 		}
 	}
 	// poolRate берёт из записей старше окна начало окна (первая запись журнала)
-	// и базу каждой недели окна (её последняя запись до окна). Чтение с конца
-	// останавливается на записи старше окна с запасом на перестановку, когда у
-	// всех недель окна, начатых до окна, база уже есть; сама эта запись
-	// остаётся. У недели, начатой в окне, записей до окна нет. Записи идут по
-	// времени: их дописывает mergeLimits под замком с At = now, запас — на
-	// переход часов назад
+	// и базу каждой недели окна (её поздняя по At запись до окна). Записи идут
+	// почти по времени (historyDisorder), поэтому чтение с конца
+	// останавливается на записи старше окна и всех баз недель окна, начатых до
+	// окна, на этот запас: раньше в файле позднее базы ничего нет. Сама эта
+	// запись остаётся. У недели, начатой в окне, записей до окна нет: сброс
+	// недели — не дальше 168 ч от замера
 	from := now.Add(-poolRateWindow)
-	cutoff := from.Add(-time.Hour)
-	noBase := map[int64]bool{}
+	cutoff := from.Add(-historyDisorder)
+	need := map[int64]bool{}           // недели окна, начатые до окна
+	base := map[int64]time.Time{}      // поздняя по At запись недели до окна
+	ready := func(at time.Time) bool { // старше всех баз на запас: позже базы не найдётся
+		for key := range need {
+			b, ok := base[key]
+			if !ok || !at.Before(b.Add(-historyDisorder)) {
+				return false
+			}
+		}
+		return true
+	}
 	start, end := 0, len(data)
 	if end > 0 && data[end-1] == '\n' {
 		end--
@@ -125,11 +139,13 @@ func readRecentSteps(path string, now time.Time) ([]limitStep, error) {
 			key := step.ResetsAt.Unix()
 			if !step.At.Before(from) {
 				if step.ResetsAt.Add(-weekWindow).Before(from) {
-					noBase[key] = true
+					need[key] = true
 				}
 			} else {
-				delete(noBase, key)
-				if step.At.Before(cutoff) && len(noBase) == 0 {
+				if b, ok := base[key]; !ok || step.At.After(b) {
+					base[key] = step.At
+				}
+				if step.At.Before(cutoff) && ready(step.At) {
 					break
 				}
 			}

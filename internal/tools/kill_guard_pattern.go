@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type patternArgs struct {
@@ -56,47 +57,53 @@ var (
 
 // pkillOptions: -e означает echo, -r — состояния процесса, --inverse меняет
 // выбор. Имена длинных опций, общие с pgrep, сохраняют его неоднозначность.
-var pkillOptions = map[string]patternOption{
-	"inverse": {apply: setInverse},
-	"f":       {apply: setFull}, "full": {apply: setFull},
-	"x": {apply: setExact}, "exact": {apply: setExact},
-	"i": {apply: setIgnoreCase}, "ignore-case": {apply: setIgnoreCase},
-	"p": {value: true, apply: addPids}, "pid": {value: true, apply: addPids},
-	"signal": {value: true, apply: addSignal},
-	"h":      {apply: setInfo}, "help": {apply: setInfo}, "V": {apply: setInfo}, "version": {apply: setInfo},
-	"H": flag, "require-handler": flag, "e": flag, "echo": flag, "m": flag, "mrelease": flag,
-	"c": flag, "count": flag, "n": flag, "newest": flag, "o": flag, "oldest": flag,
-	"L": flag, "logpidfile": flag, "A": flag, "ignore-ancestors": flag, "Q": flag, "shell-quote": flag,
-	"q": withValue, "queue": withValue, "g": withValue, "pgroup": withValue, "G": withValue, "group": withValue,
-	"O": withValue, "older": withValue, "P": withValue, "parent": withValue, "s": withValue, "session": withValue,
-	"t": withValue, "terminal": withValue, "u": withValue, "euid": withValue, "U": withValue, "uid": withValue,
-	"F": withValue, "pidfile": withValue, "r": withValue, "runstates": withValue, "cgroup": withValue,
-	"ns": withValue, "nslist": withValue, "env": withValue,
-	"delimiter": withValue, "list-name": flag, "list-full": flag, "lightweight": flag, "quiet": flag,
-}
+var pkillOptions = sync.OnceValue(func() map[string]patternOption {
+	return map[string]patternOption{
+		"inverse": {apply: setInverse},
+		"f":       {apply: setFull}, "full": {apply: setFull},
+		"x": {apply: setExact}, "exact": {apply: setExact},
+		"i": {apply: setIgnoreCase}, "ignore-case": {apply: setIgnoreCase},
+		"p": {value: true, apply: addPids}, "pid": {value: true, apply: addPids},
+		"signal": {value: true, apply: addSignal},
+		"h":      {apply: setInfo}, "help": {apply: setInfo}, "V": {apply: setInfo}, "version": {apply: setInfo},
+		"H": flag, "require-handler": flag, "e": flag, "echo": flag, "m": flag, "mrelease": flag,
+		"c": flag, "count": flag, "n": flag, "newest": flag, "o": flag, "oldest": flag,
+		"L": flag, "logpidfile": flag, "A": flag, "ignore-ancestors": flag, "Q": flag, "shell-quote": flag,
+		"q": withValue, "queue": withValue, "g": withValue, "pgroup": withValue, "G": withValue, "group": withValue,
+		"O": withValue, "older": withValue, "P": withValue, "parent": withValue, "s": withValue, "session": withValue,
+		"t": withValue, "terminal": withValue, "u": withValue, "euid": withValue, "U": withValue, "uid": withValue,
+		"F": withValue, "pidfile": withValue, "r": withValue, "runstates": withValue, "cgroup": withValue,
+		"ns": withValue, "nslist": withValue, "env": withValue,
+		"delimiter": withValue, "list-name": flag, "list-full": flag, "lightweight": flag, "quiet": flag,
+	}
+})
 
 // killallOptions: -e требует полное длинное имя, -i спрашивает, -I игнорирует регистр.
-var killallOptions = map[string]patternOption{
-	"r": {apply: setRegex}, "regexp": {apply: setRegex},
-	"I": {apply: setIgnoreCase}, "ignore-case": {apply: setIgnoreCase},
-	"g": {apply: setGroup}, "process-group": {apply: setGroup},
-	"s": {value: true, apply: addSignal}, "signal": {value: true, apply: addSignal},
-	"l": {apply: setInfo}, "list": {apply: setInfo}, "V": {apply: setInfo}, "version": {apply: setInfo}, "help": {apply: setInfo},
-	"e": flag, "exact": flag, "i": flag, "interactive": flag, "q": flag, "quiet": flag,
-	"v": flag, "verbose": flag, "w": flag, "wait": flag,
-	"y": withValue, "younger-than": withValue, "o": withValue, "older-than": withValue,
-	"u": withValue, "user": withValue, "n": withValue, "ns": withValue, "Z": withValue, "context": withValue,
-}
+var killallOptions = sync.OnceValue(func() map[string]patternOption {
+	return map[string]patternOption{
+		"r": {apply: setRegex}, "regexp": {apply: setRegex},
+		"I": {apply: setIgnoreCase}, "ignore-case": {apply: setIgnoreCase},
+		"g": {apply: setGroup}, "process-group": {apply: setGroup},
+		"s": {value: true, apply: addSignal}, "signal": {value: true, apply: addSignal},
+		"l": {apply: setInfo}, "list": {apply: setInfo}, "V": {apply: setInfo}, "version": {apply: setInfo}, "help": {apply: setInfo},
+		"e": flag, "exact": flag, "i": flag, "interactive": flag, "q": flag, "quiet": flag,
+		"v": flag, "verbose": flag, "w": flag, "wait": flag,
+		"y": withValue, "younger-than": withValue, "o": withValue, "older-than": withValue,
+		"u": withValue, "user": withValue, "n": withValue, "ns": withValue, "Z": withValue, "context": withValue,
+	}
+})
 
 // signalNameRe имя или номер сигнала после - (-9, -KILL, -SIGTERM, -RTMIN+1)
-var signalNameRe = regexp.MustCompile(`^((?:SIG)?(?:HUP|INT|QUIT|ILL|TRAP|ABRT|IOT|BUS|FPE|KILL|USR1|SEGV|USR2|PIPE|ALRM|TERM|STKFLT|CHLD|CLD|CONT|STOP|TSTP|TTIN|TTOU|URG|XCPU|XFSZ|VTALRM|PROF|WINCH|IO|POLL|PWR|SYS|RTMIN|RTMAX)(?:[+-][0-9]+)?|[0-9]+)$`)
+var signalNameRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^((?:SIG)?(?:HUP|INT|QUIT|ILL|TRAP|ABRT|IOT|BUS|FPE|KILL|USR1|SEGV|USR2|PIPE|ALRM|TERM|STKFLT|CHLD|CLD|CONT|STOP|TSTP|TTIN|TTOU|URG|XCPU|XFSZ|VTALRM|PROF|WINCH|IO|POLL|PWR|SYS|RTMIN|RTMAX)(?:[+-][0-9]+)?|[0-9]+)$`)
+})
 
 // parsePatternArgs разбирает флаги и шаблоны; непустая строка — причина отказа
 func parsePatternArgs(name string, args []word) (patternArgs, string) {
 	pa := patternArgs{isRegex: name == "pkill"}
-	options := pkillOptions
+	options := pkillOptions()
 	if name == "killall" {
-		options = killallOptions
+		options = killallOptions()
 	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -138,7 +145,7 @@ func (pa *patternArgs) option(options map[string]patternOption, args []word, i *
 		opt.run(pa, v)
 		return
 	}
-	if signalNameRe.MatchString(a[1:]) {
+	if signalNameRe().MatchString(a[1:]) {
 		addSignal(pa, a[1:])
 		return
 	}

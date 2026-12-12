@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,9 +33,9 @@ const minDraft = 60
 // SentWindow — за сколько до ответа отправленное идёт в сверку
 const SentWindow = 7 * 24 * time.Hour
 
-var inlineDraft = regexp.MustCompile(fmt.Sprintf("`([^`\n]{%d,})`", minDraft))
-var blockDraft = regexp.MustCompile("(?s)```[\\p{L}\\p{N}_-]*\n(.*?)```")
-var nonWord = regexp.MustCompile(`[^\p{L}\p{N}_]+`)
+var inlineDraft = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(fmt.Sprintf("`([^`\n]{%d,})`", minDraft)) })
+var blockDraft = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("(?s)```[\\p{L}\\p{N}_-]*\n(.*?)```") })
+var nonWord = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^\p{L}\p{N}_]+`) })
 
 // SentMessage — сообщение пользователя из reddy sent
 type SentMessage struct {
@@ -52,11 +53,11 @@ type DraftMatch struct {
 // Drafts — черновики ответа: текст в бэктиках от 60 знаков и блоки ```
 func Drafts(answer string) []string {
 	var out []string
-	for _, m := range blockDraft.FindAllStringSubmatch(answer, -1) {
+	for _, m := range blockDraft().FindAllStringSubmatch(answer, -1) {
 		out = append(out, m[1])
 	}
-	rest := blockDraft.ReplaceAllString(answer, "\n")
-	for _, m := range inlineDraft.FindAllStringSubmatch(rest, -1) {
+	rest := blockDraft().ReplaceAllString(answer, "\n")
+	for _, m := range inlineDraft().FindAllStringSubmatch(rest, -1) {
 		out = append(out, m[1])
 	}
 	return out
@@ -94,7 +95,7 @@ func MatchSent(drafts []string, sent []SentMessage, since time.Time, threshold f
 
 func shingles(text string) map[string]struct{} {
 	norm := strings.ReplaceAll(strings.ToLower(text), "ё", "е")
-	words := strings.Fields(nonWord.ReplaceAllString(norm, " "))
+	words := strings.Fields(nonWord().ReplaceAllString(norm, " "))
 	out := map[string]struct{}{}
 	for i := 0; i+shingleWords <= len(words); i++ {
 		out[strings.Join(words[i:i+shingleWords], " ")] = struct{}{}

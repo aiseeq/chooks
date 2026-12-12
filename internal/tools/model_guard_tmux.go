@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
@@ -108,52 +109,56 @@ type tmuxCommandSpec struct {
 
 // tmuxCommands — команды tmux, которые исполняют текст оболочкой или
 // команды tmux; прочие судятся только по #() форматов
-var tmuxCommands = map[string]tmuxCommandSpec{
-	"new-session":       {tmuxPane, "cefFnstxy"},
-	"new-window":        {tmuxPane, "ceFnt"},
-	"split-window":      {tmuxPane, "BceFlmpRsStT"},
-	"respawn-pane":      {tmuxPane, "cet"},
-	"respawn-window":    {tmuxPane, "cet"},
-	"run-shell":         {tmuxRun, "cdt"},
-	"display-popup":     {tmuxPopup, "bcdehsStTwxy"},
-	"if-shell":          {tmuxIf, "t"},
-	"pipe-pane":         {tmuxPipe, "t"},
-	"send-keys":         {tmuxKeys, "cNt"},
-	"set-option":        {tmuxOption, "t"},
-	"set-window-option": {tmuxOption, "t"},
-	"set-hook":          {tmuxBound, "Bt"},
-	"bind-key":          {tmuxBound, "NT"},
-	"command-prompt":    {tmuxTemplate, "IptT"},
-	"confirm-before":    {tmuxTemplate, "cpt"},
-	"choose-tree":       {tmuxTemplate, "FfKOt"},
-	"choose-client":     {tmuxTemplate, "FfKOt"},
-	"choose-buffer":     {tmuxTemplate, "FfKOt"},
-	"display-panes":     {tmuxTemplate, "dst"},
-	"display-menu":      {tmuxMenu, "bcCHsStTxy"},
-	"set-environment":   {tmuxEnvironment, "t"},
-}
+var tmuxCommands = sync.OnceValue(func() map[string]tmuxCommandSpec {
+	return map[string]tmuxCommandSpec{
+		"new-session":       {tmuxPane, "cefFnstxy"},
+		"new-window":        {tmuxPane, "ceFnt"},
+		"split-window":      {tmuxPane, "BceFlmpRsStT"},
+		"respawn-pane":      {tmuxPane, "cet"},
+		"respawn-window":    {tmuxPane, "cet"},
+		"run-shell":         {tmuxRun, "cdt"},
+		"display-popup":     {tmuxPopup, "bcdehsStTwxy"},
+		"if-shell":          {tmuxIf, "t"},
+		"pipe-pane":         {tmuxPipe, "t"},
+		"send-keys":         {tmuxKeys, "cNt"},
+		"set-option":        {tmuxOption, "t"},
+		"set-window-option": {tmuxOption, "t"},
+		"set-hook":          {tmuxBound, "Bt"},
+		"bind-key":          {tmuxBound, "NT"},
+		"command-prompt":    {tmuxTemplate, "IptT"},
+		"confirm-before":    {tmuxTemplate, "cpt"},
+		"choose-tree":       {tmuxTemplate, "FfKOt"},
+		"choose-client":     {tmuxTemplate, "FfKOt"},
+		"choose-buffer":     {tmuxTemplate, "FfKOt"},
+		"display-panes":     {tmuxTemplate, "dst"},
+		"display-menu":      {tmuxMenu, "bcCHsStTxy"},
+		"set-environment":   {tmuxEnvironment, "t"},
+	}
+})
 
 // tmuxAliases — алиасы команд из tmuxCommands
-var tmuxAliases = map[string]string{
-	"new": "new-session", "neww": "new-window", "splitw": "split-window", "respawnp": "respawn-pane",
-	"respawnw": "respawn-window", "run": "run-shell", "popup": "display-popup", "if": "if-shell",
-	"pipep": "pipe-pane", "send": "send-keys", "set": "set-option", "setw": "set-window-option",
-	"bind": "bind-key", "confirm": "confirm-before", "displayp": "display-panes", "menu": "display-menu",
-	"setenv": "set-environment",
-}
+var tmuxAliases = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"new": "new-session", "neww": "new-window", "splitw": "split-window", "respawnp": "respawn-pane",
+		"respawnw": "respawn-window", "run": "run-shell", "popup": "display-popup", "if": "if-shell",
+		"pipep": "pipe-pane", "send": "send-keys", "set": "set-option", "setw": "set-window-option",
+		"bind": "bind-key", "confirm": "confirm-before", "displayp": "display-panes", "menu": "display-menu",
+		"setenv": "set-environment",
+	}
+})
 
 // tmuxCommandName — полное имя команды: алиас, имя или однозначное начало
 // имени среди tmuxCommands. Начало, которое tmux сочтёт неоднозначным из-за
 // команды вне набора, судится как эта команда: лишний разбор, не пропуск
 func tmuxCommandName(name string) (string, bool) {
-	if full, ok := tmuxAliases[name]; ok {
+	if full, ok := tmuxAliases()[name]; ok {
 		return full, true
 	}
-	if _, ok := tmuxCommands[name]; ok {
+	if _, ok := tmuxCommands()[name]; ok {
 		return name, true
 	}
 	found := ""
-	for full := range tmuxCommands {
+	for full := range tmuxCommands() {
 		if name != "" && strings.HasPrefix(full, name) {
 			if found != "" {
 				return "", false
@@ -165,11 +170,15 @@ func tmuxCommandName(name string) (string, bool) {
 }
 
 // tmuxHookOption — имя опции-хука tmux (set-option after-new-window[0] …)
-var tmuxHookOption = regexp.MustCompile(`^(?:after-[a-z-]+|alert-(?:activity|bell|silence)|client-[a-z-]+|command-error|pane-(?:died|exited|focus-in|focus-out|mode-changed|set-clipboard|title-changed)|session-(?:closed|created|renamed|window-changed)|window-(?:layout-changed|linked|pane-changed|renamed|resized|unlinked))(?:\[\d*\])?$`)
+var tmuxHookOption = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:after-[a-z-]+|alert-(?:activity|bell|silence)|client-[a-z-]+|command-error|pane-(?:died|exited|focus-in|focus-out|mode-changed|set-clipboard|title-changed)|session-(?:closed|created|renamed|window-changed)|window-(?:layout-changed|linked|pane-changed|renamed|resized|unlinked))(?:\[\d*\])?$`)
+})
 
 // tmuxKeyName — слово send-keys, которое tmux примет за имя клавиши: C-x,
 // M-x, ^x, имена вроде Escape, F1, NPage
-var tmuxKeyName = regexp.MustCompile(`(?i)^(?:(?:[CMS]-)+.|\^.|(?:(?:[CMS]-)*(?:enter|escape|tab|btab|space|bspace|up|down|left|right|home|end|ic|dc|insert|delete|npage|ppage|pagedown|pageup|pgdn|pgup|f[0-9]{1,2}|kp[a-z0-9*/+.-]*|any|mouse[a-z0-9]*|wheel[a-z]*)))$`)
+var tmuxKeyName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^(?:(?:[CMS]-)+.|\^.|(?:(?:[CMS]-)*(?:enter|escape|tab|btab|space|bspace|up|down|left|right|home|end|ic|dc|insert|delete|npage|ppage|pagedown|pageup|pgdn|pgup|f[0-9]{1,2}|kp[a-z0-9*/+.-]*|any|mouse[a-z0-9]*|wheel[a-z]*)))$`)
+})
 
 // tmuxScript — то, что одна команда агента отдаёт оболочкам через tmux
 type tmuxScript struct {
@@ -339,7 +348,7 @@ func (s *tmuxScript) command(words []string) {
 	if !ok {
 		return
 	}
-	spec := tmuxCommands[name]
+	spec := tmuxCommands()[name]
 	flags, operands := tmuxFlags(words[1:], spec.values)
 	switch spec.kind {
 	case tmuxPane:
@@ -448,7 +457,7 @@ func tmuxEnvironmentCluster(word string) bool {
 // кавычках, чтобы проверка видела присваивание
 func (s *tmuxScript) export(name, value string) {
 	// HOME и модель судит проверка текста по значению
-	if _, model := modelEnvNames[name]; unsafeEnvironmentName(name) && !model && name != "HOME" {
+	if _, model := modelEnvNames()[name]; unsafeEnvironmentName(name) && !model && name != "HOME" {
 		s.env.loaders = append(s.env.loaders, name)
 	}
 	if syntax.ValidName(name) {
@@ -490,7 +499,7 @@ func (s *tmuxScript) option(operands []string) {
 	switch {
 	case operands[0] == "default-command":
 		s.lines = append(s.lines, operands[1])
-	case tmuxHookOption.MatchString(operands[0]):
+	case tmuxHookOption().MatchString(operands[0]):
 		s.tmuxCommand(operands[1:2])
 	}
 }
@@ -509,7 +518,7 @@ func (s *tmuxScript) keys(flags map[byte][]string, operands []string) {
 		switch {
 		case hex:
 			s.typed.WriteString(tmuxHexKey(key))
-		case literal || !tmuxKeyName.MatchString(key):
+		case literal || !tmuxKeyName().MatchString(key):
 			s.typed.WriteString(key)
 		case strings.EqualFold(key, "space"):
 			s.typed.WriteString(" ")
@@ -624,7 +633,9 @@ func tmuxWordParts(b *strings.Builder, source string, parts []syntax.WordPart) {
 }
 
 // tmuxClientWord — claude, claude-code или cl словом в тексте
-var tmuxClientWord = regexp.MustCompile(`(^|[^[:alnum:]_.-])(claude-code|claude|cl)([^[:alnum:]_.-]|$)`)
+var tmuxClientWord = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^[:alnum:]_.-])(claude-code|claude|cl)([^[:alnum:]_.-]|$)`)
+})
 
 // tmuxUnparsedCandidates — текст, который tmux отдаст оболочке, не разобран
 // (или вложен глубже tmuxNestingLimit), а в нём claude: его опции и
@@ -666,7 +677,7 @@ func tmuxPrintClients(text string) bool {
 // tmuxClientText — в тексте claude, claude-code или cl, и не словом echo
 // или printf
 func tmuxClientText(text string) bool {
-	for _, match := range tmuxClientWord.FindAllStringSubmatchIndex(text, -1) {
+	for _, match := range tmuxClientWord().FindAllStringSubmatchIndex(text, -1) {
 		if !printedMention(text, match[4]) {
 			return true
 		}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aiseeq/chooks/internal/atomicfile"
@@ -27,12 +28,14 @@ const accountRetry = time.Hour
 // accountOutRe — отказ по кредитам учётки; rateRe — темп запросов: он учётку
 // не метит (worker codexaccounts.go, противник замысла worker, сценарий 5)
 var (
-	accountOutRe = regexp.MustCompile(`(?i)out of credits|usage limit|quota`)
-	rateRe       = regexp.MustCompile(`(?i)rate limit|\b429\b|too many requests`)
+	accountOutRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)out of credits|usage limit|quota`) })
+	rateRe       = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)rate limit|\b429\b|too many requests`) })
 )
 
 // AccountOut — отказ судьи msg значит, что у учётки кончились кредиты
-func AccountOut(msg string) bool { return accountOutRe.MatchString(msg) && !rateRe.MatchString(msg) }
+func AccountOut(msg string) bool {
+	return accountOutRe().MatchString(msg) && !rateRe().MatchString(msg)
+}
 
 // accountMark — учётка без кредитов до Until
 type accountMark struct {

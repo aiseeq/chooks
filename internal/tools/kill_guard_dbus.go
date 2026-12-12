@@ -6,23 +6,26 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // dbusTools средства командной строки, вызывающие методы D-Bus: через них
 // systemd останавливает юниты (Manager.KillUnit, Unit.Stop), а logind
 // завершает сеансы (KillSession) мимо systemctl и loginctl
-var dbusTools = map[string]func(args []word, via string) (dbusCall, bool){
-	"busctl":    busctlCall,
-	"gdbus":     gdbusCall,
-	"dbus-send": dbusSendCall,
-	"qdbus":     qdbusCall,
-	"qdbus6":    qdbusCall,
-	"qdbus-qt5": qdbusCall,
-	"qdbus-qt6": qdbusCall,
-	"kquitapp":  kquitappCall,
-	"kquitapp5": kquitappCall,
-	"kquitapp6": kquitappCall,
-}
+var dbusTools = sync.OnceValue(func() map[string]func(args []word, via string) (dbusCall, bool) {
+	return map[string]func(args []word, via string) (dbusCall, bool){
+		"busctl":    busctlCall,
+		"gdbus":     gdbusCall,
+		"dbus-send": dbusSendCall,
+		"qdbus":     qdbusCall,
+		"qdbus6":    qdbusCall,
+		"qdbus-qt5": qdbusCall,
+		"qdbus-qt6": qdbusCall,
+		"kquitapp":  kquitappCall,
+		"kquitapp5": kquitappCall,
+		"kquitapp6": kquitappCall,
+	}
+})
 
 // dbusCall вызов метода D-Bus из командной строки. bus — шина: user (шина
 // сессии, на ней менеджер systemd --user), system, capsule (шина capsule
@@ -81,17 +84,19 @@ func operand(ops []word, i int, via string) word {
 }
 
 // busctlValues опции busctl со значением отдельным словом
-var busctlValues = []string{
-	"H", "host", "M", "machine", "C", "capsule", "address", "match", "size", "json", "expect-reply", "auto-start",
-	"allow-interactive-authorization", "timeout", "augment-creds", "watch-bind", "destination", "N", "limit-messages", "J",
-}
+var busctlValues = sync.OnceValue(func() []string {
+	return []string{
+		"H", "host", "M", "machine", "C", "capsule", "address", "match", "size", "json", "expect-reply", "auto-start",
+		"allow-interactive-authorization", "timeout", "augment-creds", "watch-bind", "destination", "N", "limit-messages", "J",
+	}
+})
 
 // busctlCall busctl [--user|--system|--address A] call SERVICE OBJECT
 // INTERFACE METHOD [SIGNATURE [ARGUMENT…]]; шина по умолчанию — системная.
 // Прочие команды (list, introspect, tree, monitor, get-property) — не вызов
 func busctlCall(args []word, via string) (dbusCall, bool) {
 	dc := dbusCall{tool: "busctl call", bus: busctlBus(args)}
-	ops := optionOperands(args, busctlValues)
+	ops := optionOperands(args, busctlValues())
 	if len(ops) == 0 || ops[0].literal && ops[0].text != "call" {
 		return dc, false
 	}
@@ -118,7 +123,7 @@ func busctlCall(args []word, via string) (dbusCall, bool) {
 // транспортом (--address, -M, -H) — не капсула: какую шину выберет busctl
 // при обоих, не разбираем, и вызов проверяется по шине
 func busctlBus(args []word) string {
-	o := busOptions(args, busctlValues)
+	o := busOptions(args, busctlValues())
 	if o.capsule && !o.transport {
 		return "capsule"
 	}
@@ -189,7 +194,9 @@ func shortValue(bundle string, values []string) (letter, rest string, next bool)
 }
 
 // gdbusValues опции gdbus call со значением: буква — длинное имя
-var gdbusValues = map[string]string{"a": "address", "d": "dest", "o": "object-path", "m": "method", "t": "timeout"}
+var gdbusValues = sync.OnceValue(func() map[string]string {
+	return map[string]string{"a": "address", "d": "dest", "o": "object-path", "m": "method", "t": "timeout"}
+})
 
 // gdbusCall gdbus call --session|--system|--address A --dest D
 // --object-path P --method I.M [ARG…]: аргументы — текст GVariant
@@ -240,7 +247,7 @@ func gdbusOption(args []word, i *int) (string, word, bool) {
 		}
 		return name, optionValue(args, i, ""), true
 	case len(a) > 1 && a[0] == '-' && args[*i].literal:
-		if long, ok := gdbusValues[a[1:2]]; ok {
+		if long, ok := gdbusValues()[a[1:2]]; ok {
 			return long, optionValue(args, i, a[2:]), true
 		}
 		return a[len(a)-1:], word{}, true
@@ -250,7 +257,7 @@ func gdbusOption(args []word, i *int) (string, word, bool) {
 
 // gdbusLongValue длинная опция gdbus call со значением
 func gdbusLongValue(name string) bool {
-	for _, long := range gdbusValues {
+	for _, long := range gdbusValues() {
 		if long == name {
 			return true
 		}
@@ -259,7 +266,9 @@ func gdbusLongValue(name string) bool {
 }
 
 // gvariantTypeRe тип перед значением в тексте GVariant: int32 15, @i 15
-var gvariantTypeRe = regexp.MustCompile(`^(@\S+|boolean|byte|int16|uint16|int32|uint32|int64|uint64|handle|double|string|objectpath|signature)\s+`)
+var gvariantTypeRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(@\S+|boolean|byte|int16|uint16|int32|uint32|int64|uint64|handle|double|string|objectpath|signature)\s+`)
+})
 
 // gvariantArg аргумент gdbus call: значение GVariant без типа и кавычек
 // ('x.service' → x.service). Строку с битой escape-последовательностью
@@ -267,7 +276,7 @@ var gvariantTypeRe = regexp.MustCompile(`^(@\S+|boolean|byte|int16|uint16|int32|
 func gvariantArg(w word) word {
 	v := strings.TrimSpace(w.text)
 	for {
-		t := gvariantTypeRe.ReplaceAllString(v, "")
+		t := gvariantTypeRe().ReplaceAllString(v, "")
 		if t == v {
 			break
 		}
@@ -283,7 +292,9 @@ func gvariantArg(w word) word {
 // gvariantEscapes escape-последовательности строки GVariant с особым
 // значением; прочие \c — сам символ c (\x2d — x2d, \055 — 055, \- — -),
 // как у g_variant_parse (сверено с GLib 17.11)
-var gvariantEscapes = map[byte]rune{'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+var gvariantEscapes = sync.OnceValue(func() map[byte]rune {
+	return map[byte]rune{'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+})
 
 // gvariantUnescape тело строки GVariant в кавычках: \uXXXX, \UXXXXXXXX,
 // \n и прочие; ошибка — последовательность битая (\u002, \ в конце)
@@ -310,8 +321,8 @@ func gvariantUnescape(body string) (string, error) {
 			}
 			b.WriteRune(rune(r))
 			i += n
-		case gvariantEscapes[c] != 0:
-			b.WriteRune(gvariantEscapes[c])
+		case gvariantEscapes()[c] != 0:
+			b.WriteRune(gvariantEscapes()[c])
 		default:
 			b.WriteByte(c)
 		}
@@ -392,7 +403,9 @@ func qdbusCall(args []word, via string) (dbusCall, bool) {
 
 // kquitappApps приложения kquitapp, чья служба — не org.kde.ИМЯ: процессы
 // композитора KWin
-var kquitappApps = map[string]string{"kwin_wayland": "org.kde.KWin", "kwin_x11": "org.kde.KWin"}
+var kquitappApps = sync.OnceValue(func() map[string]string {
+	return map[string]string{"kwin_wayland": "org.kde.KWin", "kwin_x11": "org.kde.KWin"}
+})
 
 // kquitappCall kquitapp6 [--service S] [--path P] ПРИЛОЖЕНИЕ — вызов quit у
 // службы org.kde.ПРИЛОЖЕНИЕ (или S) по шине сессии, то же, что qdbus
@@ -429,7 +442,7 @@ func kquitappCall(args []word, via string) (dbusCall, bool) {
 		dc.dest = *service
 	case app != nil:
 		dc.dest = word{text: "org.kde." + app.text, literal: app.literal}
-		if s := kquitappApps[app.text]; s != "" {
+		if s := kquitappApps()[app.text]; s != "" {
 			dc.dest.text = s
 		}
 	default:
@@ -450,49 +463,55 @@ type dbusMethod struct {
 // systemdManagerMethods методы org.freedesktop.systemd1.Manager (объект
 // /org/freedesktop/systemd1), которые гасят юнит или весь менеджер или
 // меняют свойства юнита (лимит памяти убьёт его процессы)
-var systemdManagerMethods = map[string]dbusMethod{
-	"KillUnit":               {"kill", 0, 2, -1, -1},
-	"KillUnitSubgroup":       {"kill", 0, 3, -1, -1},
-	"QueueSignalUnit":        {"kill", 0, 2, -1, -1},
-	"StopUnit":               {"stop", 0, -1, -1, -1},
-	"RestartUnit":            {"restart", 0, -1, -1, -1},
-	"TryRestartUnit":         {"try-restart", 0, -1, -1, -1},
-	"ReloadOrRestartUnit":    {"reload-or-restart", 0, -1, -1, -1},
-	"ReloadOrTryRestartUnit": {"try-reload-or-restart", 0, -1, -1, -1},
-	"FreezeUnit":             {"freeze", 0, -1, -1, -1},
-	"EnqueueUnitJob":         {"", 0, -1, 1, 2},
-	"StartUnit":              {"start", 0, -1, -1, 1},
-	"StartUnitWithFlags":     {"start", 0, -1, -1, 1},
-	"StartUnitReplace":       {"start", 1, -1, -1, 2},
-	"Exit":                   {"exit", -1, -1, -1, -1},
-	"Reboot":                 {"reboot", -1, -1, -1, -1},
-	"SoftReboot":             {"soft-reboot", -1, -1, -1, -1},
-	"PowerOff":               {"poweroff", -1, -1, -1, -1},
-	"Halt":                   {"halt", -1, -1, -1, -1},
-	"KExec":                  {"kexec", -1, -1, -1, -1},
-	"SwitchRoot":             {"switch-root", -1, -1, -1, -1},
-	"SetUnitProperties":      {"set-property", 0, -1, -1, -1},
-}
+var systemdManagerMethods = sync.OnceValue(func() map[string]dbusMethod {
+	return map[string]dbusMethod{
+		"KillUnit":               {"kill", 0, 2, -1, -1},
+		"KillUnitSubgroup":       {"kill", 0, 3, -1, -1},
+		"QueueSignalUnit":        {"kill", 0, 2, -1, -1},
+		"StopUnit":               {"stop", 0, -1, -1, -1},
+		"RestartUnit":            {"restart", 0, -1, -1, -1},
+		"TryRestartUnit":         {"try-restart", 0, -1, -1, -1},
+		"ReloadOrRestartUnit":    {"reload-or-restart", 0, -1, -1, -1},
+		"ReloadOrTryRestartUnit": {"try-reload-or-restart", 0, -1, -1, -1},
+		"FreezeUnit":             {"freeze", 0, -1, -1, -1},
+		"EnqueueUnitJob":         {"", 0, -1, 1, 2},
+		"StartUnit":              {"start", 0, -1, -1, 1},
+		"StartUnitWithFlags":     {"start", 0, -1, -1, 1},
+		"StartUnitReplace":       {"start", 1, -1, -1, 2},
+		"Exit":                   {"exit", -1, -1, -1, -1},
+		"Reboot":                 {"reboot", -1, -1, -1, -1},
+		"SoftReboot":             {"soft-reboot", -1, -1, -1, -1},
+		"PowerOff":               {"poweroff", -1, -1, -1, -1},
+		"Halt":                   {"halt", -1, -1, -1, -1},
+		"KExec":                  {"kexec", -1, -1, -1, -1},
+		"SwitchRoot":             {"switch-root", -1, -1, -1, -1},
+		"SetUnitProperties":      {"set-property", 0, -1, -1, -1},
+	}
+})
 
 // systemdUnitMethods методы org.freedesktop.systemd1.Unit (объект юнита
 // /org/freedesktop/systemd1/unit/ИМЯ), которые его гасят; юнит — из пути
-var systemdUnitMethods = map[string]dbusMethod{
-	"Kill":               {"kill", -1, 1, -1, -1},
-	"QueueSignal":        {"kill", -1, 1, -1, -1},
-	"Stop":               {"stop", -1, -1, -1, -1},
-	"Restart":            {"restart", -1, -1, -1, -1},
-	"TryRestart":         {"try-restart", -1, -1, -1, -1},
-	"ReloadOrRestart":    {"reload-or-restart", -1, -1, -1, -1},
-	"ReloadOrTryRestart": {"try-reload-or-restart", -1, -1, -1, -1},
-	"Freeze":             {"freeze", -1, -1, -1, -1},
-	"EnqueueJob":         {"", -1, -1, 0, 1},
-	"Start":              {"start", -1, -1, -1, 0},
-	"SetProperties":      {"set-property", -1, -1, -1, -1},
-}
+var systemdUnitMethods = sync.OnceValue(func() map[string]dbusMethod {
+	return map[string]dbusMethod{
+		"Kill":               {"kill", -1, 1, -1, -1},
+		"QueueSignal":        {"kill", -1, 1, -1, -1},
+		"Stop":               {"stop", -1, -1, -1, -1},
+		"Restart":            {"restart", -1, -1, -1, -1},
+		"TryRestart":         {"try-restart", -1, -1, -1, -1},
+		"ReloadOrRestart":    {"reload-or-restart", -1, -1, -1, -1},
+		"ReloadOrTryRestart": {"try-reload-or-restart", -1, -1, -1, -1},
+		"Freeze":             {"freeze", -1, -1, -1, -1},
+		"EnqueueJob":         {"", -1, -1, 0, 1},
+		"Start":              {"start", -1, -1, -1, 0},
+		"SetProperties":      {"set-property", -1, -1, -1, -1},
+	}
+})
 
 // jobVerbs тип задания systemd → команда systemctl; прочие типы (reload,
 // verify-active) юнит не гасят
-var jobVerbs = map[string]string{"start": "start", "stop": "stop", "restart": "restart", "try-restart": "try-restart"}
+var jobVerbs = sync.OnceValue(func() map[string]string {
+	return map[string]string{"start": "start", "stop": "stop", "restart": "restart", "try-restart": "try-restart"}
+})
 
 // action команда systemctl, которую исполнит метод с аргументами dc: тип
 // задания и режим isolate — из аргументов (start без isolate — start:
@@ -505,7 +524,7 @@ func (m dbusMethod) action(dc dbusCall, via string) (verb, what string) {
 		if !job.literal {
 			return "", "тип задания"
 		}
-		verb = jobVerbs[job.text]
+		verb = jobVerbs()[job.text]
 	}
 	if verb == "start" && m.mode >= 0 {
 		mode := dc.arg(m.mode, via)
@@ -573,19 +592,21 @@ func loginEndMethod(method string) bool {
 // loginPowerMethods методы org.freedesktop.login1.Manager, которые гасят
 // машину, — команда systemctl с тем же действием (systemctl poweroff сам
 // идёт в logind). Сон (Suspend, Hibernate) systemctl не отбивает — и тут нет
-var loginPowerMethods = map[string]string{
-	"PowerOff": "poweroff", "PowerOffWithFlags": "poweroff", "Reboot": "reboot", "RebootWithFlags": "reboot",
-	"Halt": "halt", "HaltWithFlags": "halt", "KExec": "kexec", "KExecWithFlags": "kexec",
-	"SoftReboot": "soft-reboot", "SoftRebootWithFlags": "soft-reboot",
-}
+var loginPowerMethods = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"PowerOff": "poweroff", "PowerOffWithFlags": "poweroff", "Reboot": "reboot", "RebootWithFlags": "reboot",
+		"Halt": "halt", "HaltWithFlags": "halt", "KExec": "kexec", "KExecWithFlags": "kexec",
+		"SoftReboot": "soft-reboot", "SoftRebootWithFlags": "soft-reboot",
+	}
+})
 
 // loginShutdownKinds типы ScheduleShutdown, которые гасят машину; dry-* —
 // только сообщение
-var loginShutdownKinds = []string{"poweroff", "reboot", "halt", "kexec", "soft-reboot"}
+var loginShutdownKinds = sync.OnceValue(func() []string { return []string{"poweroff", "reboot", "halt", "kexec", "soft-reboot"} })
 
 // loginPowerMethod метод logind, который гасит машину сейчас или по расписанию
 func loginPowerMethod(method string) bool {
-	return loginPowerMethods[method] != "" || method == "ScheduleShutdown"
+	return loginPowerMethods()[method] != "" || method == "ScheduleShutdown"
 }
 
 // loginReason отказ на вызов logind: Kill* и Terminate* — целиком, как
@@ -593,7 +614,7 @@ func loginPowerMethod(method string) bool {
 // ScheduleShutdown poweroff) — как systemctl poweroff и reboot, общей
 // проверкой unitActionReason
 func (t *KillGuardTool) loginReason(dc dbusCall, method, via string, procs []procInfo) (reason, hint string) {
-	verb := loginPowerMethods[method]
+	verb := loginPowerMethods()[method]
 	switch {
 	case loginEndMethod(method):
 		return fmt.Sprintf("%s %s (как loginctl kill-* и terminate-*) %s", dc.tool, dc.member.text, loginEndEffect), ""
@@ -602,7 +623,7 @@ func (t *KillGuardTool) loginReason(dc dbusCall, method, via string, procs []pro
 		if !kind.literal || dc.shifted(0) {
 			return dbusUnresolved(dc, "тип выключения"), dbusHint
 		}
-		if slices.Contains(loginShutdownKinds, kind.text) {
+		if slices.Contains(loginShutdownKinds(), kind.text) {
 			verb = kind.text
 		}
 	}
@@ -615,8 +636,8 @@ func (t *KillGuardTool) loginReason(dc dbusCall, method, via string, procs []pro
 
 // systemdMethod разрушающий метод systemd с таким именем у менеджера или юнита
 func systemdMethod(method string) bool {
-	_, manager := systemdManagerMethods[method]
-	_, unit := systemdUnitMethods[method]
+	_, manager := systemdManagerMethods()[method]
+	_, unit := systemdUnitMethods()[method]
 	return manager || unit
 }
 
@@ -676,11 +697,11 @@ func systemdTarget(dc dbusCall, method, via string) (m *dbusMethod, unit word, w
 			return nil, word{}, "объект"
 		}
 	case path == "/org/freedesktop/systemd1":
-		if mm, ok := systemdManagerMethods[method]; ok {
+		if mm, ok := systemdManagerMethods()[method]; ok {
 			return &mm, dc.arg(mm.unit, via), ""
 		}
 	case strings.HasPrefix(path, systemdUnitPath):
-		um, ok := systemdUnitMethods[method]
+		um, ok := systemdUnitMethods()[method]
 		if !ok {
 			return nil, word{}, ""
 		}
@@ -729,16 +750,18 @@ func (t *KillGuardTool) systemdMethodReason(dc dbusCall, m dbusMethod, unit word
 // kdeLogoutServices службы KDE, у которых методы logout* и closeSession
 // завершают сеанс (org.kde.Shutdown.logout, logoutAndReboot; ksmserver
 // /KSMServer logout, closeSession)
-var kdeLogoutServices = []string{"org.kde.Shutdown", "org.kde.ksmserver"}
+var kdeLogoutServices = sync.OnceValue(func() []string { return []string{"org.kde.Shutdown", "org.kde.ksmserver"} })
 
 // kdeDesktopServices службы рабочего стола KDE, у которых quit и exit
 // гасят их процесс: панель и рабочий стол, композитор
-var kdeDesktopServices = map[string]string{
-	"org.kde.plasmashell": "plasmashell (панель и рабочий стол), как systemctl --user stop plasma-plasmashell",
-	"org.kde.KWin":        "KWin — композитор: с ним падает графический сеанс",
-	"org.kde.kwin":        "KWin — композитор: с ним падает графический сеанс",
-	"org.kde.ksmserver":   "ksmserver — менеджер сеанса KDE: с ним завершается сеанс",
-}
+var kdeDesktopServices = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"org.kde.plasmashell": "plasmashell (панель и рабочий стол), как systemctl --user stop plasma-plasmashell",
+		"org.kde.KWin":        "KWin — композитор: с ним падает графический сеанс",
+		"org.kde.kwin":        "KWin — композитор: с ним падает графический сеанс",
+		"org.kde.ksmserver":   "ksmserver — менеджер сеанса KDE: с ним завершается сеанс",
+	}
+})
 
 // kdeHint подсказка к отказу на выход из сеанса KDE и остановку рабочего стола
 const kdeHint = "Выход из сеанса запускает пользователь сам; панель перезапускает systemctl --user restart plasma-plasmashell"
@@ -773,10 +796,10 @@ func kdeReason(dc dbusCall) string {
 		return ""
 	case (!dc.dest.literal || strings.HasPrefix(dest, ":")) && (logout || qtQuit(dc)):
 		return fmt.Sprintf("%s %s: получатель %s не виден до запуска (переменная или уникальное имя :1.N), а этот метод у служб KDE завершает сеанс или гасит рабочий стол и терминал — проверить его заранее нельзя", dc.tool, dc.member.text, shownUnit(dest))
-	case logout && slices.Contains(kdeLogoutServices, dest):
+	case logout && slices.Contains(kdeLogoutServices(), dest):
 		return fmt.Sprintf("%s %s к %s завершает сеанс KDE: рабочий стол, терминалы и сессии Claude в нём", dc.tool, dc.member.text, dest)
-	case quit && kdeDesktopServices[dest] != "":
-		return fmt.Sprintf("%s %s к %s гасит %s", dc.tool, dc.member.text, dest, kdeDesktopServices[dest])
+	case quit && kdeDesktopServices()[dest] != "":
+		return fmt.Sprintf("%s %s к %s гасит %s", dc.tool, dc.member.text, dest, kdeDesktopServices()[dest])
 	case quit && (dest == "org.kde.konsole" || strings.HasPrefix(dest, "org.kde.konsole-")):
 		return fmt.Sprintf("%s %s к %s закрывает Konsole со всеми вкладками — и терминал, где идёт сессия Claude", dc.tool, dc.member.text, dest)
 	}

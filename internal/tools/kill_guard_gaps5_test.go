@@ -193,7 +193,7 @@ func TestLongOption(t *testing.T) {
 		{"zz", ""},
 		{"", ""},
 	} {
-		if got := longOption(pkillOptions, tc.name); got != tc.want {
+		if got := longOption(pkillOptions(), tc.name); got != tc.want {
 			t.Errorf("pkill --%s: ждали %q, получили %q", tc.name, tc.want, got)
 		}
 	}
@@ -202,7 +202,7 @@ func TestLongOption(t *testing.T) {
 		{"ver", ""},
 		{"si", "signal"},
 	} {
-		if got := longOption(killallOptions, tc.name); got != tc.want {
+		if got := longOption(killallOptions(), tc.name); got != tc.want {
 			t.Errorf("killall --%s: ждали %q, получили %q", tc.name, tc.want, got)
 		}
 	}

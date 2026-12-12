@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aiseeq/akit/shellcmd"
@@ -100,14 +101,14 @@ func (t *GitGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput) 
 
 // gitConfigEnv — присваивание переменной, добавляющей git настройки
 // (GIT_CONFIG_NOSYSTEM и GIT_CONFIG_GLOBAL только изолируют от файлов)
-var gitConfigEnv = regexp.MustCompile(`GIT_CONFIG_(COUNT|KEY_\d+|PARAMETERS)=`)
+var gitConfigEnv = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`GIT_CONFIG_(COUNT|KEY_\d+|PARAMETERS)=`) })
 
 // gitCalls разбирает git-вызовы команды (gits[i] — вызов calls[i]) и
 // собирает её контекст
 func gitCalls(input *core.ToolInput, calls []shellcmd.Call, home string) ([]gitCall, commandContext) {
 	// GIT_DIR и GIT_WORK_TREE переносят git в другое репо: каталог неизвестен
 	envRepo := strings.Contains(input.Command, "GIT_DIR") || strings.Contains(input.Command, "GIT_WORK_TREE")
-	envConfig := gitConfigEnv.MatchString(input.Command)
+	envConfig := gitConfigEnv().MatchString(input.Command)
 	ctx := commandContext{
 		master:   sessionProject(input.TranscriptPath),
 		agentID:  input.AgentID,
@@ -256,7 +257,7 @@ type gitCall struct {
 }
 
 // gitValueOpts — глобальные опции git со значением отдельным словом
-var gitValueOpts = []string{"-c", "--namespace", "--exec-path", "--config-env"}
+var gitValueOpts = sync.OnceValue(func() []string { return []string{"-c", "--namespace", "--exec-path", "--config-env"} })
 
 // riskyConfig — настройка git, меняющая смысл подкоманды: алиас, refspec
 // или зеркало remote
@@ -283,7 +284,7 @@ func parseGit(args []string, cwd, home string, tilde func(int) shellcmd.Tilde, e
 			g.dir = ""
 		case strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree="):
 			g.dir = ""
-		case slices.Contains(gitValueOpts, a):
+		case slices.Contains(gitValueOpts(), a):
 			i++
 			if (a == "-c" || a == "--config-env") && i < len(args) && riskyConfig(args[i]) {
 				g.config = true
@@ -305,7 +306,7 @@ func (g gitCall) destructive() (why string, shared bool) {
 	if g.config {
 		return "настройку из команды (алиас, push remote, GIT_CONFIG_*) не проверить", true
 	}
-	if check, ok := gitDangers[g.sub]; ok {
+	if check, ok := gitDangers()[g.sub]; ok {
 		return check(g)
 	}
 	return "", false
@@ -319,45 +320,47 @@ func (g gitCall) destructive() (why string, shared bool) {
 // worktree remove --force и branch -D не проверяются: сухой прогон 12.11 —
 // 107 таких команд суб-агентов, все уборка их же временных worktree и
 // веток проверки
-var gitDangers = map[string]func(gitCall) (string, bool){
-	"reset": func(g gitCall) (string, bool) {
-		return when(hasLong(g.args, "--hard", "--merge", "--keep"), "стирает правки дерева"), false
-	},
-	"restore": func(g gitCall) (string, bool) {
-		staged := hasLong(g.args, "--staged") || hasShort(g.args, 'S', "s")
-		worktree := hasLong(g.args, "--worktree") || hasShort(g.args, 'W', "s")
-		return when(!staged || worktree, "стирает правки файлов"), false
-	},
-	"checkout": func(g gitCall) (string, bool) { return g.checkout(), hasShort(g.args, 'B', "b") },
-	"switch": func(g gitCall) (string, bool) {
-		if hasLong(g.args, "--force", "--discard-changes") || hasShort(g.args, 'f', "cC") {
-			return "стирает правки дерева", false
-		}
-		return when(hasLong(g.args, "--force-create") || hasShort(g.args, 'C', "c"), "переставляет существующую ветку"), true
-	},
-	"clean": func(g gitCall) (string, bool) {
-		args := dropValues(g.args, "-e", "--exclude")
-		return when(!hasLong(args, "--dry-run") && !hasShort(args, 'n', "e"), "удаляет неотслеживаемые файлы"), false
-	},
-	"stash": func(g gitCall) (string, bool) {
-		ops := gitOperands(g.args)
-		return when(len(ops) == 0 || (ops[0] != "list" && ops[0] != "show"), "убирает правки из дерева или стирает отложенные"), false
-	},
-	"rm": func(g gitCall) (string, bool) {
-		// --cached трогает только индекс
-		why, _ := forced("стирает правки файлов")(g)
-		return when(!hasLong(g.args, "--cached"), why), false
-	},
-	"checkout-index": forced("стирает правки файлов"),
-	"read-tree": func(g gitCall) (string, bool) {
-		return when(hasLong(g.args, "--reset") && hasShort(g.args, 'u', ""), "стирает правки дерева"), false
-	},
-	"reflog": func(g gitCall) (string, bool) {
-		ops := gitOperands(g.args)
-		return when(len(ops) > 0 && (ops[0] == "expire" || ops[0] == "delete"), "стирает историю ссылок"), true
-	},
-	"push": func(g gitCall) (string, bool) { return pushDanger(g.args), true },
-}
+var gitDangers = sync.OnceValue(func() map[string]func(gitCall) (string, bool) {
+	return map[string]func(gitCall) (string, bool){
+		"reset": func(g gitCall) (string, bool) {
+			return when(hasLong(g.args, "--hard", "--merge", "--keep"), "стирает правки дерева"), false
+		},
+		"restore": func(g gitCall) (string, bool) {
+			staged := hasLong(g.args, "--staged") || hasShort(g.args, 'S', "s")
+			worktree := hasLong(g.args, "--worktree") || hasShort(g.args, 'W', "s")
+			return when(!staged || worktree, "стирает правки файлов"), false
+		},
+		"checkout": func(g gitCall) (string, bool) { return g.checkout(), hasShort(g.args, 'B', "b") },
+		"switch": func(g gitCall) (string, bool) {
+			if hasLong(g.args, "--force", "--discard-changes") || hasShort(g.args, 'f', "cC") {
+				return "стирает правки дерева", false
+			}
+			return when(hasLong(g.args, "--force-create") || hasShort(g.args, 'C', "c"), "переставляет существующую ветку"), true
+		},
+		"clean": func(g gitCall) (string, bool) {
+			args := dropValues(g.args, "-e", "--exclude")
+			return when(!hasLong(args, "--dry-run") && !hasShort(args, 'n', "e"), "удаляет неотслеживаемые файлы"), false
+		},
+		"stash": func(g gitCall) (string, bool) {
+			ops := gitOperands(g.args)
+			return when(len(ops) == 0 || (ops[0] != "list" && ops[0] != "show"), "убирает правки из дерева или стирает отложенные"), false
+		},
+		"rm": func(g gitCall) (string, bool) {
+			// --cached трогает только индекс
+			why, _ := forced("стирает правки файлов")(g)
+			return when(!hasLong(g.args, "--cached"), why), false
+		},
+		"checkout-index": forced("стирает правки файлов"),
+		"read-tree": func(g gitCall) (string, bool) {
+			return when(hasLong(g.args, "--reset") && hasShort(g.args, 'u', ""), "стирает правки дерева"), false
+		},
+		"reflog": func(g gitCall) (string, bool) {
+			ops := gitOperands(g.args)
+			return when(len(ops) > 0 && (ops[0] == "expire" || ops[0] == "delete"), "стирает историю ссылок"), true
+		},
+		"push": func(g gitCall) (string, bool) { return pushDanger(g.args), true },
+	}
+})
 
 // when — why, если условие верно, иначе ""
 func when(cond bool, why string) string {

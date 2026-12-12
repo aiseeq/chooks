@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aiseeq/chooks/internal/tailscan"
@@ -25,17 +26,23 @@ import (
 // отправлено» (и заголовок списка в кавычках), «ты не отправил». Ищется во
 // всём тексте. RE2 не знает \b для кириллицы: границы — не-буква или край
 // текста
-var claim = regexp.MustCompile(`(?i)(?:ещё|еще) не отправлено|(?:^|\P{L})ты (?:(?:ещё|еще) )?не отправил`)
+var claim = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:ещё|еще) не отправлено|(?:^|\P{L})ты (?:(?:ещё|еще) )?не отправил`)
+})
 
 // sendNegation — отрицание отправки: краткая форма «не отправлен(о)», первое
 // лицо «не отправил(а)», «не ушёл/ушло». Полная форма причастия («набранный,
 // но не отправленный текст») описывает, а не сообщает статус (ложная остановка
 // 24.10), «не» внутри слова («ответ Ане отправлен») — не отрицание
-var sendNegation = regexp.MustCompile(`(?i)(?:^|\P{L})(не (?:отправлен[оаы]?|отправил[аи]?|ушл[оаи]|ушёл|ушел))(?:\P{L}|$)`)
+var sendNegation = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|\P{L})(не (?:отправлен[оаы]?|отправил[аи]?|ушл[оаи]|ушёл|ушел))(?:\P{L}|$)`)
+})
 
 // textNoun — текст человеку: ответ, текст, черновик, сообщение, вопрос в
 // падежных формах; глагол того же корня («провайдер ответил») — не текст
-var textNoun = regexp.MustCompile(`(?i)(?:^|\P{L})((?:(?:ответ|текст|вопрос)(?:а|у|ом|е|ы|ов|ам|ами|ах)?|черновик(?:а|у|ом|е|и|ов|ам|ами|ах)?|сообщени(?:е|я|ю|ем|и|й|ям|ями|ях)))(?:\P{L}|$)`)
+var textNoun = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|\P{L})((?:(?:ответ|текст|вопрос)(?:а|у|ом|е|ы|ов|ам|ами|ах)?|черновик(?:а|у|ом|е|и|ов|ам|ами|ах)?|сообщени(?:е|я|ю|ем|и|й|ям|ями|ях)))(?:\P{L}|$)`)
+})
 
 // clauseEnd — граница предложения: существительное за ней к отрицанию не
 // относится («Счёт не отправлен. Ответ Ане ушёл»)
@@ -49,7 +56,7 @@ const clauseEnd = ".!?;\n"
 const afterEnd = clauseEnd + ",—–("
 
 // question — «не отправлен ли …»: вопрос, а не статус
-var question = regexp.MustCompile(`^\s+ли(?:\P{L}|$)`)
+var question = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s+ли(?:\P{L}|$)`) })
 
 // nounReach — сколько знаков от отрицания до существительного в одном
 // предложении: прежняя форма claim допускала 60 между ними
@@ -62,13 +69,13 @@ const nounReach = 60
 // текст»). Технический приёмник после отрицания («не ушло в stderr») — не
 // статус
 func nounClaim(text string) string {
-	for _, loc := range sendNegation.FindAllStringSubmatchIndex(text, -1) {
+	for _, loc := range sendNegation().FindAllStringSubmatchIndex(text, -1) {
 		start, end := loc[2], loc[3]
-		if techTarget.MatchString(text[end:]) || question.MatchString(text[end:]) {
+		if techTarget().MatchString(text[end:]) || question().MatchString(text[end:]) {
 			continue
 		}
 		before := lastRunes(text[strings.LastIndexAny(text[:start], clauseEnd)+1:start], nounReach)
-		if found := textNoun.FindAllStringSubmatchIndex(before, -1); found != nil {
+		if found := textNoun().FindAllStringSubmatchIndex(before, -1); found != nil {
 			last := found[len(found)-1]
 			return before[last[2]:] + text[start:end]
 		}
@@ -77,7 +84,7 @@ func nounClaim(text string) string {
 			after = after[:i]
 		}
 		after = firstRunes(after, nounReach)
-		if found := textNoun.FindStringSubmatchIndex(after); found != nil {
+		if found := textNoun().FindStringSubmatchIndex(after); found != nil {
 			return text[start:end] + after[:found[3]]
 		}
 	}
@@ -158,19 +165,21 @@ func offline(args []string) bool {
 // в кавычках они — пример или разбор самой фразы. claim ищется во всём
 // тексте: «Ещё не отправлено»: … в кавычках — заголовок списка
 // неотправленного (сухой прогон 11.11)
-var waitClaim = regexp.MustCompile(`(?i)(?:^|\P{L})ты (?:(?:его|ему|ей|им|их) )?(?:(?:ещё|еще) )?не отправ(?:ил|лял)|(?:^|\P{L})(?:ждёт|ждет|ожидает) (?:(?:твоей|вашей) )?отправки`)
+var waitClaim = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|\P{L})ты (?:(?:его|ему|ей|им|их) )?(?:(?:ещё|еще) )?не отправ(?:ил|лял)|(?:^|\P{L})(?:ждёт|ждет|ожидает) (?:(?:твоей|вашей) )?отправки`)
+})
 
 // Claim — первая фраза о неотправленном тексте в ответе, "" — её нет.
 // Отрицание с существительным (nounClaim) ищется вне цитат, как waitClaim:
 // «Теперь он ловит «Ответ Маше пока не отправил»» — разбор формы (ложная
 // остановка 11.11 12:53)
 func Claim(answer string) string {
-	answer = codeSpan.ReplaceAllString(answer, " ")
-	if found := firstClaim(claim, answer); found != "" {
+	answer = codeSpan().ReplaceAllString(answer, " ")
+	if found := firstClaim(claim(), answer); found != "" {
 		return found
 	}
 	plain := unquote(answer)
-	if found := firstClaim(waitClaim, plain); found != "" {
+	if found := firstClaim(waitClaim(), plain); found != "" {
 		return found
 	}
 	return nounClaim(plain)
@@ -178,17 +187,19 @@ func Claim(answer string) string {
 
 // codeSpan — текст в бэктиках: команда, шаблон или пример фразы, а не статус
 // (ревизия хуков 11.11: «Хук ловит `ответ не отправлен`…»)
-var codeSpan = regexp.MustCompile("`[^`\n]*`")
+var codeSpan = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("`[^`\n]*`") })
 
 // techTarget — после фразы назван технический приёмник (поток вывода, git,
 // лог): «сообщение об ошибке не ушло в stderr» — про программу, не про текст
 // человеку. Чат и мессенджер («не отправлен в Slack») сюда не входят
-var techTarget = regexp.MustCompile(`(?i)^\p{L}*\s*(?:в|на)\s+(?:stderr|stdout|origin|remote|pipe|git|лог|журнал|файл)(?:\P{L}|$)`)
+var techTarget = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^\p{L}*\s*(?:в|на)\s+(?:stderr|stdout|origin|remote|pipe|git|лог|журнал|файл)(?:\P{L}|$)`)
+})
 
 // firstClaim — первое совпадение re, за которым не назван технический приёмник
 func firstClaim(re *regexp.Regexp, text string) string {
 	for _, loc := range re.FindAllStringIndex(text, -1) {
-		if !techTarget.MatchString(text[loc[1]:]) {
+		if !techTarget().MatchString(text[loc[1]:]) {
 			return text[loc[0]:loc[1]]
 		}
 	}
@@ -196,14 +207,14 @@ func firstClaim(re *regexp.Regexp, text string) string {
 }
 
 // quoted — цитата в «» или "" без вложенных кавычек и переноса строки
-var quoted = regexp.MustCompile(`«[^«»\n]*»|"[^"\n]*"`)
+var quoted = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`«[^«»\n]*»|"[^"\n]*"`) })
 
 // unquote убирает цитаты, вложенные — изнутри наружу: фраза в кавычках —
 // разбор самих слов или пример, а не статус («письмо ждёт отправки» в
 // середине цитаты у work-admin 11.11)
 func unquote(text string) string {
 	for {
-		next := quoted.ReplaceAllString(text, " ")
+		next := quoted().ReplaceAllString(text, " ")
 		if next == text {
 			return text
 		}

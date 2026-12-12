@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -73,33 +74,57 @@ const (
 
 var (
 	// namedVarTarget $VAR/ перед глобом, слешем, переменной или концом слова
-	namedVarTarget = regexp.MustCompile(`^[\x{E020}"']*\$(?:\{` + reName + reDflt + `\}|` + reName + `)` + reAfter)
+	namedVarTarget = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[\x{E020}"']*\$(?:\{` + reName + reDflt + `\}|` + reName + `)` + reAfter)
+	})
 	// positionalTarget то же для $1, $@, $*, $!
-	positionalTarget = regexp.MustCompile(`^[\x{E020}"']*\$(?:\{(?:[0-9]+|[@*!])` + reDflt + `\}|[0-9@*!])` + reAfter)
+	positionalTarget = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[\x{E020}"']*\$(?:\{(?:[0-9]+|[@*!])` + reDflt + `\}|[0-9@*!])` + reAfter)
+	})
 	// topDirTarget $VAR/<каталог верхнего уровня>
-	topDirTarget    = regexp.MustCompile(`(?i)^[\x{E020}"']*\$(?:\{(` + reName + `)(?::?-(?:["']{2}|"?\$\{?(` + reName + `)\}?"?)?)?\}|(` + reName + `))[\x{E020}"']*\\?/(` + reTop + `)(?:[\\/]+\*+)*/?[\x{E020}"']*$`)
-	unreadVarTarget = regexp.MustCompile(`^[\x{E020}"']*\$\{(` + reName + `|[0-9]+|[@*])(?:[%#/,^?](?:[^{}]|\{[^{}]*\})*|:[0-9](?:[^{}]|\{[^{}]*\})*|:?\+(?:[^{}]|\{[^{}]*\})*|:?=(?:["']{2}|"?\$\{?` + reName + `\}?"?)?|:?[-=]["']?/[/.]*["']?)\}` + reAfter)
+	topDirTarget = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)^[\x{E020}"']*\$(?:\{(` + reName + `)(?::?-(?:["']{2}|"?\$\{?(` + reName + `)\}?"?)?)?\}|(` + reName + `))[\x{E020}"']*\\?/(` + reTop + `)(?:[\\/]+\*+)*/?[\x{E020}"']*$`)
+	})
+	unreadVarTarget = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[\x{E020}"']*\$\{(` + reName + `|[0-9]+|[@*])(?:[%#/,^?](?:[^{}]|\{[^{}]*\})*|:[0-9](?:[^{}]|\{[^{}]*\})*|:?\+(?:[^{}]|\{[^{}]*\})*|:?=(?:["']{2}|"?\$\{?` + reName + `\}?"?)?|:?[-=]["']?/[/.]*["']?)\}` + reAfter)
+	})
 	// bareVar слово целиком — одна переменная: "$D", ${D}, $D/
-	bareVar        = regexp.MustCompile(`^[\x{E020}"']*\$(?:\{(` + reName + `)(?::?[?-][^}]*)?\}|(` + reName + `))[\x{E020}"']*$`)
-	assignWord     = regexp.MustCompile(`^(` + reName + `)\+?=`)
-	plainName      = regexp.MustCompile(`^` + reName + `$`)
-	braceExpansion = regexp.MustCompile(`\{[^{}'"]*(?:,|\.\.)[^{}'"]*\}`)
-	lastPathPart   = regexp.MustCompile(`/+[^/]*/*$`)
-	singleQuoted   = regexp.MustCompile(`^'[^']*\$`)
-	positionalNm   = regexp.MustCompile(`\$\{?([0-9]+|[@*!])`)
-	rmHomeGlob     = regexp.MustCompile(`^~/\*+/*$`)
-	dotSlashes     = regexp.MustCompile(`/(?:\./)+`)
-	manySlashes    = regexp.MustCompile(`/{2,}`)
-	dirPrinting    = regexp.MustCompile(`^\s*(?:(cd|pwd|dirname)(?:[^A-Za-z0-9_-]|$)|git\s+(rev-parse)\b)`)
-	dirnameOrCd    = regexp.MustCompile(`^\s*(?:cd|dirname)\s+(?:--?\w*\s+)*([^\s;&|]*)`)
-	normallySet    = map[string]bool{"HOME": true, "USERPROFILE": true, "XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true, "XDG_CACHE_HOME": true, "XDG_STATE_HOME": true, "XDG_RUNTIME_DIR": true, "PWD": true, "OLDPWD": true, "TMPDIR": true, "TMP": true, "TEMP": true}
-	rmKeywords     = map[string]bool{"do": true, "then": true, "else": true, "elif": true, "if": true, "while": true, "until": true, "!": true, "coproc": true, "done": true, "fi": true, "esac": true}
-	rmWrappers     = map[string]bool{"sudo": true, "doas": true, "exec": true, "command": true, "env": true, "nice": true, "nohup": true, "busybox": true, "time": true, "timeout": true, "stdbuf": true, "setsid": true, "ionice": true, "pkexec": true, "runuser": true, "xargs": true, "unbuffer": true}
-	inlineShells   = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "ash": true, "mksh": true}
-	declarers      = map[string]bool{"export": true, "declare": true, "typeset": true, "readonly": true, "local": true}
-	dirChangers    = map[string]bool{"cd": true, "pushd": true, "popd": true, "chdir": true}
-	cdWrappers     = map[string]bool{"time": true, "timeout": true, "nice": true, "nohup": true, "env": true, "command": true, "builtin": true, "stdbuf": true, "noglob": true}
-	duration       = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[smhd]?$`)
+	bareVar = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[\x{E020}"']*\$(?:\{(` + reName + `)(?::?[?-][^}]*)?\}|(` + reName + `))[\x{E020}"']*$`)
+	})
+	assignWord     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(` + reName + `)\+?=`) })
+	plainName      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^` + reName + `$`) })
+	braceExpansion = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{[^{}'"]*(?:,|\.\.)[^{}'"]*\}`) })
+	lastPathPart   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`/+[^/]*/*$`) })
+	singleQuoted   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^'[^']*\$`) })
+	positionalNm   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\$\{?([0-9]+|[@*!])`) })
+	rmHomeGlob     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^~/\*+/*$`) })
+	dotSlashes     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`/(?:\./)+`) })
+	manySlashes    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`/{2,}`) })
+	dirPrinting    = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\s*(?:(cd|pwd|dirname)(?:[^A-Za-z0-9_-]|$)|git\s+(rev-parse)\b)`)
+	})
+	dirnameOrCd = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s*(?:cd|dirname)\s+(?:--?\w*\s+)*([^\s;&|]*)`) })
+	normallySet = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"HOME": true, "USERPROFILE": true, "XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true, "XDG_CACHE_HOME": true, "XDG_STATE_HOME": true, "XDG_RUNTIME_DIR": true, "PWD": true, "OLDPWD": true, "TMPDIR": true, "TMP": true, "TEMP": true}
+	})
+	rmKeywords = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"do": true, "then": true, "else": true, "elif": true, "if": true, "while": true, "until": true, "!": true, "coproc": true, "done": true, "fi": true, "esac": true}
+	})
+	rmWrappers = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"sudo": true, "doas": true, "exec": true, "command": true, "env": true, "nice": true, "nohup": true, "busybox": true, "time": true, "timeout": true, "stdbuf": true, "setsid": true, "ionice": true, "pkexec": true, "runuser": true, "xargs": true, "unbuffer": true}
+	})
+	inlineShells = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "ash": true, "mksh": true}
+	})
+	declarers = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"export": true, "declare": true, "typeset": true, "readonly": true, "local": true}
+	})
+	dirChangers = sync.OnceValue(func() map[string]bool { return map[string]bool{"cd": true, "pushd": true, "popd": true, "chdir": true} })
+	cdWrappers  = sync.OnceValue(func() map[string]bool {
+		return map[string]bool{"time": true, "timeout": true, "nice": true, "nohup": true, "env": true, "command": true, "builtin": true, "stdbuf": true, "noglob": true}
+	})
+	duration = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[smhd]?$`) })
 )
 
 // ValidateTool проверяет цели rm и rmdir в команде Bash
@@ -124,7 +149,7 @@ func (t *RmGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput) (
 			continue
 		}
 		for k, w := range words[1:] {
-			if !w.redirect && rmHomeGlob.MatchString(w.raw) {
+			if !w.redirect && rmHomeGlob().MatchString(w.raw) {
 				reasons = append(reasons, rmInvocation(words, k+1, "")+": удаление всего в HOME Claude Code остановит, укажи более узкий литеральный путь")
 			}
 		}
@@ -253,7 +278,7 @@ func (v *rmVars) collectBindings(s *shScript) []binding {
 		b, leading = commandBindings(c.words, leading, v)
 		for _, x := range b {
 			// S="$S" значения не меняет, и Claude Code его не замечает
-			if m := bareVar.FindStringSubmatch(x.value); m != nil && m[1]+m[2] == x.name {
+			if m := bareVar().FindStringSubmatch(x.value); m != nil && m[1]+m[2] == x.name {
 				continue
 			}
 			bindings = append(bindings, x)
@@ -297,7 +322,7 @@ func commandBindings(words []shWord, leading bool, v *rmVars) ([]binding, bool) 
 	words = stripKeywords(words)
 	var out []binding
 	i := 0
-	for i < len(words) && assignWord.MatchString(words[i].raw) {
+	for i < len(words) && assignWord().MatchString(words[i].raw) {
 		out = append(out, assignment(words[i], leading, true))
 		i++
 	}
@@ -314,7 +339,7 @@ func commandBindings(words []shWord, leading bool, v *rmVars) ([]binding, bool) 
 	}
 	name := commandName(words[i].raw)
 	args := words[i+1:]
-	if declarers[name] {
+	if declarers()[name] {
 		return append(out, declBindings(name, args, leading, v)...), leading
 	}
 	return append(out, commandSideBindings(name, args, v)...), false
@@ -328,7 +353,7 @@ func declBindings(name string, args []shWord, leading bool, v *rmVars) []binding
 		switch {
 		case strings.HasPrefix(w.raw, "-") && strings.Contains(w.raw, "x"):
 			exporting = true
-		case assignWord.MatchString(w.raw):
+		case assignWord().MatchString(w.raw):
 			b := assignment(w, leading, true)
 			if exporting {
 				v.exported[b.name] = true
@@ -381,13 +406,13 @@ func (v *rmVars) rootValued(value string) bool {
 }
 
 func assignment(w shWord, leading, bare bool) binding {
-	m := assignWord.FindStringSubmatch(w.raw)
+	m := assignWord().FindStringSubmatch(w.raw)
 	value := w.text[strings.IndexByte(w.text, '=')+1:]
 	return binding{name: m[1], value: value, leading: leading, bare: bare}
 }
 
 func assignName(s string) bool {
-	return plainName.MatchString(s)
+	return plainName().MatchString(s)
 }
 
 // valueResolved значение известно до запуска: без подстановок, ~ и
@@ -409,7 +434,7 @@ func (v *rmVars) valueResolved(value string) bool {
 func (v *rmVars) trackDerived(b binding, cwd string) {
 	value := strings.TrimSuffix(strings.TrimPrefix(b.value, `"`), `"`)
 	value = strings.TrimRight(value, "/")
-	if name := bareVar.FindStringSubmatch(value); name != nil {
+	if name := bareVar().FindStringSubmatch(value); name != nil {
 		n := name[1] + name[2]
 		switch {
 		case n == "PWD":
@@ -449,14 +474,14 @@ func substBody(value string) (string, bool) {
 // printsDir подстановка печатает каталог, который может оказаться рабочей
 // папкой, корнем репозитория или системной папкой
 func printsDir(inner, cwd, home string) bool {
-	m := dirPrinting.FindStringSubmatch(inner)
+	m := dirPrinting().FindStringSubmatch(inner)
 	if m == nil {
 		return false
 	}
 	if m[2] == "rev-parse" || m[1] == "pwd" {
 		return true
 	}
-	arg := dirnameOrCd.FindStringSubmatch(inner)
+	arg := dirnameOrCd().FindStringSubmatch(inner)
 	if arg == nil || arg[1] == "" || strings.ContainsAny(arg[1], "$`") || arg[1] == `""` || arg[1] == "''" {
 		return true
 	}
@@ -477,7 +502,7 @@ func printsDir(inner, cwd, home string) bool {
 
 // parentDir то, что напечатает dirname
 func parentDir(p string) string {
-	trimmed := lastPathPart.ReplaceAllString(p, "")
+	trimmed := lastPathPart().ReplaceAllString(p, "")
 	if trimmed != "" {
 		return trimmed
 	}
@@ -513,7 +538,7 @@ const (
 func commandWords(words []shWord) []shWord {
 	words = stripKeywords(words)
 	i := 0
-	for i < len(words) && (assignWord.MatchString(words[i].raw) || words[i].redirect ||
+	for i < len(words) && (assignWord().MatchString(words[i].raw) || words[i].redirect ||
 		strings.HasPrefix(words[i].raw, "$") || strings.HasPrefix(words[i].raw, string(substMark))) {
 		i++
 	}
@@ -544,7 +569,7 @@ func (t *RmGuardTool) checkCommand(words []shWord, v *rmVars, src inline) []stri
 		if len(args) > 0 {
 			return t.checkInline(unquoteWord(args[0].text), v, src)
 		}
-	case inlineShells[name]:
+	case inlineShells()[name]:
 		return t.checkShellC(args, v)
 	case name == "find":
 		return t.checkFindExec(args, v, src)
@@ -554,7 +579,7 @@ func (t *RmGuardTool) checkCommand(words []shWord, v *rmVars, src inline) []stri
 
 // skipWrappers пропускает sudo, timeout, xargs и подобные с их флагами
 func skipWrappers(words []shWord, i int) int {
-	for i < len(words) && rmWrappers[commandName(words[i].raw)] {
+	for i < len(words) && rmWrappers()[commandName(words[i].raw)] {
 		i++
 		for n := wrapperArgLen(words, i); n > 0; n = wrapperArgLen(words, i) {
 			i += n
@@ -581,7 +606,7 @@ func wrapperArgLen(words []shWord, i int) int {
 			}
 		}
 		return 1
-	case assignWord.MatchString(w) || (w != "" && w[0] >= '0' && w[0] <= '9') || strings.HasPrefix(w, "$"):
+	case assignWord().MatchString(w) || (w != "" && w[0] >= '0' && w[0] <= '9') || strings.HasPrefix(w, "$"):
 		return 1
 	}
 	return 0
@@ -590,7 +615,7 @@ func wrapperArgLen(words []shWord, i int) int {
 // startsCommand слово — rm, rmdir или ещё одна обёртка
 func startsCommand(raw string) bool {
 	name := commandName(raw)
-	return name == "rm" || name == "rmdir" || rmWrappers[name]
+	return name == "rm" || name == "rmdir" || rmWrappers()[name]
 }
 
 // checkInline разбирает строку eval, trap или sh -c как отдельную команду
@@ -656,7 +681,7 @@ func (t *RmGuardTool) checkTargets(words []shWord, v *rmVars, src inline) []stri
 	var reasons []string
 	for k, w := range words[1:] {
 		raw := w.raw
-		if raw == "" || w.redirect || strings.HasPrefix(raw, "-") || singleQuoted.MatchString(raw) {
+		if raw == "" || w.redirect || strings.HasPrefix(raw, "-") || singleQuoted().MatchString(raw) {
 			continue
 		}
 		if reason := t.checkTarget(w, v, src); reason != nil {
@@ -675,7 +700,7 @@ func (t *RmGuardTool) checkTarget(w shWord, v *rmVars, src inline) hint {
 	if result := t.checkHomeGlobTarget(w, v); result != nil {
 		return result
 	}
-	if m := unreadVarTarget.FindStringSubmatch(raw); m != nil && m[1] != "HOME" && (!v.bound[m[1]] || v.pipeLostAssignments) {
+	if m := unreadVarTarget().FindStringSubmatch(raw); m != nil && m[1] != "HOME" && (!v.bound[m[1]] || v.pipeLostAssignments) {
 		return guardHint(src, []string{m[1]}, "")
 	}
 	if result := derivedTargetHint(raw, v); result != nil {
@@ -695,9 +720,9 @@ func (t *RmGuardTool) checkHomeGlobTarget(w shWord, v *rmVars) hint {
 	if names := varRefs(w.text); len(names) == 1 && names[0] == "HOME" {
 		homeTarget := strings.ReplaceAll(trimQuotes(raw), `"`, "")
 		homeTarget = regexp.MustCompile(`\$\{HOME(?::\?[^}]*)?\}`).ReplaceAllStringFunc(homeTarget, func(string) string { return "$HOME" })
-		if after, ok := strings.CutPrefix(homeTarget, "$HOME/"); ok && globTail.MatchString("/"+after) {
+		if after, ok := strings.CutPrefix(homeTarget, "$HOME/"); ok && globTail().MatchString("/"+after) {
 			home, present := v.lookupEnv("HOME")
-			dir := path.Join(home, globTail.ReplaceAllString("/"+after, ""))
+			dir := path.Join(home, globTail().ReplaceAllString("/"+after, ""))
 			if present && home != "" && !strings.ContainsAny(dir, "*?[$`") && (pathWithin(dir, v.cwd) || dir == path.Clean(home)) {
 				return func([]shWord, int) string {
 					return "удаление всего в HOME Claude Code остановит, укажи более узкий литеральный путь"
@@ -709,7 +734,7 @@ func (t *RmGuardTool) checkHomeGlobTarget(w shWord, v *rmVars) hint {
 }
 
 func derivedTargetHint(raw string, v *rmVars) hint {
-	if m := bareVar.FindStringSubmatch(trimGlobTail(raw)); m != nil {
+	if m := bareVar().FindStringSubmatch(trimGlobTail(raw)); m != nil {
 		if from := v.derived[m[1]+m[2]]; from != "" {
 			name := m[1] + m[2]
 			return func([]shWord, int) string {
@@ -721,7 +746,7 @@ func derivedTargetHint(raw string, v *rmVars) hint {
 }
 
 func topDirectoryTargetHint(raw string, v *rmVars, src inline) hint {
-	if m := topDirTarget.FindStringSubmatch(normalizeSlashes(raw)); m != nil {
+	if m := topDirTarget().FindStringSubmatch(normalizeSlashes(raw)); m != nil {
 		names := []string{m[1] + m[3]}
 		if m[2] != "" {
 			names = append(names, m[2])
@@ -734,8 +759,8 @@ func topDirectoryTargetHint(raw string, v *rmVars, src inline) hint {
 }
 
 func positionalTargetHint(raw string, v *rmVars) hint {
-	if positionalTarget.MatchString(raw) && !v.positionalBound {
-		name := positionalNm.FindStringSubmatch(raw)[1]
+	if positionalTarget().MatchString(raw) && !v.positionalBound {
+		name := positionalNm().FindStringSubmatch(raw)[1]
 		return func([]shWord, int) string {
 			return fmt.Sprintf("$%s в команде Bash пуст, укажи литеральный путь", name)
 		}
@@ -744,16 +769,16 @@ func positionalTargetHint(raw string, v *rmVars) hint {
 }
 
 func namedVariableTargetHint(raw, text string, v *rmVars, src inline) hint {
-	if !namedVarTarget.MatchString(raw) {
+	if !namedVarTarget().MatchString(raw) {
 		return nil
 	}
 	names := varRefs(text)
 	// "$S"/{a,b}: раскрытие скобок Claude Code не подставляет
-	if v.tracked && v.allResolved(names) && !braceExpansion.MatchString(raw) {
+	if v.tracked && v.allResolved(names) && !braceExpansion().MatchString(raw) {
 		return nil
 	}
 	for _, n := range names {
-		if normallySet[n] {
+		if normallySet()[n] {
 			return func([]shWord, int) string {
 				return fmt.Sprintf("$%s обычно задана, защита не поможет, укажи литеральный путь", n)
 			}
@@ -832,7 +857,7 @@ func countDirChanges(cmds []shCommand) int {
 	count := 0
 	for _, c := range cmds {
 		words := cdCommandWords(c.words)
-		if len(words) > 0 && dirChangers[commandName(words[0].raw)] {
+		if len(words) > 0 && dirChangers()[commandName(words[0].raw)] {
 			count++
 		}
 	}
@@ -1002,7 +1027,7 @@ func cdRealWithin(base, dir string) bool {
 // число компонентов с глобом в оставшейся относительной части пути.
 func multiLevelDirGlob(text string) bool {
 	p := path.Clean(unquoteWord(text))
-	base := globTail.ReplaceAllString(p, "")
+	base := globTail().ReplaceAllString(p, "")
 	if base == p {
 		return false
 	}
@@ -1034,12 +1059,12 @@ func trimQuotes(s string) string { return strings.Trim(s, "\"'") }
 func cdCommandWords(words []shWord) []shWord {
 	words = stripKeywords(words)
 	i := 0
-	for i < len(words) && (assignWord.MatchString(words[i].raw) || words[i].redirect) {
+	for i < len(words) && (assignWord().MatchString(words[i].raw) || words[i].redirect) {
 		i++
 	}
-	for i < len(words) && cdWrappers[commandName(words[i].raw)] {
+	for i < len(words) && cdWrappers()[commandName(words[i].raw)] {
 		i++
-		for i < len(words) && (strings.HasPrefix(words[i].raw, "-") || assignWord.MatchString(words[i].raw) || duration.MatchString(words[i].raw)) {
+		for i < len(words) && (strings.HasPrefix(words[i].raw, "-") || assignWord().MatchString(words[i].raw) || duration().MatchString(words[i].raw)) {
 			i++
 		}
 	}
@@ -1056,7 +1081,7 @@ func withInlineScripts(cmds []shCommand) []shCommand {
 	for _, c := range cmds {
 		out = append(out, c)
 		words := cdCommandWords(c.words)
-		if len(words) == 0 || !inlineShells[commandName(words[0].raw)] {
+		if len(words) == 0 || !inlineShells()[commandName(words[0].raw)] {
 			continue
 		}
 		args := words[1:]
@@ -1075,7 +1100,7 @@ func withInlineScripts(cmds []shCommand) []shCommand {
 // changesDir в команде есть смена каталога
 func changesDir(cmds []shCommand) bool {
 	for _, c := range cmds {
-		if words := cdCommandWords(c.words); words != nil && dirChangers[commandName(words[0].raw)] {
+		if words := cdCommandWords(c.words); words != nil && dirChangers()[commandName(words[0].raw)] {
 			return true
 		}
 	}
@@ -1136,7 +1161,7 @@ func rmInvocation(words []shWord, target int, replacement string) string {
 
 // stripKeywords снимает do, then, if, ! и подобные в начале команды
 func stripKeywords(words []shWord) []shWord {
-	for len(words) > 0 && rmKeywords[words[0].raw] {
+	for len(words) > 0 && rmKeywords()[words[0].raw] {
 		words = words[1:]
 	}
 	return words
@@ -1178,7 +1203,7 @@ func trimGlobTail(raw string) string {
 
 // normalizeSlashes /./ и // → /
 func normalizeSlashes(s string) string {
-	return manySlashes.ReplaceAllString(dotSlashes.ReplaceAllString(s, "/"), "/")
+	return manySlashes().ReplaceAllString(dotSlashes().ReplaceAllString(s, "/"), "/")
 }
 
 func deduplicateStrings(items []string) []string {

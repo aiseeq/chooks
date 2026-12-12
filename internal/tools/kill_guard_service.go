@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 )
@@ -196,7 +197,7 @@ func replaceSystemdRunShell(text string, c *shellcmd.Call) (string, bool, error)
 		return "", false, nil
 	}
 	pipe := words[shellAt]
-	if !safeValueRe.MatchString(pipe) {
+	if !safeValueRe().MatchString(pipe) {
 		return "", false, nil
 	}
 	at, spans, err := callWords(text, *c)
@@ -225,11 +226,13 @@ func systemdRunShellCommand(args []string) (string, bool) {
 
 // systemdExecKeys свойства службы с командой (man systemd.service, «Command
 // lines»), и у каждого вариант *Ex с теми же префиксами
-var systemdExecKeys = []string{"ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost", "ExecReload", "ExecStop", "ExecStopPost"}
+var systemdExecKeys = sync.OnceValue(func() []string {
+	return []string{"ExecCondition", "ExecStartPre", "ExecStart", "ExecStartPost", "ExecReload", "ExecStop", "ExecStopPost"}
+})
 
 // execPropertyKey — key задаёт команду службы: Exec* или Exec*Ex
 func execPropertyKey(key string) bool {
-	return slices.Contains(systemdExecKeys, strings.TrimSuffix(key, "Ex"))
+	return slices.Contains(systemdExecKeys(), strings.TrimSuffix(key, "Ex"))
 }
 
 // serviceCommands проверяет команды, которые служба systemd-run или run0 c
@@ -390,9 +393,9 @@ func (s *killScan) serviceCommandHasDynamicSelector(c shellcmd.Call, args []stri
 				return true
 			}
 		case "systemctl", "loginctl":
-			values := systemctlValues
+			values := systemctlValues()
 			if base == "loginctl" {
-				values = loginctlValues
+				values = loginctlValues()
 			}
 			operands := optionOperands(serviceCallWords(call), values)
 			if len(operands) > 0 && operands[0].literal && strings.Contains(operands[0].text, "$") {
@@ -535,7 +538,7 @@ func (w execWord) shell() string {
 }
 
 // envNameRe имя переменной окружения в ${…} и $NAME командной строки systemd
-var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*`)
+var envNameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*`) })
 
 // systemdExecWords слова командной строки systemd (без префиксов): пробелы
 // разделяют слова, кавычки ' и " держат их части вместе и снимаются, # —
@@ -617,7 +620,7 @@ func systemdWholeEnvWord(raw string) (part execPart, whole bool) {
 		return execPart{}, false
 	}
 	name := raw[1:]
-	if name == "" || envNameRe.FindString(name) != name {
+	if name == "" || envNameRe().FindString(name) != name {
 		name = "SYSTEMD_ENV"
 	}
 	return execPart{name: name, computed: true}, true
@@ -637,7 +640,7 @@ func systemdEnvRef(s string) (part execPart, width int) {
 			return execPart{name: "SYSTEMD_ENV", computed: true}, len(s)
 		}
 		name := s[2:end]
-		if name == "" || envNameRe.FindString(name) != name {
+		if name == "" || envNameRe().FindString(name) != name {
 			name = "SYSTEMD_ENV"
 		}
 		return execPart{name: name, computed: true}, end + 1
@@ -682,8 +685,10 @@ func xargsReplaceString(opts []string) string {
 
 // run0ValueOptions опции run0 со значением отдельным словом (run0 --help,
 // systemd 259)
-var run0ValueOptions = []string{"-u", "--user", "-g", "--group", "-D", "--chdir", "--machine", "--unit", "--property",
-	"--description", "--slice", "--nice", "--setenv", "--background", "--shell-prompt-prefix", "--area", "--lightweight"}
+var run0ValueOptions = sync.OnceValue(func() []string {
+	return []string{"-u", "--user", "-g", "--group", "-D", "--chdir", "--machine", "--unit", "--property",
+		"--description", "--slice", "--nice", "--setenv", "--background", "--shell-prompt-prefix", "--area", "--lightweight"}
+})
 
 // run0Options свойства --property run0, место первого слова команды и
 // viaShell — --via-shell или -i: слова команды run0 склеит в скрипт sh -c.
@@ -696,13 +701,13 @@ func run0Options(args []string) (props []word, start int, viaShell bool) {
 			return props, i + 1, viaShell
 		case a == "--via-shell" || a == "-i":
 			viaShell = true
-		case strings.HasPrefix(a, "--") && strings.Contains(a, "=") && uniqueLongOptionName(strings.SplitN(a, "=", 2)[0], run0ValueOptions, []string{"--via-shell", "--help", "--version"}) == "--property":
+		case strings.HasPrefix(a, "--") && strings.Contains(a, "=") && uniqueLongOptionName(strings.SplitN(a, "=", 2)[0], run0ValueOptions(), []string{"--via-shell", "--help", "--version"}) == "--property":
 			v := strings.SplitN(a, "=", 2)[1]
 			props = append(props, word{text: v, literal: !computedArg(v)})
-		case uniqueLongOptionName(a, run0ValueOptions, []string{"--via-shell", "--help", "--version"}) == "--property" && i+1 < len(args):
+		case uniqueLongOptionName(a, run0ValueOptions(), []string{"--via-shell", "--help", "--version"}) == "--property" && i+1 < len(args):
 			i++
 			props = append(props, word{text: args[i], literal: !computedArg(args[i])})
-		case slices.Contains(run0ValueOptions, a):
+		case slices.Contains(run0ValueOptions(), a):
 			i++
 		}
 	}

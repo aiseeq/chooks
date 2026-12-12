@@ -8,13 +8,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 )
 
 const rmWorkspaceHeader = "rm рабочей папки Bash: Claude Code спросит пользователя и будет ждать ответа. Перепиши команду:"
 
 // globTail хвост /* или /** цели, который Claude Code снимает перед сверкой
-var globTail = regexp.MustCompile(`(/\*+)+/*$`)
+var globTail = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(/\*+)+/*$`) })
 
 // workspaceReasons третья форма: цель rm или rmdir — рабочая папка Bash или
 // её родитель. Claude Code 2.1.312 останавливает такую команду запросом «This
@@ -208,7 +209,7 @@ func (t *RmGuardTool) workspaceTarget(w shWord, cwd string, dirs []string) (stri
 	if !ok {
 		return "", false, nil
 	}
-	bare := globTail.ReplaceAllString(target, "")
+	bare := globTail().ReplaceAllString(target, "")
 	if bare == "" {
 		bare = "/"
 	}
@@ -241,7 +242,7 @@ func (t *RmGuardTool) workspaceTarget(w shWord, cwd string, dirs []string) (stri
 // literalTarget цель как абсолютный путь от cwd с раскрытой ~; цели с
 // переменными и подстановками разбирают первые две формы
 func (t *RmGuardTool) literalTarget(w shWord, cwd string) (string, bool) {
-	if strings.ContainsAny(w.text, "$`") || strings.ContainsRune(w.raw, substMark) || braceExpansion.MatchString(w.text) {
+	if strings.ContainsAny(w.text, "$`") || strings.ContainsRune(w.raw, substMark) || braceExpansion().MatchString(w.text) {
 		return "", false
 	}
 	target := unquoteWord(w.text)

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
@@ -19,13 +20,15 @@ import (
 
 // protectedComms процессы, без которых падает сессия пользователя целиком:
 // init и менеджеры служб, шина, графическая оболочка, звук, вход по ssh
-var protectedComms = map[string]bool{
-	"systemd": true, "init": true, "systemd-logind": true,
-	"dbus-broker": true, "sshd": true, "sshd-session": true,
-	"Xwayland": true, "Xorg": true, "kwin_wayland": true, "kwin_x11": true,
-	"plasmashell": true, "gnome-shell": true, "sway": true, "Hyprland": true,
-	"sddm": true, "gdm": true, "pipewire": true, "wireplumber": true,
-}
+var protectedComms = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"systemd": true, "init": true, "systemd-logind": true,
+		"dbus-broker": true, "sshd": true, "sshd-session": true,
+		"Xwayland": true, "Xorg": true, "kwin_wayland": true, "kwin_x11": true,
+		"plasmashell": true, "gnome-shell": true, "sway": true, "Hyprland": true,
+		"sddm": true, "gdm": true, "pipewire": true, "wireplumber": true,
+	}
+})
 
 // KillGuardTool блокирует kill, pkill и killall, цель которых нельзя
 // проверить до запуска или которые заденут саму сессию: PID 1, systemd,
@@ -77,7 +80,7 @@ func (t *KillGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 	}
 	text := unquoted(input.Command)
 	killText := strings.Contains(text, "kill")
-	if !killText && !sessionToolWordRe.MatchString(text) && !run0WordRe.MatchString(text) && !strings.Contains(text, cgroupRoot) {
+	if !killText && !sessionToolWordRe().MatchString(text) && !run0WordRe().MatchString(text) && !strings.Contains(text, cgroupRoot) {
 		return &core.ValidationResult{IsValid: true}, nil
 	}
 
@@ -90,8 +93,8 @@ func (t *KillGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 	}
 	busAddress := requestSessionBusAddress(ctx)
 	scan := killScan{tool: t, command: command, source: input.Command, killText: killText, busAddress: busAddress,
-		signalWord: signalWordRe.MatchString(text),
-		anyBus:     busAddressRe.MatchString(text)}
+		signalWord: signalWordRe().MatchString(text),
+		anyBus:     busAddressRe().MatchString(text)}
 	if err := scan.parsedCalls(); err != nil {
 		return nil, err
 	}
@@ -164,16 +167,18 @@ type killScan struct {
 }
 
 // signalWordRe отдельное слово kill, pkill, killall, killall5
-var signalWordRe = regexp.MustCompile(`(^|[^[:alnum:]_.-])(p?kill|killall5?)([^[:alnum:]_.-]|$)`)
+var signalWordRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^[:alnum:]_.-])(p?kill|killall5?)([^[:alnum:]_.-]|$)`)
+})
 
 // signalNames утилиты, посылающие сигнал
-var signalNames = []string{"kill", "pkill", "killall", "killall5"}
+var signalNames = sync.OnceValue(func() []string { return []string{"kill", "pkill", "killall", "killall5"} })
 
 // scriptRunners команды, исполняющие свои аргументы как скрипт оболочки,
 // кроме sh -c и env -S (их видно по опции): eval, watch, trap, su -c и
 // runuser -c. Скрипт с подстановкой shellcmd не разбирает и об этом не
 // сообщает (кроме eval) — признак берётся отсюда
-var scriptRunners = []string{"eval", "watch", "trap", "su", "runuser"}
+var scriptRunners = sync.OnceValue(func() []string { return []string{"eval", "watch", "trap", "su", "runuser"} })
 
 // shellCommandOption короткая связка опций оболочки (после - или +) с c:
 // -c, -lc, -ec; bash исполняет скрипт и с +c (+xc). Длинные опции (--…)
@@ -219,7 +224,7 @@ func envSplitOption(arg string) bool {
 // скрипт из аргументов не исполняет
 func scriptArgs(c shellcmd.Call) ([]string, bool) {
 	switch {
-	case slices.Contains(scriptRunners, c.Name):
+	case slices.Contains(scriptRunners(), c.Name):
 		return c.Args, true
 	case (c.Name == "sudo" || c.Name == "doas") && privilegedInteractiveShell(c.Args):
 		return nil, true
@@ -355,7 +360,7 @@ func (s *killScan) checkScriptCall(c shellcmd.Call, calls []shellcmd.Call, scrip
 func (s *killScan) fedScriptInput(c shellcmd.Call, calls []shellcmd.Call, runner bool) string {
 	fed := ""
 	if runner || (slices.Contains(c.Via, "xargs") || slices.Contains(c.Via, "parallel")) &&
-		slices.Contains(c.Via, "-c") && implicitShellArgRe.MatchString(c.Raw) {
+		slices.Contains(c.Via, "-c") && implicitShellArgRe().MatchString(c.Raw) {
 		fed = fedIntoScript(c, calls)
 		if fed == "xargs" && !slices.ContainsFunc(xargsOptions(c, calls), replaceOption) &&
 			harmlessImplicitXargsInput(c, s.inputOf(c)) {
@@ -408,7 +413,7 @@ func knownHarmlessInput(in stdinSpan) bool {
 		return false
 	}
 	value := echoedValue(producer)
-	if value == "" || signalWordRe.MatchString(unquoted(value)) {
+	if value == "" || signalWordRe().MatchString(unquoted(value)) {
 		return false
 	}
 	return true
@@ -450,7 +455,7 @@ func (s *killScan) rewrittenCall(c shellcmd.Call, _ []shellcmd.Call) (bool, erro
 }
 
 // pkexecValues опции pkexec со значением отдельным словом
-var pkexecValues = []string{"user"}
+var pkexecValues = sync.OnceValue(func() []string { return []string{"user"} })
 
 // elevatedCommand команда, которую pkexec и machinectl shell исполнят от
 // другого пользователя (как sudo, которое снимает разбор оболочки): слова
@@ -480,7 +485,7 @@ func elevatedCommand(c shellcmd.Call) (string, bool) {
 			break
 		}
 		name := strings.TrimLeft(a, "-")
-		if !strings.Contains(name, "=") && slices.Contains(pkexecValues, name) {
+		if !strings.Contains(name, "=") && slices.Contains(pkexecValues(), name) {
 			i++
 		}
 	}
@@ -531,11 +536,13 @@ func shellWords(args []string) string {
 
 // machinectlValues опции machinectl со значением (getopt systemd v259
 // "-hp:P:als:H:M:qn:o:E:V" и длинные с required_argument)
-var machinectlValues = []string{
-	"p", "P", "s", "H", "M", "n", "o", "E",
-	"property", "kill-whom", "signal", "host", "machine", "lines", "output", "verify", "runner", "format", "uid",
-	"setenv", "max-addresses",
-}
+var machinectlValues = sync.OnceValue(func() []string {
+	return []string{
+		"p", "P", "s", "H", "M", "n", "o", "E",
+		"property", "kill-whom", "signal", "host", "machine", "lines", "output", "verify", "runner", "format", "uid",
+		"setenv", "max-addresses",
+	}
+})
 
 // machinectlCommand команда machinectl shell [[USER]@MACHINE [COMMAND …]] на
 // этой машине (MACHINE пусто или .host, без -H и -M к другой машине):
@@ -576,13 +583,13 @@ func machinectlOption(args []string, i *int) (name, value string) {
 	a := args[*i]
 	if strings.HasPrefix(a, "--") {
 		n, v, inline := strings.Cut(a[2:], "=")
-		if !inline && slices.Contains(machinectlValues, n) && *i+1 < len(args) {
+		if !inline && slices.Contains(machinectlValues(), n) && *i+1 < len(args) {
 			*i++
 			v = args[*i]
 		}
 		return n, v
 	}
-	letter, rest, next := shortValue(a, machinectlValues)
+	letter, rest, next := shortValue(a, machinectlValues())
 	if next && *i+1 < len(args) {
 		*i++
 		rest = args[*i]
@@ -665,7 +672,7 @@ func sudoAssignment(c shellcmd.Call, calls []shellcmd.Call) bool {
 		return false
 	}
 	args := c.Args
-	for len(args) > 0 && assignWord.MatchString(args[0]) {
+	for len(args) > 0 && assignWord().MatchString(args[0]) {
 		args = args[1:]
 	}
 	if len(args) == 0 {
@@ -712,11 +719,11 @@ func (s *killScan) signal(c shellcmd.Call, calls []shellcmd.Call) error {
 	// имя без каталога от ${X-/bin/kill} — «kill}»: скобка — тоже раскрытие
 	if c.Name == "" || strings.ContainsAny(c.Name, "${}") {
 		switch {
-		case signalWordRe.MatchString(withoutParamOperators(unquoted(c.Raw))):
+		case signalWordRe().MatchString(withoutParamOperators(unquoted(c.Raw))):
 			s.addReason("имя команды вычисляется при запуске ($(…), `…` или $X) рядом с kill: проверить, что исполнится, нельзя")
 		case arraySignal(c.Name, s.command):
 			s.addReason("имя команды — раскрытие переменной или массива, которым в команде присвоено слово kill (a=(kill …); \"${a[@]}\"): проверить, что исполнится, нельзя")
-		case positionalRe.MatchString(unquoted(c.Name)):
+		case positionalRe().MatchString(unquoted(c.Name)):
 			return s.positionalSignal(calls)
 		case !slices.Contains(c.Via, "ssh"):
 			return s.computedTool(c, args, via, computedNames(c, s.command))
@@ -730,16 +737,16 @@ func (s *killScan) signal(c shellcmd.Call, calls []shellcmd.Call) error {
 }
 
 // paramOperatorRe начало раскрытия с операндом: ${X:-, ${X-, ${X:=, ${X+, ${X?
-var paramOperatorRe = regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=+?]`)
+var paramOperatorRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=+?]`) })
 
 // withoutParamOperators текст, где начало раскрытия с операндом заменено
 // пробелом: слово kill в ${X:-kill} становится отдельным словом
 func withoutParamOperators(text string) string {
-	return paramOperatorRe.ReplaceAllString(text, " ")
+	return paramOperatorRe().ReplaceAllString(text, " ")
 }
 
 // positionalRe имя из позиционных параметров: $@, "$@", $*, ${@}, $1, ${1}
-var positionalRe = regexp.MustCompile(`^\$\{?[@*0-9]`)
+var positionalRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\$\{?[@*0-9]`) })
 
 // positionalSignal проверяет как сигнал слова за словом kill, pkill или
 // killall в аргументах вызовов команды: их исполнит имя из позиционных
@@ -747,7 +754,7 @@ var positionalRe = regexp.MustCompile(`^\$\{?[@*0-9]`)
 func (s *killScan) positionalSignal(calls []shellcmd.Call) error {
 	for i := range calls {
 		x := &calls[i]
-		i := slices.IndexFunc(x.Args, func(a string) bool { return slices.Contains(signalNames, filepath.Base(a)) })
+		i := slices.IndexFunc(x.Args, func(a string) bool { return slices.Contains(signalNames(), filepath.Base(a)) })
 		if i < 0 {
 			continue
 		}
@@ -778,7 +785,7 @@ func fedIntoScript(c shellcmd.Call, calls []shellcmd.Call) string {
 	if slices.Contains(c.Via, "xargs") && scriptUsesImplicitArgument(c) {
 		return "xargs"
 	}
-	if slices.Contains(c.Via, "xargs") && slices.Contains(c.Via, "-c") && implicitShellArgRe.MatchString(c.Raw) {
+	if slices.Contains(c.Via, "xargs") && slices.Contains(c.Via, "-c") && implicitShellArgRe().MatchString(c.Raw) {
 		return "xargs"
 	}
 	return ""
@@ -822,7 +829,7 @@ func privilegedInteractiveShell(args []string) bool {
 	return false
 }
 
-var implicitShellArgRe = regexp.MustCompile(`\$(?:[0-9]+|[@*])|\$\{(?:[0-9]+|[@*])\}`)
+var implicitShellArgRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\$(?:[0-9]+|[@*])|\$\{(?:[0-9]+|[@*])\}`) })
 
 func scriptUsesImplicitArgument(c shellcmd.Call) bool {
 	if c.Name == "su" || c.Name == "runuser" {
@@ -840,7 +847,7 @@ func scriptUsesImplicitArgument(c shellcmd.Call) bool {
 	if len(args) == 0 {
 		return true
 	}
-	return slices.ContainsFunc(args, func(a string) bool { return implicitShellArgRe.MatchString(a) })
+	return slices.ContainsFunc(args, func(a string) bool { return implicitShellArgRe().MatchString(a) })
 }
 
 // replaceOption опция xargs, подставляющая ввод в аргументы команды
@@ -925,7 +932,7 @@ func (s *killScan) loadProcs() error {
 			procs[i].protected = true
 			continue
 		}
-		procs[i].protected = protectedComms[procs[i].comm] || bus
+		procs[i].protected = protectedComms()[procs[i].comm] || bus
 	}
 	s.procs = procs
 	return nil
@@ -934,7 +941,7 @@ func (s *killScan) loadProcs() error {
 // check проверяет одну простую команду, если она шлёт сигнал; via — обёртка,
 // подающая аргументы из ввода (xargs, parallel)
 func (s *killScan) check(name string, args []word, via string) error {
-	if !slices.Contains(signalNames, name) {
+	if !slices.Contains(signalNames(), name) {
 		return nil
 	}
 	if err := s.loadProcs(); err != nil {
@@ -1014,7 +1021,7 @@ func (t *KillGuardTool) dangerous(pid int, procs []procInfo, ancestors map[int]b
 		return "предок этой сессии Claude (claude, оболочка, терминал или менеджер сессии)"
 	}
 	for _, p := range procs {
-		if p.pid == pid && (p.protected || protectedComms[p.comm]) {
+		if p.pid == pid && (p.protected || protectedComms()[p.comm]) {
 			return fmt.Sprintf("%s — на нём держится сессия пользователя", p.comm)
 		}
 	}
@@ -1122,7 +1129,7 @@ func substitutedPathName(c shellcmd.Call) string {
 	}
 	raw := strings.TrimPrefix(c.Raw, `"`)
 	sub := nameSubstitution(raw)
-	if sub == "" || !strings.HasPrefix(raw, sub) || signalWordRe.MatchString(unquoted(sub)) {
+	if sub == "" || !strings.HasPrefix(raw, sub) || signalWordRe().MatchString(unquoted(sub)) {
 		return ""
 	}
 	tail := strings.TrimPrefix(raw[len(sub):], `"`)
@@ -1138,7 +1145,7 @@ func substitutedPathName(c shellcmd.Call) string {
 
 // nameVarRe переменная, которую раскрывает имя вызова: ${a[@]}, ${a[0]},
 // $a, ${a}, $P$a
-var nameVarRe = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`)
+var nameVarRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`) })
 
 // arraySignal — имя вызова раскрывает переменную или массив, а в команде
 // им присвоено значение со словом сигнала: a=(kill -9 -1), a+=(…),
@@ -1148,7 +1155,7 @@ var nameVarRe = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`)
 // для оболочки
 func arraySignal(name, command string) bool {
 	return slices.ContainsFunc(assignedValues(name, command), func(v string) bool {
-		return signalWordRe.MatchString(unquoted(v))
+		return signalWordRe().MatchString(unquoted(v))
 	})
 }
 
@@ -1156,7 +1163,7 @@ func arraySignal(name, command string) bool {
 // вызова (a=(…), a+=(…), a[0]=…, X="…", export X=…), без снятия кавычек
 func assignedValues(name, command string) []string {
 	var out []string
-	for _, m := range nameVarRe.FindAllStringSubmatch(name, -1) {
+	for _, m := range nameVarRe().FindAllStringSubmatch(name, -1) {
 		assign := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + m[1] + `(\[[^\]]*\])?\+?=(\([^)]*\)|"[^"]*"|'[^']*'|\S*)`)
 		for _, a := range assign.FindAllStringSubmatch(command, -1) {
 			out = append(out, a[3])

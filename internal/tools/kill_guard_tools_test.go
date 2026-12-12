@@ -184,7 +184,7 @@ func TestKillGuardHintsContainNoBareSignalCommands(t *testing.T) {
 	hints := []struct{ name, text string }{
 		{"PID", killGuardHint}, {"защищённый процесс", protectedProcessHint},
 		{"группа", killGroupHint}, {"cgroup", cgroupHint}, {"глубина", depthHint},
-		{"tmux", toolHints["tmux"]}, {"fuser", toolHints["fuser"]},
+		{"tmux", toolHints()["tmux"]}, {"fuser", toolHints()["fuser"]},
 		{"systemctl без имени", systemctlHint("systemctl --user", false)},
 		{"systemctl с юнитом", systemctlHint("systemctl --user", true)},
 		{"systemd завершение", systemctlEndHint("systemctl --user", "exit")},
@@ -228,7 +228,7 @@ func TestKillGuardManagerHintsSayOnlyOwnTargets(t *testing.T) {
 	hints := []struct{ name, text string }{
 		{"systemd-run контейнер", systemdRunHint},
 		{"D-Bus systemctl", dbusHint},
-		{"tmux", toolHints["tmux"]},
+		{"tmux", toolHints()["tmux"]},
 		{"systemctl завершение", systemctlEndHint("systemctl --user", "exit")},
 	}
 	for _, hint := range hints {

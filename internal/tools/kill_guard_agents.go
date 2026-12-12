@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 )
@@ -19,29 +20,37 @@ import (
 // unitReason раньше. run-* — юниты systemd-run без имени: служба, scope и
 // таймер, путь, сокет при --on-*, --path-property, --socket-property;
 // run-*.mount — точки монтирования под /run, не systemd-run
-var agentUnits = []struct {
+var agentUnits = sync.OnceValue(func() []struct {
 	re     *regexp.Regexp
 	reason string
 	worker bool
-}{
-	{regexp.MustCompile(`^agent-.+\.scope$`), "юнит другого агента (agents.slice/agent-*.scope): с ним гаснет его сессия Claude", false},
-	{workerUnitRe, "юнит бойца (worker-*.service): с ним гаснет его работа, а мастер не узнает почему", true},
-	{regexp.MustCompile(`^graft-heavy-.+\.scope$`), "тяжёлая команда graft другого агента (graft-heavy-*.scope): гаснут его сборка или тесты", false},
-	{regexp.MustCompile(`^run-.+\.(service|scope|timer|path|socket)$`), "юнит systemd-run без имени (run-*): в нём может идти работа другого агента", false},
-}
+} {
+	return []struct {
+		re     *regexp.Regexp
+		reason string
+		worker bool
+	}{
+		{regexp.MustCompile(`^agent-.+\.scope$`), "юнит другого агента (agents.slice/agent-*.scope): с ним гаснет его сессия Claude", false},
+		{workerUnitRe(), "юнит бойца (worker-*.service): с ним гаснет его работа, а мастер не узнает почему", true},
+		{regexp.MustCompile(`^graft-heavy-.+\.scope$`), "тяжёлая команда graft другого агента (graft-heavy-*.scope): гаснут его сборка или тесты", false},
+		{regexp.MustCompile(`^run-.+\.(service|scope|timer|path|socket)$`), "юнит systemd-run без имени (run-*): в нём может идти работа другого агента", false},
+	}
+})
 
 // workerUnitRe юнит бойца (worker run)
-var workerUnitRe = regexp.MustCompile(`^worker-.+\.service$`)
+var workerUnitRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^worker-.+\.service$`) })
 
 // throttleProperties свойства ресурсов, которые только замедляют юнит:
 // процесс не останавливается и сигналов не получает. Память (MemoryMax,
 // MemoryHigh) и TasksMax сюда не входят: низкий предел убивает процесс
 // (OOM) или ломает его работу (fork не проходит)
-var throttleProperties = []string{
-	"IOReadBandwidthMax", "IOWriteBandwidthMax", "IOReadIOPSMax", "IOWriteIOPSMax",
-	"IOWeight", "StartupIOWeight", "IODeviceWeight", "IODeviceLatencyTargetSec",
-	"CPUWeight", "StartupCPUWeight", "CPUQuota", "CPUQuotaPeriodSec", "AllowedCPUs", "StartupAllowedCPUs",
-}
+var throttleProperties = sync.OnceValue(func() []string {
+	return []string{
+		"IOReadBandwidthMax", "IOWriteBandwidthMax", "IOReadIOPSMax", "IOWriteIOPSMax",
+		"IOWeight", "StartupIOWeight", "IODeviceWeight", "IODeviceLatencyTargetSec",
+		"CPUWeight", "StartupCPUWeight", "CPUQuota", "CPUQuotaPeriodSec", "AllowedCPUs", "StartupAllowedCPUs",
+	}
+})
 
 // throttleOnly все свойства set-property — литералы Имя=значение из
 // throttleProperties. Пустой список (свойства не видны, вызов по D-Bus) — нет
@@ -51,7 +60,7 @@ func throttleOnly(props []word) bool {
 	}
 	for _, p := range props {
 		name, _, ok := strings.Cut(p.text, "=")
-		if !p.literal || !ok || !slices.Contains(throttleProperties, name) {
+		if !p.literal || !ok || !slices.Contains(throttleProperties(), name) {
 			return false
 		}
 	}
@@ -62,7 +71,7 @@ func throttleOnly(props []word) bool {
 // с типом (unitName). Общее для systemctl и вызова тех же методов по D-Bus
 // (unitActionReason). hint — подсказка: у бойца — worker stop
 func agentUnitReason(_ string, name string) (reason, hint string) {
-	for _, u := range agentUnits {
+	for _, u := range agentUnits() {
 		if !u.re.MatchString(name) {
 			continue
 		}
@@ -75,16 +84,18 @@ func agentUnitReason(_ string, name string) (reason, hint string) {
 }
 
 // podmanValues глобальные опции podman со значением отдельным словом
-var podmanValues = []string{
-	"c", "connection", "url", "identity", "config", "conmon", "cgroup-manager", "db-backend", "events-backend",
-	"hooks-dir", "imagestore", "log-level", "module", "network-cmd-path", "network-config-dir", "out",
-	"registries-conf", "root", "runroot", "runtime", "runtime-flag", "ssh", "storage-driver", "storage-opt",
-	"tmpdir", "volumepath", "cni-config-dir",
-}
+var podmanValues = sync.OnceValue(func() []string {
+	return []string{
+		"c", "connection", "url", "identity", "config", "conmon", "cgroup-manager", "db-backend", "events-backend",
+		"hooks-dir", "imagestore", "log-level", "module", "network-cmd-path", "network-config-dir", "out",
+		"registries-conf", "root", "runroot", "runtime", "runtime-flag", "ssh", "storage-driver", "storage-opt",
+		"tmpdir", "volumepath", "cni-config-dir",
+	}
+})
 
 // podmanStopVerbs команды podman (и podman container, podman pod), которые
 // гасят контейнер: restart сначала останавливает его (сигнал процессам)
-var podmanStopVerbs = []string{"rm", "stop", "kill", "restart"}
+var podmanStopVerbs = sync.OnceValue(func() []string { return []string{"rm", "stop", "kill", "restart"} })
 
 // podmanStop — вызов podman останавливает или удаляет контейнер (pod):
 // первая команда после глобальных опций, за container и pod — следующая
@@ -96,12 +107,12 @@ func podmanStop(args []string) (string, bool) {
 			continue
 		case strings.HasPrefix(a, "-"):
 			name := strings.TrimLeft(a, "-")
-			if !strings.Contains(name, "=") && slices.Contains(podmanValues, name) {
+			if !strings.Contains(name, "=") && slices.Contains(podmanValues(), name) {
 				i++
 			}
 		case a == "container" || a == "pod":
 		default:
-			return a, slices.Contains(podmanStopVerbs, a)
+			return a, slices.Contains(podmanStopVerbs(), a)
 		}
 	}
 	return "", false
@@ -398,7 +409,7 @@ func nestedSystemdRunRemote(args []string) bool {
 // podman rm/stop/kill; name — как назвать её в причине
 func signalCommand(c shellcmd.Call) (name string, ok bool) {
 	switch {
-	case slices.Contains(signalNames, c.Name):
+	case slices.Contains(signalNames(), c.Name):
 		return c.Name, true
 	case c.Name == "podman" || c.Name == "podman-remote":
 		verb, ok := podmanStop(c.Args)
@@ -469,18 +480,20 @@ func plainWords(args []string) []word {
 // systemdRunLongFlags длинные опции systemd-run без значения (getopt
 // systemd v259, src/run/run.c); со значением — длинные из systemdRunValues.
 // Вместе — имена, до которых getopt_long дополняет сокращение (--mach)
-var systemdRunLongFlags = []string{
-	"help", "version", "user", "system", "scope", "slice-inherit", "remain-after-exit", "send-sighup", "wait",
-	"tty", "pty", "pty-late", "pipe", "quiet", "verbose", "on-timezone-change", "on-clock-change", "no-block",
-	"no-ask-password", "collect", "same-dir", "same-root-dir", "shell", "ignore-failure", "no-pager",
-}
+var systemdRunLongFlags = sync.OnceValue(func() []string {
+	return []string{
+		"help", "version", "user", "system", "scope", "slice-inherit", "remain-after-exit", "send-sighup", "wait",
+		"tty", "pty", "pty-late", "pipe", "quiet", "verbose", "on-timezone-change", "on-clock-change", "no-block",
+		"no-ask-password", "collect", "same-dir", "same-root-dir", "shell", "ignore-failure", "no-pager",
+	}
+})
 
 // systemdRunLongName полное имя длинной опции systemd-run, как его находит
 // getopt_long: точное совпадение или единственное, которое начинается с
 // name; "" — нет такой или сокращение неоднозначно (systemd-run не
 // запустится)
 func systemdRunLongName(name string) string {
-	return uniqueLongOptionName(name, systemdRunValues, systemdRunLongFlags)
+	return uniqueLongOptionName(name, systemdRunValues(), systemdRunLongFlags())
 }
 
 // systemdRunHostOption — systemd-run исполнит команду на другой машине.

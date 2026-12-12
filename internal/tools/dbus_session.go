@@ -8,13 +8,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
 
 var (
-	runtimeUserDirRe = regexp.MustCompile(`^/run/user/`)
-	dbusUnixPathRe   = regexp.MustCompile(`^unix:path=(/[A-Za-z0-9._/-]+)$`)
+	runtimeUserDirRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^/run/user/`) })
+	dbusUnixPathRe   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^unix:path=(/[A-Za-z0-9._/-]+)$`) })
 )
 
 func processArgs(raw []byte) []string {
@@ -41,7 +42,7 @@ func dbusSessionBus(p procInfo, requestAddress string, resolve func(string) (str
 		return true, nil
 	}
 	path, ok := dbusUnixPath(address)
-	if !ok || filepath.Clean(path) != path || runtimeUserDirRe.MatchString(path) {
+	if !ok || filepath.Clean(path) != path || runtimeUserDirRe().MatchString(path) {
 		return true, nil
 	}
 	for part := range strings.SplitSeq(path, "/") {
@@ -116,7 +117,7 @@ func daemonArgument(argv []string, i int) (int, string, bool, bool) {
 }
 
 func dbusUnixPath(address string) (string, bool) {
-	m := dbusUnixPathRe.FindStringSubmatch(address)
+	m := dbusUnixPathRe().FindStringSubmatch(address)
 	if m == nil {
 		return "", false
 	}

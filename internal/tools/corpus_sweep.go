@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 )
@@ -16,15 +17,17 @@ type CorpusSweepVerdict struct {
 	ParseError string   `json:"parse_error,omitempty"`
 }
 
-var corpusSearchTools = map[string]bool{
-	"rg": true, "grep": true, "egrep": true, "fgrep": true, "zgrep": true,
-	"ugrep": true, "ag": true, "find": true, "fd": true, "xargs": true,
-}
+var corpusSearchTools = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"rg": true, "grep": true, "egrep": true, "fgrep": true, "zgrep": true,
+		"ugrep": true, "ag": true, "find": true, "fd": true, "xargs": true,
+	}
+})
 
-var corpusRoots = []string{".claude/projects", ".codex", ".local/state/worker"}
+var corpusRoots = sync.OnceValue(func() []string { return []string{".claude/projects", ".codex", ".local/state/worker"} })
 
 // optionAssign ключ со значением через =: --glob=…, -o=…
-var optionAssign = regexp.MustCompile(`^--?[A-Za-z][\w-]*=`)
+var optionAssign = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^--?[A-Za-z][\w-]*=`) })
 
 // CheckCorpusSweep находит обращения к корпусу транскриптов и решает,
 // затрагивает ли команда широкую выборку.
@@ -39,7 +42,7 @@ func CheckCorpusSweep(command, home string) CorpusSweepVerdict {
 	}
 	for i := range calls {
 		call := &calls[i]
-		if corpusSearchTools[call.Name] {
+		if corpusSearchTools()[call.Name] {
 			hasSearch = true
 		}
 		for _, arg := range call.Args {
@@ -64,7 +67,7 @@ func CheckCorpusSweep(command, home string) CorpusSweepVerdict {
 }
 
 func addCorpusWord(verdict *CorpusSweepVerdict, value, home string) {
-	if assignWord.MatchString(value) || optionAssign.MatchString(value) {
+	if assignWord().MatchString(value) || optionAssign().MatchString(value) {
 		value = value[strings.IndexByte(value, '=')+1:]
 	}
 	path, ok := corpusPath(value, home)
@@ -84,7 +87,7 @@ func corpusPath(word, home string) (string, bool) {
 	if home != "" {
 		prefixes = append(prefixes, strings.TrimRight(home, "/")+"/")
 	}
-	for _, root := range corpusRoots {
+	for _, root := range corpusRoots() {
 		for _, prefix := range prefixes {
 			candidate := strings.TrimPrefix(word, prefix)
 			if candidate == word {

@@ -6,15 +6,18 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 )
 
 // sessionToolWordRe names session-ending tools without a `kill` word;
 // busAddressRe detects address overrides that can swap systemd managers.
-var busAddressRe = regexp.MustCompile(`DBUS_(SYSTEM|SESSION)_BUS_ADDRESS=`)
+var busAddressRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`DBUS_(SYSTEM|SESSION)_BUS_ADDRESS=`) })
 
-var sessionToolWordRe = regexp.MustCompile(`(^|[^[:alnum:]_.-])(loginctl|systemctl|fuser|busctl|gdbus|dbus-send|qdbus(6|-qt[56])?|kquitapp[56]?|systemd-run)([^[:alnum:]_.-]|$)`)
+var sessionToolWordRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^[:alnum:]_.-])(loginctl|systemctl|fuser|busctl|gdbus|dbus-send|qdbus(6|-qt[56])?|kquitapp[56]?|systemd-run)([^[:alnum:]_.-]|$)`)
+})
 
 // sessionTool checks session-ending tools other than kill/pkill/killall.
 // Narrow literal targets may pass; broad, ancestor, and input-fed targets
@@ -52,7 +55,7 @@ func (s *killScan) addToolReason(reason, hint string, group bool) {
 // toolReason отказ на вызов средства c.Name с аргументами args (см.
 // sessionTool): причина, подсказка, отказ на сигнал группе
 func (s *killScan) toolReason(c shellcmd.Call, args []word, via string) (reason, hint string, group bool, err error) {
-	hint = toolHints[c.Name]
+	hint = toolHints()[c.Name]
 	switch {
 	case c.Name == "loginctl":
 		reason = loginctlReason(args)
@@ -65,8 +68,8 @@ func (s *killScan) toolReason(c shellcmd.Call, args []word, via string) (reason,
 		reason = fuserReason(args, via)
 	case c.Name == "systemd-run":
 		reason, hint = systemdRunReason(args)
-	case dbusTools[c.Name] != nil:
-		dc, ok := dbusTools[c.Name](args, via)
+	case dbusTools()[c.Name] != nil:
+		dc, ok := dbusTools()[c.Name](args, via)
 		if !ok {
 			return "", "", false, nil
 		}
@@ -81,7 +84,7 @@ func (s *killScan) toolReason(c shellcmd.Call, args []word, via string) (reason,
 		reason = skillReason(args)
 	case c.Name == "tmux":
 		reason = tmuxReason(args)
-	case pythonNameRe.MatchString(c.Name):
+	case pythonNameRe().MatchString(c.Name):
 		if err := s.loadProcs(); err != nil {
 			return "", "", false, err
 		}
@@ -99,7 +102,7 @@ func computedNames(c shellcmd.Call, command string) []string {
 	}
 	var names []string
 	for _, t := range texts {
-		for _, m := range sessionToolWordRe.FindAllStringSubmatch(unquoted(t), -1) {
+		for _, m := range sessionToolWordRe().FindAllStringSubmatch(unquoted(t), -1) {
 			if !slices.Contains(names, m[2]) {
 				names = append(names, m[2])
 			}
@@ -159,10 +162,12 @@ func (s *killScan) computedTool(c shellcmd.Call, args []word, via string, names 
 
 // toolHints подсказка к отказу на средство, где узкая цель — не PID: сессия
 // tmux, порт. У systemctl она своя по отказу (unitHint)
-var toolHints = map[string]string{
-	"tmux":  "Назови цель литералом: tmux kill-session -t имя — только для своей сессии, которую запустил сам; чужую не трогай, сообщи в ответе",
-	"fuser": "Найди PID без сигнала: fuser 8080/tcp или ss -ltnp; проверь его и останови свой через pstop PID (осиротевший свой из прошлого вызова — попробуй pstop --own-unit PID)",
-}
+var toolHints = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"tmux":  "Назови цель литералом: tmux kill-session -t имя — только для своей сессии, которую запустил сам; чужую не трогай, сообщи в ответе",
+		"fuser": "Найди PID без сигнала: fuser 8080/tcp или ss -ltnp; проверь его и останови свой через pstop PID (осиротевший свой из прошлого вызова — попробуй pstop --own-unit PID)",
+	}
+})
 
 // systemctlHint подсказка к отказу systemctl с менеджером scope (systemctl
 // или systemctl --user): юнит из переменной, шаблона или ввода — назвать
@@ -179,7 +184,7 @@ func systemctlHint(scope string, named bool) string {
 // systemctlEndEffect describes the effect documented by systemctl. User
 // manager calls may still reach logind; one phrase feeds both refusal and hint.
 func systemctlEndEffect(scope, verb string) string {
-	if slices.Contains(systemctlTargetVerbs, verb) {
+	if slices.Contains(systemctlTargetVerbs(), verb) {
 		if scope == "systemctl" {
 			return "переключает цель системы и гасит юниты вне неё"
 		}
@@ -188,7 +193,7 @@ func systemctlEndEffect(scope, verb string) string {
 	if verb == "exit" && scope != "systemctl" {
 		return "гасит менеджер " + scope
 	}
-	return systemctlSystemEffects[verb]
+	return systemctlSystemEffects()[verb]
 }
 
 // systemctlEndHint подсказка к отказу на команду без юнита, гасящую сессию
@@ -250,7 +255,9 @@ func clusterTakesNext(letters string, values []string) bool {
 }
 
 // loginctlValues опции loginctl со значением
-var loginctlValues = []string{"H", "host", "M", "machine", "p", "property", "s", "signal", "kill-whom", "n", "lines", "o", "output"}
+var loginctlValues = sync.OnceValue(func() []string {
+	return []string{"H", "host", "M", "machine", "p", "property", "s", "signal", "kill-whom", "n", "lines", "o", "output"}
+})
 
 // loginEndEffect что делают loginctl terminate-*, kill-* и те же методы
 // logind по D-Bus (KillSession, TerminateUser)
@@ -260,57 +267,69 @@ const loginEndEffect = "завершает процессы сеанса или 
 // всех сеансов пользователя: свой сеанс среди них не отличить по номеру
 // (аудит-сеанс процесса и сеанс logind бывают разными)
 func loginctlReason(args []word) string {
-	ops := optionOperands(args, loginctlValues)
+	ops := optionOperands(args, loginctlValues())
 	if len(ops) == 0 {
 		return ""
 	}
-	if verb := ops[0].text; slices.Contains(loginctlEndVerbs, verb) {
+	if verb := ops[0].text; slices.Contains(loginctlEndVerbs(), verb) {
 		return "loginctl " + verb + " " + loginEndEffect
 	}
 	return ""
 }
 
 // loginctlEndVerbs команды loginctl, которые завершают процессы сеанса
-var loginctlEndVerbs = []string{"terminate-user", "kill-user", "terminate-session", "kill-session", "terminate-seat"}
+var loginctlEndVerbs = sync.OnceValue(func() []string {
+	return []string{"terminate-user", "kill-user", "terminate-session", "kill-session", "terminate-seat"}
+})
 
 // systemctlValues опции systemctl со значением отдельным словом
-var systemctlValues = []string{
-	"t", "type", "s", "signal", "p", "property", "P", "H", "host", "M", "machine", "n", "lines", "o", "output",
-	"state", "job-mode", "root", "image", "kill-whom", "kill-value", "what", "timestamp", "when", "message",
-	"boot-loader-entry", "reboot-argument", "drop-in", "check-inhibitors", "preset-mode",
-	"C", "capsule", "legend", "image-policy", "boot-loader-menu", "kill-subgroup",
-}
+var systemctlValues = sync.OnceValue(func() []string {
+	return []string{
+		"t", "type", "s", "signal", "p", "property", "P", "H", "host", "M", "machine", "n", "lines", "o", "output",
+		"state", "job-mode", "root", "image", "kill-whom", "kill-value", "what", "timestamp", "when", "message",
+		"boot-loader-entry", "reboot-argument", "drop-in", "check-inhibitors", "preset-mode",
+		"C", "capsule", "legend", "image-policy", "boot-loader-menu", "kill-subgroup",
+	}
+})
 
 // systemctlEndVerbs команды systemctl без юнита, которые гасят сессию
 // целиком: переключение цели, выход менеджера, выключение, смена корня
-var systemctlEndVerbs = []string{"isolate", "exit", "poweroff", "reboot", "halt", "kexec", "soft-reboot", "emergency", "rescue", "default", "switch-root"}
+var systemctlEndVerbs = sync.OnceValue(func() []string {
+	return []string{"isolate", "exit", "poweroff", "reboot", "halt", "kexec", "soft-reboot", "emergency", "rescue", "default", "switch-root"}
+})
 
 // systemctlTargetVerbs команды из systemctlEndVerbs, которые переключают
 // цель менеджера и останавливают юниты вне её (default, rescue и emergency
 // — isolate своей цели)
-var systemctlTargetVerbs = []string{"isolate", "default", "rescue", "emergency"}
+var systemctlTargetVerbs = sync.OnceValue(func() []string { return []string{"isolate", "default", "rescue", "emergency"} })
 
 // systemctlSystemEffects что делают прочие команды из systemctlEndVerbs
 // (man systemctl; их выполняет только системный менеджер, и с --user тоже
 // — кроме exit у --user, который гасит свой менеджер): exit вне контейнера — то же, что
 // poweroff; soft-reboot перезапускает систему, оставляя ядро; switch-root
 // машину не гасит, а меняет корень и запускает на нём новый системный менеджер
-var systemctlSystemEffects = map[string]string{
-	"poweroff": "выключает машину", "exit": "выключает машину", "halt": "останавливает машину",
-	"reboot": "перезагружает машину", "kexec": "перезагружает машину",
-	"soft-reboot": "перезапускает систему без перезагрузки ядра",
-	"switch-root": "меняет корень системы и запускает на нём новый системный менеджер",
-	// не команда systemctl: запуск shutdown.target у любого менеджера
-	"shutdown": "останавливает все службы менеджера",
-}
+var systemctlSystemEffects = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"poweroff": "выключает машину", "exit": "выключает машину", "halt": "останавливает машину",
+		"reboot": "перезагружает машину", "kexec": "перезагружает машину",
+		"soft-reboot": "перезапускает систему без перезагрузки ядра",
+		"switch-root": "меняет корень системы и запускает на нём новый системный менеджер",
+		// не команда systemctl: запуск shutdown.target у любого менеджера
+		"shutdown": "останавливает все службы менеджера",
+	}
+})
 
 // systemctlStopVerbs команды systemctl, которые останавливают, перезапускают
 // или замораживают процессы юнитов (disable и mask — с --now)
-var systemctlStopVerbs = []string{"stop", "kill", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart", "condrestart", "force-reload", "freeze"}
+var systemctlStopVerbs = sync.OnceValue(func() []string {
+	return []string{"stop", "kill", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart", "condrestart", "force-reload", "freeze"}
+})
 
 // systemctlRestartVerbs команды systemctl из systemctlStopVerbs, которые
 // запускают юнит снова
-var systemctlRestartVerbs = []string{"restart", "try-restart", "reload-or-restart", "try-reload-or-restart", "condrestart", "force-reload"}
+var systemctlRestartVerbs = sync.OnceValue(func() []string {
+	return []string{"restart", "try-restart", "reload-or-restart", "try-reload-or-restart", "condrestart", "force-reload"}
+})
 
 // restartableComms юниты (имя без .service и .socket), рестарт которых
 // сессию не гасит, и процесс в них: plasmashell (панель, рабочий стол)
@@ -318,9 +337,11 @@ var systemctlRestartVerbs = []string{"restart", "try-restart", "reload-or-restar
 // (pipewire, wireplumber) перезапускают, когда он пропал. pipewire-pulse
 // сессию не держит (нет в protectedComms): его юнит можно и так. Стоп и
 // kill — отказ, как у прочих
-var restartableComms = map[string]string{
-	"plasma-plasmashell": "plasmashell", "pipewire": "pipewire", "wireplumber": "wireplumber",
-}
+var restartableComms = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"plasma-plasmashell": "plasmashell", "pipewire": "pipewire", "wireplumber": "wireplumber",
+	}
+})
 
 // restartableComm процесс, которому рестарт юнита name (с типом) не
 // страшен; "" — такого нет
@@ -329,11 +350,13 @@ func restartableComm(name string) string {
 	if !ok {
 		base, _ = strings.CutSuffix(name, ".socket")
 	}
-	return restartableComms[base]
+	return restartableComms()[base]
 }
 
 // unitSuffixes типы юнитов: имя без них systemctl дополняет .service
-var unitSuffixes = []string{".service", ".socket", ".target", ".scope", ".slice", ".timer", ".mount", ".automount", ".path", ".device", ".swap"}
+var unitSuffixes = sync.OnceValue(func() []string {
+	return []string{".service", ".socket", ".target", ".scope", ".slice", ".timer", ".mount", ".automount", ".path", ".device", ".swap"}
+})
 
 // systemctlReason rejects actions affecting session ancestors, protected
 // processes, broad targets, and input-fed units. unitActionReason shares the
@@ -341,11 +364,11 @@ var unitSuffixes = []string{".service", ".socket", ".target", ".scope", ".slice"
 // managers because systemctl follows the request environment.
 func (t *KillGuardTool) systemctlReason(args []word, via string, anyBus bool, procs []procInfo) (reason, hint string) {
 	a := systemctlFlags(args)
-	ops := optionOperands(args, systemctlValues)
+	ops := optionOperands(args, systemctlValues())
 	if len(ops) == 0 {
 		return "", ""
 	}
-	if o := busOptions(args, systemctlValues); o.capsule && !o.transport && !slices.Contains(systemctlEndVerbs, ops[0].text) {
+	if o := busOptions(args, systemctlValues()); o.capsule && !o.transport && !slices.Contains(systemctlEndVerbs(), ops[0].text) {
 		// systemctl -C имя — юниты менеджера пользователя капсулы, не этой
 		// сессии. poweroff и прочие systemctlEndVerbs systemctl может
 		// отдать logind — их отказ остаётся
@@ -398,11 +421,11 @@ func (t *KillGuardTool) unitActionReason(label string, a unitAction, via string,
 		return reason, hint
 	}
 	switch {
-	case slices.Contains(systemctlEndVerbs, verb):
+	case slices.Contains(systemctlEndVerbs(), verb):
 		return label + " " + systemctlEndEffect(scope, verb) + ": гаснут сессии Claude, терминал и графическая оболочка", systemctlEndHint(scope, verb)
 	case verb == "kill" && a.zero:
 		return "", ""
-	case slices.Contains(systemctlStopVerbs, verb) || verb == "set-property" || a.now && (verb == "disable" || verb == "mask"):
+	case slices.Contains(systemctlStopVerbs(), verb) || verb == "set-property" || a.now && (verb == "disable" || verb == "mask"):
 	default:
 		return "", ""
 	}
@@ -412,7 +435,7 @@ func (t *KillGuardTool) unitActionReason(label string, a unitAction, via string,
 	hosts := t.sessionUnits(procs, a.user, "")
 	for _, u := range a.units {
 		h := hosts
-		if spare := restartableComm(unitName(u.text)); spare != "" && slices.Contains(systemctlRestartVerbs, verb) {
+		if spare := restartableComm(unitName(u.text)); spare != "" && slices.Contains(systemctlRestartVerbs(), verb) {
 			h = t.sessionUnits(procs, a.user, spare)
 		}
 		if reason, hint := actionUnitReason(a, u, h); reason != "" {
@@ -433,7 +456,7 @@ func actionUnitReason(a unitAction, u word, hosts map[string]string) (reason, hi
 	}
 	if reason == "" && u.literal {
 		name := unitName(u.text)
-		if a.verb == "set-property" && workerUnitRe.MatchString(name) && throttleOnly(a.props) {
+		if a.verb == "set-property" && workerUnitRe().MatchString(name) && throttleOnly(a.props) {
 			// предел IO или CPU бойца замедляет его, а не гасит: мастер
 			// унимает бойца, который вешает машину, не останавливая его
 			return "", ""
@@ -467,7 +490,7 @@ func unitHint(scope, verb string, named bool) string {
 
 // startVerbs команды systemctl, которые запускают юнит (restart — после
 // остановки)
-var startVerbs = []string{"start", "restart", "reload-or-restart"}
+var startVerbs = sync.OnceValue(func() []string { return []string{"start", "restart", "reload-or-restart"} })
 
 // userEndTargets цели менеджера пользователя, запуск которых гасит его, как
 // systemctl --user exit; systemEndTargets — цели системного менеджера, как
@@ -479,30 +502,34 @@ var startVerbs = []string{"start", "restart", "reload-or-restart"}
 // rescue.target и emergency.target (и их службы) переводят систему в
 // однопользовательский режим, как systemctl rescue и emergency
 var (
-	userEndTargets = map[string]string{
-		"exit.target": "exit", "systemd-exit.service": "exit", "shutdown.target": "shutdown",
-	}
-	systemEndTargets = map[string]string{
-		"poweroff.target": "poweroff", "runlevel0.target": "poweroff", "systemd-poweroff.service": "poweroff",
-		"reboot.target": "reboot", "runlevel6.target": "reboot", "ctrl-alt-del.target": "reboot", "systemd-reboot.service": "reboot",
-		"halt.target": "halt", "systemd-halt.service": "halt",
-		"kexec.target": "kexec", "systemd-kexec.service": "kexec",
-		"soft-reboot.target": "soft-reboot", "systemd-soft-reboot.service": "soft-reboot",
-		"exit.target": "exit", "systemd-exit.service": "exit", "shutdown.target": "shutdown",
-		"rescue.target": "rescue", "runlevel1.target": "rescue", "rescue.service": "rescue", "emergency.target": "emergency", "emergency.service": "emergency",
-	}
+	userEndTargets = sync.OnceValue(func() map[string]string {
+		return map[string]string{
+			"exit.target": "exit", "systemd-exit.service": "exit", "shutdown.target": "shutdown",
+		}
+	})
+	systemEndTargets = sync.OnceValue(func() map[string]string {
+		return map[string]string{
+			"poweroff.target": "poweroff", "runlevel0.target": "poweroff", "systemd-poweroff.service": "poweroff",
+			"reboot.target": "reboot", "runlevel6.target": "reboot", "ctrl-alt-del.target": "reboot", "systemd-reboot.service": "reboot",
+			"halt.target": "halt", "systemd-halt.service": "halt",
+			"kexec.target": "kexec", "systemd-kexec.service": "kexec",
+			"soft-reboot.target": "soft-reboot", "systemd-soft-reboot.service": "soft-reboot",
+			"exit.target": "exit", "systemd-exit.service": "exit", "shutdown.target": "shutdown",
+			"rescue.target": "rescue", "runlevel1.target": "rescue", "rescue.service": "rescue", "emergency.target": "emergency", "emergency.service": "emergency",
+		}
+	})
 )
 
 // endTargetReason отказ на запуск цели, которая гасит менеджер или машину
 // (systemctl --user start exit.target, StartUnit poweroff.target): то же,
 // что systemctl --user exit и systemctl poweroff
 func endTargetReason(label string, a unitAction) (reason, hint string) {
-	if !slices.Contains(startVerbs, a.verb) && !(a.now && a.verb == "enable") {
+	if !slices.Contains(startVerbs(), a.verb) && !(a.now && a.verb == "enable") {
 		return "", ""
 	}
-	targets := systemEndTargets
+	targets := systemEndTargets()
 	if a.user {
-		targets = userEndTargets
+		targets = userEndTargets()
 	}
 	scope := a.scope()
 	for _, u := range a.units {
@@ -527,12 +554,12 @@ func systemctlFlags(args []word) (a unitAction) {
 			return a
 		case strings.HasPrefix(t, "--"):
 			name, value, inline := strings.Cut(t[2:], "=")
-			if !inline && slices.Contains(systemctlValues, name) {
+			if !inline && slices.Contains(systemctlValues(), name) {
 				value = optionValue(args, &i, "").text
 			}
 			systemctlOption(&a, name, value)
 		case len(t) > 1 && t[0] == '-':
-			letter, rest, _ := shortValue(t, systemctlValues)
+			letter, rest, _ := shortValue(t, systemctlValues())
 			if letter != "" {
 				systemctlOption(&a, letter, optionValue(args, &i, rest).text)
 			}
@@ -566,18 +593,20 @@ func unitName(text string) string {
 
 // hasUnitSuffix — у имени есть тип юнита (.service, .scope)
 func hasUnitSuffix(text string) bool {
-	return slices.ContainsFunc(unitSuffixes, func(s string) bool { return strings.HasSuffix(text, s) })
+	return slices.ContainsFunc(unitSuffixes(), func(s string) bool { return strings.HasSuffix(text, s) })
 }
 
 // sessionScopeRe юнит сеанса logind: session-3.scope, session-c2.scope
-var sessionScopeRe = regexp.MustCompile(`^session-[^.]+\.scope$`)
+var sessionScopeRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^session-[^.]+\.scope$`) })
 
 // unitAliases алиасы юнитов, за которыми идёт процесс сессии: в cgroup
 // стоит имя настоящего юнита (dbus.service → dbus-broker.service)
-var unitAliases = map[string][]string{
-	"display-manager.service": {"sddm.service", "gdm.service", "lightdm.service"},
-	"dbus.service":            {"dbus-broker.service", "dbus-daemon.service"},
-}
+var unitAliases = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"display-manager.service": {"sddm.service", "gdm.service", "lightdm.service"},
+		"dbus.service":            {"dbus-broker.service", "dbus-daemon.service"},
+	}
+})
 
 // unitHosts юниты, чьи процессы гаснут со стопом юнита name: он сам, за
 // сокетом — служба того же имени (dbus.socket → dbus.service: служба
@@ -588,7 +617,7 @@ func unitHosts(name string) []string {
 		out = append(out, base+".service")
 	}
 	for _, n := range out {
-		out = append(out, unitAliases[n]...)
+		out = append(out, unitAliases()[n]...)
 	}
 	return out
 }
@@ -605,7 +634,7 @@ func unitReason(u word, hosts map[string]string) string {
 		return "шаблон или {…} выбирает юниты при запуске, среди них может быть юнит этой сессии"
 	case strings.HasSuffix(name, ".target") || name == "-.slice":
 		return "с целью или корневым срезом остановятся связанные юниты, проверка их не сверяет"
-	case sessionScopeRe.MatchString(name):
+	case sessionScopeRe().MatchString(name):
 		return "сеанс logind: с ним завершатся процессы сеанса, как от loginctl terminate-session"
 	}
 	for _, n := range unitHosts(name) {
@@ -621,7 +650,7 @@ func unitReason(u word, hosts map[string]string) string {
 }
 
 // userManagerRe юнит менеджера пользователя в пути cgroup: user@1000.service
-var userManagerRe = regexp.MustCompile(`^user@[0-9]+\.service$`)
+var userManagerRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^user@[0-9]+\.service$`) })
 
 // sessionUnits юниты, в cgroup которых идут предки этой сессии и процессы,
 // без которых падает сессия пользователя, — с причиной. user — юниты
@@ -632,7 +661,7 @@ func (t *KillGuardTool) sessionUnits(procs []procInfo, user bool, spare string) 
 	out := map[string]string{}
 	t.eachSessionCgroup(procs, spare, func(p procInfo, why, path string) {
 		parts := strings.Split(strings.Trim(path, "/"), "/")
-		k := slices.IndexFunc(parts, userManagerRe.MatchString)
+		k := slices.IndexFunc(parts, userManagerRe().MatchString)
 		units := parts
 		if k >= 0 && user {
 			units = parts[k+1:]
@@ -673,10 +702,10 @@ func (t *KillGuardTool) eachSessionCgroup(procs []procInfo, spare string, fn fun
 }
 
 // portRe порт fuser: 8080/tcp, 8080,host,80/udp
-var portRe = regexp.MustCompile(`^[0-9]*(,[^/]*)?/(tcp|udp)$`)
+var portRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]*(,[^/]*)?/(tcp|udp)$`) })
 
 // barePortRe порт без /tcp при fuser -n tcp: 8080, 8080,host,80
-var barePortRe = regexp.MustCompile(`^[0-9]+(,.*)?$`)
+var barePortRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]+(,.*)?$`) })
 
 // fuserArgs разобранные аргументы fuser: -k, -m (вся файловая система),
 // -n tcp|udp (имена — порты) и имена
@@ -697,7 +726,7 @@ func parseFuserArgs(args []word) fuserArgs {
 			fa.mount = true
 		case a.text == "--namespace":
 			fa.ports = isPortSpace(optionValue(args, &i, "").text)
-		case a.text == "-" || strings.HasPrefix(a.text, "--") || len(a.text) > 1 && a.text[0] == '-' && signalNameRe.MatchString(a.text[1:]):
+		case a.text == "-" || strings.HasPrefix(a.text, "--") || len(a.text) > 1 && a.text[0] == '-' && signalNameRe().MatchString(a.text[1:]):
 		case len(a.text) > 1 && a.text[0] == '-':
 			fa.shortOptions(args, &i)
 		default:
@@ -744,7 +773,7 @@ func fuserReason(args []word, via string) string {
 		switch {
 		case !n.literal:
 			return fmt.Sprintf("fuser -k %s: цель вычисляется при запуске, проверить её заранее нельзя", n.text)
-		case portRe.MatchString(n.text) || fa.ports && barePortRe.MatchString(n.text):
+		case portRe().MatchString(n.text) || fa.ports && barePortRe().MatchString(n.text):
 		default:
 			return fmt.Sprintf("fuser -k %s шлёт сигнал всем, кто держит файл, каталог или терминал (оболочка в каталоге, claude, терминал на pts): найди PID через fuser -v %s или ss -ltnp, проверь его и останови свой через pstop PID (осиротевший свой из прошлого вызова — попробуй pstop --own-unit PID); отказал — сигнал не шли", n.text, n.text)
 		}
@@ -846,7 +875,7 @@ func tmuxWords(args []word) []word {
 }
 
 // tmuxKillCommands команды tmux, гасящие сервер, сессию, окно или панель
-var tmuxKillCommands = []string{"kill-server", "kill-session", "kill-window", "kill-pane"}
+var tmuxKillCommands = sync.OnceValue(func() []string { return []string{"kill-server", "kill-session", "kill-window", "kill-pane"} })
 
 // tmuxCommand полное имя команды tmux kill-*: tmux принимает и алиас
 // (killw, killp), и однозначное начало имени (kill-ser, kill-ses, kill-p).
@@ -859,7 +888,7 @@ func tmuxCommand(name string) string {
 		return "kill-pane"
 	}
 	var found []string
-	for _, c := range tmuxKillCommands {
+	for _, c := range tmuxKillCommands() {
 		if strings.HasPrefix(c, name) {
 			found = append(found, c)
 		}
@@ -879,7 +908,7 @@ func tmuxCommandReason(cmd []word) string {
 	switch {
 	case name == "kill-server":
 		return "tmux kill-server гасит все сессии tmux, в том числе ту, где может идти Claude; свой сервер — tmux -L имя"
-	case !slices.Contains(tmuxKillCommands, name):
+	case !slices.Contains(tmuxKillCommands(), name):
 		return ""
 	}
 	target := false
@@ -906,16 +935,18 @@ func tmuxCommandReason(cmd []word) string {
 }
 
 // pythonNameRe интерпретатор python: python, python3, python3.12
-var pythonNameRe = regexp.MustCompile(`^python[0-9.]*$`)
+var pythonNameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^python[0-9.]*$`) })
 
 // pyKillRe вызов os.kill или os.killpg с двумя аргументами (один уровень скобок в каждом)
-var pyKillRe = regexp.MustCompile(`\bos\s*\.\s*(kill|killpg)\s*\(\s*((?:[^,()]|\([^()]*\))*?)\s*,\s*((?:[^,()]|\([^()]*\))*?)\s*\)`)
+var pyKillRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\bos\s*\.\s*(kill|killpg)\s*\(\s*((?:[^,()]|\([^()]*\))*?)\s*,\s*((?:[^,()]|\([^()]*\))*?)\s*\)`)
+})
 
 // pyIntRe целое литералом
-var pyIntRe = regexp.MustCompile(`^-?[0-9]+$`)
+var pyIntRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^-?[0-9]+$`) })
 
 // pyKillWordRe упоминание os.kill или os.killpg в скрипте
-var pyKillWordRe = regexp.MustCompile(`\bos\s*\.\s*kill(pg)?\b`)
+var pyKillWordRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\bos\s*\.\s*kill(pg)?\b`) })
 
 // pythonReason os.kill и os.killpg в скрипте python, который виден в
 // команде (-c или here-doc и here-string на вход без файла скрипта): PID —
@@ -923,8 +954,8 @@ var pyKillWordRe = regexp.MustCompile(`\bos\s*\.\s*kill(pg)?\b`)
 // сигнал 0 — можно. Вызов, который не разобрать, — отказ
 func (t *KillGuardTool) pythonReason(c shellcmd.Call, args []word, procs []procInfo) (string, bool) {
 	for _, script := range pythonScripts(c, args) {
-		calls := pyKillRe.FindAllStringSubmatch(script, -1)
-		if len(calls) < len(pyKillWordRe.FindAllString(script, -1)) {
+		calls := pyKillRe().FindAllStringSubmatch(script, -1)
+		if len(calls) < len(pyKillWordRe().FindAllString(script, -1)) {
 			return c.Name + ": os.kill в скрипте не разобрать (PID и сигнал — два простых аргумента), проверить цель нельзя", false
 		}
 		for _, m := range calls {
@@ -935,7 +966,7 @@ func (t *KillGuardTool) pythonReason(c shellcmd.Call, args []word, procs []procI
 			if m[1] == "killpg" {
 				return fmt.Sprintf("%s: os.killpg(%s, …) шлёт сигнал группе процессов целиком; кто в ней, проверка не сверяет", c.Name, m[2]), true
 			}
-			pid := word{text: m[2], literal: pyIntRe.MatchString(m[2])}
+			pid := word{text: m[2], literal: pyIntRe().MatchString(m[2])}
 			if reason, group := t.checkKill([]word{{text: "--", literal: true}, pid}, procs); reason != "" {
 				return fmt.Sprintf("%s: os.kill(%s, …): %s", c.Name, m[2], reason), group
 			}

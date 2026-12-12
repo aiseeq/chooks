@@ -6,28 +6,38 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 )
 
 const depthHint = "Запусти напрямую. PID найди через pgrep -a '[x]yz'; своего потомка останови pstop PID, осиротевшего своего из прошлого вызова попробуй pstop --own-unit PID; отказал — сигнал не шли. Чужой юнит проверь: systemctl --user status имя.service"
 
-var run0WordRe, dynamicCommandNameRe = regexp.MustCompile(`(^|[^[:alnum:]_.-])run0([^[:alnum:]_.-]|$)`), regexp.MustCompile(`^\s*"?\$([[:alpha:]_][[:alnum:]_]*|\{[[:alpha:]_][[:alnum:]_]*\})"?($|[[:space:]])`)
-var notLevels = []string{"-c", "--command", "pipe", "command", "builtin", "exec", "time", "eval", "-exec", "-execdir", "-ok", "-okdir"}
+var run0WordRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^[:alnum:]_.-])run0([^[:alnum:]_.-]|$)`)
+})
+var dynamicCommandNameRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\s*"?\$([[:alpha:]_][[:alnum:]_]*|\{[[:alpha:]_][[:alnum:]_]*\})"?($|[[:space:]])`)
+})
+var notLevels = sync.OnceValue(func() []string {
+	return []string{"-c", "--command", "pipe", "command", "builtin", "exec", "time", "eval", "-exec", "-execdir", "-ok", "-okdir"}
+})
 
 func wrapperLevels(via []string) int {
 	n := 0
 	for i, v := range via {
 		base := path.Base(v)
 		busyboxShell := base == "busybox" && i+1 < len(via) && slices.Contains([]string{"sh", "ash", "bash"}, path.Base(via[i+1]))
-		if !busyboxShell && !slices.Contains(notLevels, v) && !inlineShells[base] && base != "fish" {
+		if !busyboxShell && !slices.Contains(notLevels(), v) && !inlineShells()[base] && base != "fish" {
 			n++
 		}
 	}
 	return n
 }
 
-var stopVerbs = slices.Concat(systemctlStopVerbs, systemctlEndVerbs, loginctlEndVerbs)
+var stopVerbs = sync.OnceValue(func() []string {
+	return slices.Concat(systemctlStopVerbs(), systemctlEndVerbs(), loginctlEndVerbs())
+})
 
 func depthSignal(c shellcmd.Call) (name string, ok bool) {
 	if name, ok := signalCommand(c); ok {
@@ -35,12 +45,12 @@ func depthSignal(c shellcmd.Call) (name string, ok bool) {
 	}
 	switch c.Name {
 	case "systemctl", "loginctl":
-		values := systemctlValues
+		values := systemctlValues()
 		if c.Name == "loginctl" {
-			values = loginctlValues
+			values = loginctlValues()
 		}
 		ops := optionOperands(plainWords(c.Args), values)
-		if len(ops) > 0 && slices.Contains(stopVerbs, ops[0].text) {
+		if len(ops) > 0 && slices.Contains(stopVerbs(), ops[0].text) {
 			return c.Name + " " + ops[0].text, true
 		}
 	case "fuser":
@@ -57,13 +67,13 @@ func depthSignal(c shellcmd.Call) (name string, ok bool) {
 	return c.Name, false
 }
 func (s *killScan) depthReason(c shellcmd.Call, calls []shellcmd.Call) string {
-	if c.Offset < 0 && dynamicCommandNameRe.MatchString(c.Raw) && s.visibleDynamicSignal(c) {
+	if c.Offset < 0 && dynamicCommandNameRe().MatchString(c.Raw) && s.visibleDynamicSignal(c) {
 		return "имя команды вычисляется при запуске, а в тексте видна команда сигнала: такую форму хук не разбирает"
 	}
 	if wrapperLevels(c.Via) < 2 || slices.Contains(c.Via, "ssh") || systemdRunElsewhere(c, calls) {
 		return ""
 	}
-	chain := strings.Join(slices.DeleteFunc(slices.Clone(c.Via), func(v string) bool { return slices.Contains(notLevels, v) }), " → ")
+	chain := strings.Join(slices.DeleteFunc(slices.Clone(c.Via), func(v string) bool { return slices.Contains(notLevels(), v) }), " → ")
 	if name, ok := depthSignal(c); ok && !harmlessDepthSignal(c) {
 		return name + " под обёртками " + chain + ": глубже одной обёртки хук команду не разбирает"
 	}
@@ -95,32 +105,34 @@ func harmlessDepthSignal(c shellcmd.Call) bool {
 	return false
 }
 
-var feedMarkers = []string{":::", "::::", ":::+", "::::+"}
-var feedSplitOptions = []string{"--pipe", "--pipepart", "--cat", "--fifo", "-C", "--colsep", "--arg-sep", "--arg-file-sep", "-d", "--delimiter", "-0", "--null"}
+var feedMarkers = sync.OnceValue(func() []string { return []string{":::", "::::", ":::+", "::::+"} })
+var feedSplitOptions = sync.OnceValue(func() []string {
+	return []string{"--pipe", "--pipepart", "--cat", "--fifo", "-C", "--colsep", "--arg-sep", "--arg-file-sep", "-d", "--delimiter", "-0", "--null"}
+})
 
 func feedWords(name string, args []string) (head, values []string, stdin, literal bool) {
 	j := len(args)
-	if k := slices.IndexFunc(args, func(a string) bool { return slices.Contains(feedMarkers, a) }); k >= 0 && name == "parallel" {
+	if k := slices.IndexFunc(args, func(a string) bool { return slices.Contains(feedMarkers(), a) }); k >= 0 && name == "parallel" {
 		j = k
 	}
 	head, literal = args[:j], true
 	sources := 0
 	file := func(f string) {
-		in := f == "-" || stdinPathRe.MatchString(path.Clean(f))
+		in := f == "-" || stdinPathRe().MatchString(path.Clean(f))
 		sources, stdin, literal = sources+1, stdin || in, literal && in
 	}
 	for i, a := range head {
 		switch {
 		case (a == "-a" || a == "--arg-file") && i+1 < len(head):
 			file(head[i+1])
-		case slices.Contains(feedSplitOptions, a):
+		case slices.Contains(feedSplitOptions(), a):
 			literal = false
 		}
 	}
 	from := ""
 	for _, a := range args[j:] {
 		switch {
-		case slices.Contains(feedMarkers, a):
+		case slices.Contains(feedMarkers(), a):
 			from = a
 			sources++
 		case strings.HasPrefix(from, "::::"):
@@ -132,7 +144,7 @@ func feedWords(name string, args []string) (head, values []string, stdin, litera
 	return head, values, stdin || name != "sem" && sources == 0, literal && sources <= 1
 }
 
-var feeders = []string{"parallel", "sem", "xargs"}
+var feeders = sync.OnceValue(func() []string { return []string{"parallel", "sem", "xargs"} })
 
 func feedSignals(head, values []string, start int) ([]shellcmd.Call, error) {
 	for i := max(start, 0); i <= len(head); i++ {
@@ -153,7 +165,7 @@ func feedSignals(head, values []string, start int) ([]shellcmd.Call, error) {
 		}
 		var sig []shellcmd.Call
 		for j := range calls {
-			if _, ok := depthSignal(calls[j]); ok && !harmlessDepthSignal(calls[j]) || slices.Contains(feeders, calls[j].Name) {
+			if _, ok := depthSignal(calls[j]); ok && !harmlessDepthSignal(calls[j]) || slices.Contains(feeders(), calls[j].Name) {
 				sig = append(sig, calls[j])
 			}
 		}
@@ -194,7 +206,7 @@ func (s *killScan) visibleDynamicSignal(c shellcmd.Call) bool {
 	return false
 }
 func (s *killScan) feedCall(c shellcmd.Call, calls []shellcmd.Call) error {
-	if !slices.Contains(feeders, c.Name) || slices.Contains(c.Via, "ssh") || systemdRunElsewhere(c, calls) {
+	if !slices.Contains(feeders(), c.Name) || slices.Contains(c.Via, "ssh") || systemdRunElsewhere(c, calls) {
 		return nil
 	}
 	head, values, stdin, literal := feedWords(c.Name, c.Args)
@@ -312,7 +324,7 @@ func (s *killScan) signalIn(sig []shellcmd.Call) (string, bool) {
 		if n, ok := depthSignal(sig[i]); ok {
 			return n, true
 		}
-		if !slices.Contains(feeders, sig[i].Name) {
+		if !slices.Contains(feeders(), sig[i].Name) {
 			continue
 		}
 		head, values, _, _ := feedWords(sig[i].Name, sig[i].Args)
@@ -377,7 +389,7 @@ func (s *killScan) feedWrapperLevels(c shellcmd.Call, via []string) int {
 	return wrapperLevels(via)
 }
 func inputShellName(name string) bool {
-	return inlineShells[path.Base(name)] || path.Base(name) == "fish"
+	return inlineShells()[path.Base(name)] || path.Base(name) == "fish"
 }
 func feedTemplateArgs(c shellcmd.Call) []string {
 	head, _, _, _ := feedWords(c.Name, c.Args)
@@ -396,7 +408,7 @@ func feedShellConsumesInput(c shellcmd.Call) bool {
 		for i := range parsed {
 			call := &parsed[i]
 			for i, a := range call.Args {
-				if shellCOption.MatchString(a) && i+1 < len(call.Args) {
+				if shellCOption().MatchString(a) && i+1 < len(call.Args) {
 					body := strings.Join(call.Args[i+1:], " ")
 					return body != "true" && !strings.HasPrefix(body, "echo")
 				}

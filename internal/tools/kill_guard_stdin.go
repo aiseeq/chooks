@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
@@ -51,21 +52,21 @@ type stdinScope struct {
 
 // shellCOption опция -c оболочки, возможно в связке (-c, -ec, -lc): слово за
 // ней — скрипт
-var shellCOption = regexp.MustCompile(`^-[a-zA-Z]*c[a-zA-Z]*$`)
+var shellCOption = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^-[a-zA-Z]*c[a-zA-Z]*$`) })
 
 // stdinPathRe пути к своему вводу после path.Clean: /dev/stdin, /dev/fd/0,
 // /proc/self/fd/0, /proc/$$/fd/0, /proc/thread-self/fd/0
-var stdinPathRe = regexp.MustCompile(`^/(dev/stdin|dev/fd/0+|proc/[^/]+/fd/0+)$`)
+var stdinPathRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^/(dev/stdin|dev/fd/0+|proc/[^/]+/fd/0+)$`) })
 
 // fdPathRe путь к дескриптору после path.Clean: /dev/fd/N, /proc/*/fd/N
 // (exec 3< "$F"; cat /dev/fd/3) — что в нём, не видно
-var fdPathRe = regexp.MustCompile(`^/(dev/fd|proc/[^/]+/fd)/`)
+var fdPathRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^/(dev/fd|proc/[^/]+/fd)/`) })
 
 // stdinPath — слово (операнд оболочки) называет её ввод: - или путь к нему
 // в любом написании (/dev/fd/./0, //dev/stdin, "/proc/$$/fd/0")
 func stdinPath(word string) bool {
 	w := strings.NewReplacer(`"`, "", `'`, "").Replace(word)
-	return w == "-" || strings.HasPrefix(w, "/") && stdinPathRe.MatchString(path.Clean(w))
+	return w == "-" || strings.HasPrefix(w, "/") && stdinPathRe().MatchString(path.Clean(w))
 }
 
 // stdinSpans участки text (места — со сдвигом base) с заданным вводом, в том
@@ -112,7 +113,7 @@ func stdinSpans(log core.Logger, text string, base, depth int) ([]stdinSpan, err
 func scriptSpans(log core.Logger, x *syntax.CallExpr, base, depth int) []stdinSpan {
 	var spans []stdinSpan
 	for i := 1; i < len(x.Args); i++ {
-		if !shellCOption.MatchString(x.Args[i-1].Lit()) {
+		if !shellCOption().MatchString(x.Args[i-1].Lit()) {
 			continue
 		}
 		script, at, ok := scriptText(x.Args[i])
@@ -202,7 +203,7 @@ func catFiles(st *syntax.Stmt) bool {
 	}
 	for _, w := range call.Args[1:] {
 		v, literal := literalValue(w)
-		if !literal || v == "" || strings.HasPrefix(v, "-") || stdinPath(v) || fdPathRe.MatchString(path.Clean(v)) ||
+		if !literal || v == "" || strings.HasPrefix(v, "-") || stdinPath(v) || fdPathRe().MatchString(path.Clean(v)) ||
 			slices.ContainsFunc(w.Parts, globPart) {
 			return false
 		}

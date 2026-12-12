@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -25,37 +26,41 @@ import (
 // числе после подстановки: `"$Y"-C.claude`, `${Y}-C.claude`, `$(…)-C.claude`)
 // или переменная `$X.claude`: граница, которую не определить по литералу, —
 // путь
-var agentsPathToken = regexp.MustCompile(`(?i)(?:^|[/=:{,]|^-[a-z]+)agents(?:/|$|[,}])|(?:^|[^a-z0-9_]|(?:^\\?|\$\w*)-[a-z"'\\]+|\$\w+)\.claude/?(?:$|[,}])`)
+var agentsPathToken = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[/=:{,]|^-[a-z]+)agents(?:/|$|[,}])|(?:^|[^a-z0-9_]|(?:^\\?|\$\w*)-[a-z"'\\]+|\$\w+)\.claude/?(?:$|[,}])`)
+})
 
 // agentsPathInText — путь agents/ внутри текста с пробелами (строка
 // скрипта, тело heredoc): слово agents без косой рядом — проза, не путь.
 // Каталог .claude в тексте ищет claudeDirectoryInText
-var agentsPathInText = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_.-])agents/|/agents(?:$|[^a-z0-9_.-])|(?:^|[\s"'])-[a-z]+agents(?:/|$|[^a-z0-9_.-])`)
+var agentsPathInText = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[^a-z0-9_.-])agents/|/agents(?:$|[^a-z0-9_.-])|(?:^|[\s"'])-[a-z]+agents(?:/|$|[^a-z0-9_.-])`)
+})
 
 // claudeDirectoryWord — .claude с правой границей слова в тексте
-var claudeDirectoryWord = regexp.MustCompile(`(?i)\.claude/?(?:$|[\s"'),;|&>}])`)
+var claudeDirectoryWord = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\.claude/?(?:$|[\s"'),;|&>}])`) })
 
 func mentionsAgentsPath(text string) bool {
 	if strings.ContainsAny(text, " \t\n") {
 		return pathInText(text)
 	}
-	return agentsPathToken.MatchString(text)
+	return agentsPathToken().MatchString(text)
 }
 
 // lineContinuation — пара `\` + перевод строки: bash её удаляет и склеивает
 // слово (`-\⏎C.claude` — это `-C.claude`)
-var lineContinuation = strings.NewReplacer("\\\n", "")
+var lineContinuation = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("\\\n", "") })
 
 func pathInText(text string) bool {
-	text = lineContinuation.Replace(text)
-	return agentsPathInText.MatchString(text) || claudeDirectoryInText(text)
+	text = lineContinuation().Replace(text)
+	return agentsPathInText().MatchString(text) || claudeDirectoryInText(text)
 }
 
 // claudeDirectoryInText — в тексте есть каталог .claude: .claude в начале
 // слова или после символа не из [A-Za-z0-9_]. Не путь только поле или имя
 // файла: .claude сразу после идентификатора (cfg.Claude, my-app.claude)
 func claudeDirectoryInText(text string) bool {
-	for _, match := range claudeDirectoryWord.FindAllStringIndex(text, -1) {
+	for _, match := range claudeDirectoryWord().FindAllStringIndex(text, -1) {
 		if claudeDirectoryAfter(text[:match[0]]) {
 			return true
 		}
@@ -95,30 +100,37 @@ func identifierByte(c byte) bool {
 // agentReaders — короткий список программ, которые только читают названные
 // пути (опции, которые пишут файл, отсекает readerOptionWrites); только им
 // можно работать в каталоге .claude после перехода в него
-var agentReaders = []string{
-	"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "diff", "cmp", "stat", "realpath",
-	"readlink", "basename", "dirname", "sha256sum", "sha1sum", "md5sum", "du", "echo", "ls", "jq",
-	"cut", "pwd",
-}
+var agentReaders = sync.OnceValue(func() []string {
+	return []string{
+		"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "diff", "cmp", "stat", "realpath",
+		"readlink", "basename", "dirname", "sha256sum", "sha1sum", "md5sum", "du", "echo", "ls", "jq",
+		"cut", "pwd",
+	}
+})
 
 // agentSafeCommands — читатели, проверки и команды, которые создают каталог
 // или удаляют файл: содержимого определения агента по названному пути они не
 // задают (пишущие и запускающие опции отсекает readerOptionWrites, у sed —
 // sedPrints)
-var agentSafeCommands = append(slices.Clone(agentReaders),
-	"rg", "sed", "file", "tree", "less", "more", "test", "[", "mkdir", "rm", "rmdir", "touch")
+var agentSafeCommands = sync.OnceValue(func() []string {
+	return append(slices.Clone(agentReaders()), "rg", "sed", "file", "tree", "less", "more", "test", "[", "mkdir", "rm", "rmdir", "touch")
+})
 
-var agentReaderGitSubcommands = []string{"diff", "log", "show", "status", "ls-files", "blame"}
+var agentReaderGitSubcommands = sync.OnceValue(func() []string { return []string{"diff", "log", "show", "status", "ls-files", "blame"} })
 
-var agentSafeGitSubcommands = append(slices.Clone(agentReaderGitSubcommands), "add", "rm")
+var agentSafeGitSubcommands = sync.OnceValue(func() []string {
+	return append(slices.Clone(agentReaderGitSubcommands()), "add", "rm")
+})
 
 // commandWrappers запускают следующую за опциями команду
-var commandWrappers = []string{"env", "timeout", "nohup", "nice", "command", "exec", "stdbuf", "time", "sudo", "ionice", "setsid"}
+var commandWrappers = sync.OnceValue(func() []string {
+	return []string{"env", "timeout", "nohup", "nice", "command", "exec", "stdbuf", "time", "sudo", "ionice", "setsid"}
+})
 
 // catShadowCommands могут подменить cat функцией, alias или PATH
-var catShadowCommands = []string{"alias", "hash", "enable", "source", ".", "eval"}
+var catShadowCommands = sync.OnceValue(func() []string { return []string{"alias", "hash", "enable", "source", ".", "eval"} })
 
-var catShadowVariables = []string{"PATH", "BASH_ENV", "ENV"}
+var catShadowVariables = sync.OnceValue(func() []string { return []string{"PATH", "BASH_ENV", "ENV"} })
 
 type agentWriteEvent struct {
 	target string
@@ -365,7 +377,7 @@ func claudeDirectoryCallReads(call *syntax.CallExpr) bool {
 	case "claude", "cl":
 		return clientReads(call.Args[1:])
 	}
-	return readsOnly(call, agentReaders, agentReaderGitSubcommands)
+	return readsOnly(call, agentReaders(), agentReaderGitSubcommands())
 }
 
 // clientReads — клиент модели в каталоге .claude только читает без
@@ -444,10 +456,10 @@ func readsOnly(call *syntax.CallExpr, commands, gitSubcommands []string) bool {
 }
 
 // sedPrintScript — скрипт sed, который печатает строку или диапазон строк
-var sedPrintScript = regexp.MustCompile(`^\d+(?:,\d+)?p$`)
+var sedPrintScript = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d+(?:,\d+)?p$`) })
 
 // sedFileWord — начало слова-файла: не опция и не тильда (HOME=-i)
-var sedFileWord = regexp.MustCompile(`^[A-Za-z0-9_./]`)
+var sedFileWord = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_./]`) })
 
 // sedPrints — вызов ровно `sed -n N,Mp файлы…`, каждое слово, включая имя,
 // bash передаёт как есть (literalWord): только печать строк. Имя sed сверил
@@ -468,9 +480,9 @@ func sedPrints(words []*syntax.Word) bool {
 		case 1:
 			known = value == "-n"
 		case 2:
-			known = sedPrintScript.MatchString(value)
+			known = sedPrintScript().MatchString(value)
 		default:
-			known = sedFileWord.MatchString(value)
+			known = sedFileWord().MatchString(value)
 		}
 		if !known {
 			return false
@@ -542,7 +554,7 @@ func (s *agentWriteScan) visit(node syntax.Node) {
 	case *syntax.FuncDecl:
 		s.shadow = s.shadow || shadowsCat(n)
 	case *syntax.Assign:
-		if n.Name != nil && slices.Contains(catShadowVariables, n.Name.Value) {
+		if n.Name != nil && slices.Contains(catShadowVariables(), n.Name.Value) {
 			s.shadow = true
 		}
 	case *syntax.CallExpr:
@@ -573,7 +585,7 @@ func callShadowsCat(call *syntax.CallExpr) bool {
 		return false
 	}
 	base := filepath.Base(name)
-	if slices.Contains(catShadowCommands, base) {
+	if slices.Contains(catShadowCommands(), base) {
 		return true
 	}
 	if base != "shopt" {
@@ -594,7 +606,7 @@ func (s *agentWriteScan) scanStatementWrites(stmt *syntax.Stmt) {
 		}
 		if target, literal := literalValue(redirect.Word); literal {
 			target = strings.Trim(target, `"'`)
-			if writtenAgentTarget.MatchString(target) {
+			if writtenAgentTarget().MatchString(target) {
 				s.events = append(s.events, agentWriteEvent{target: filepath.Clean(target), stmt: stmt, redir: redirect})
 				s.writers[stmt] = true
 				continue
@@ -635,7 +647,7 @@ func knownAgentWriteBody(stmt *syntax.Stmt, target *syntax.Redirect) (string, bo
 		}
 		body = strings.Join(lines, "\n")
 	}
-	if !agentFrontmatterBlock.MatchString(body) {
+	if !agentFrontmatterBlock().MatchString(body) {
 		return "", false
 	}
 	return body, true
@@ -843,7 +855,7 @@ func copySource(call *syntax.CallExpr, word *syntax.Word) bool {
 }
 
 func (s *agentWriteScan) safeReader(call *syntax.CallExpr) bool {
-	return readsOnly(call, agentSafeCommands, agentSafeGitSubcommands)
+	return readsOnly(call, agentSafeCommands(), agentSafeGitSubcommands())
 }
 
 // modelClient — вызов клиента модели, в том числе за env, timeout и т. п.
@@ -860,7 +872,7 @@ func (s *agentWriteScan) modelClient(call *syntax.CallExpr) bool {
 			return client != "" && !clientArgsWrite(client, call.Args[i+1:])
 		}
 		base := filepath.Base(value)
-		if slices.Contains(commandWrappers, base) {
+		if slices.Contains(commandWrappers(), base) {
 			next, ok := wrappedCommand(base, call.Args, i+1)
 			if !ok {
 				return false
@@ -879,7 +891,7 @@ func (s *agentWriteScan) modelClient(call *syntax.CallExpr) bool {
 			return false
 		}
 		client := base
-		if !slices.Contains(modelClients, base) {
+		if !slices.Contains(modelClients(), base) {
 			client = dialect
 		}
 		return !clientArgsWrite(client, call.Args[i+1:])
@@ -952,31 +964,33 @@ type wrapperOptions struct {
 	longValue, longFlags, longRefuse    []string
 }
 
-var commandWrapperOptions = map[string]wrapperOptions{
-	"sudo": {
-		shortValue: "aCcDghpRrTtUu", shortFlags: "AbBEeHiKklNnPSsVv",
-		longValue: []string{"auth-type", "chdir", "chroot", "close-from", "command-timeout", "group", "host", "login-class", "other-user", "prompt", "role", "type", "user"},
-		longFlags: []string{"askpass", "background", "bell", "edit", "help", "list", "login", "no-update", "non-interactive", "preserve-env", "preserve-groups", "remove-timestamp", "reset-timestamp", "set-home", "shell", "stdin", "validate", "version"},
-	},
-	"exec": {shortValue: "a", shortFlags: "cl"},
-	"env": {
-		shortValue: "aCPu", shortFlags: "0iv", shortRefuse: "S",
-		longValue: []string{"argv0", "chdir", "unset"}, longRefuse: []string{"split-string"},
-		longFlags: []string{"block-signal", "debug", "default-signal", "help", "ignore-environment", "ignore-signal", "list-signal-handling", "null", "version"},
-	},
-	"timeout": {
-		shortValue: "ks", shortFlags: "fpv",
-		longValue: []string{"kill-after", "signal"},
-		longFlags: []string{"foreground", "help", "preserve-status", "verbose", "version"},
-	},
-	"nice":    {shortValue: "n", longValue: []string{"adjustment"}, longFlags: []string{"help", "version"}},
-	"ionice":  {shortValue: "cnpPu", shortFlags: "thV", longValue: []string{"class", "classdata", "pgid", "pid", "uid"}, longFlags: []string{"help", "ignore", "version"}},
-	"stdbuf":  {shortValue: "eio", longValue: []string{"error", "input", "output"}, longFlags: []string{"help", "version"}},
-	"time":    {shortValue: "f", shortFlags: "apqvV", shortRefuse: "o", longValue: []string{"format"}, longFlags: []string{"append", "help", "portability", "quiet", "verbose", "version"}, longRefuse: []string{"output"}},
-	"nohup":   {longFlags: []string{"help", "version"}},
-	"command": {shortFlags: "pvV"},
-	"setsid":  {shortFlags: "cfw", longFlags: []string{"ctty", "fork", "help", "version", "wait"}},
-}
+var commandWrapperOptions = sync.OnceValue(func() map[string]wrapperOptions {
+	return map[string]wrapperOptions{
+		"sudo": {
+			shortValue: "aCcDghpRrTtUu", shortFlags: "AbBEeHiKklNnPSsVv",
+			longValue: []string{"auth-type", "chdir", "chroot", "close-from", "command-timeout", "group", "host", "login-class", "other-user", "prompt", "role", "type", "user"},
+			longFlags: []string{"askpass", "background", "bell", "edit", "help", "list", "login", "no-update", "non-interactive", "preserve-env", "preserve-groups", "remove-timestamp", "reset-timestamp", "set-home", "shell", "stdin", "validate", "version"},
+		},
+		"exec": {shortValue: "a", shortFlags: "cl"},
+		"env": {
+			shortValue: "aCPu", shortFlags: "0iv", shortRefuse: "S",
+			longValue: []string{"argv0", "chdir", "unset"}, longRefuse: []string{"split-string"},
+			longFlags: []string{"block-signal", "debug", "default-signal", "help", "ignore-environment", "ignore-signal", "list-signal-handling", "null", "version"},
+		},
+		"timeout": {
+			shortValue: "ks", shortFlags: "fpv",
+			longValue: []string{"kill-after", "signal"},
+			longFlags: []string{"foreground", "help", "preserve-status", "verbose", "version"},
+		},
+		"nice":    {shortValue: "n", longValue: []string{"adjustment"}, longFlags: []string{"help", "version"}},
+		"ionice":  {shortValue: "cnpPu", shortFlags: "thV", longValue: []string{"class", "classdata", "pgid", "pid", "uid"}, longFlags: []string{"help", "ignore", "version"}},
+		"stdbuf":  {shortValue: "eio", longValue: []string{"error", "input", "output"}, longFlags: []string{"help", "version"}},
+		"time":    {shortValue: "f", shortFlags: "apqvV", shortRefuse: "o", longValue: []string{"format"}, longFlags: []string{"append", "help", "portability", "quiet", "verbose", "version"}, longRefuse: []string{"output"}},
+		"nohup":   {longFlags: []string{"help", "version"}},
+		"command": {shortFlags: "pvV"},
+		"setsid":  {shortFlags: "cfw", longFlags: []string{"ctty", "fork", "help", "version", "wait"}},
+	}
+})
 
 // wrappedCommand — индекс команды, которую запускает обёртка, по словам
 // после неё. Неизвестная опция, опция из refuse и нелитерал — не
@@ -1019,7 +1033,7 @@ func wrappedCommand(wrapper string, args []*syntax.Word, start int) (int, bool) 
 // слово значением и известна ли она. `env -` — то же, что -i; `nice -10` —
 // старая запись приоритета
 func wrapperOption(wrapper, value string) (bool, bool) {
-	opts := commandWrapperOptions[wrapper]
+	opts := commandWrapperOptions()[wrapper]
 	switch {
 	case wrapper == "env" && value == "-":
 		return false, true
@@ -1139,7 +1153,7 @@ func reasonExcerpt(text string) string {
 	excerpt := text
 	if strings.ContainsAny(text, " \t\n") {
 		for field := range strings.FieldsSeq(text) {
-			if agentsPathToken.MatchString(field) || pathInText(field) {
+			if agentsPathToken().MatchString(field) || pathInText(field) {
 				excerpt = field
 				break
 			}

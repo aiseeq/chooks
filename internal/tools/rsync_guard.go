@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
@@ -19,31 +20,35 @@ func NewRsyncGuardTool(config core.ToolConfig, logger core.Logger) (*RsyncGuardT
 }
 
 var (
-	rsyncExpansion        = regexp.MustCompile(`\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9@*#?$!_-]|` + "`[^`]*`")
-	rsyncRequiredVariable = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}$`)
+	rsyncExpansion = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9@*#?$!_-]|` + "`[^`]*`")
+	})
+	rsyncRequiredVariable = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*:?\?[^}]*\}$`) })
 )
 
-var rsyncValueOptions = map[string]bool{
-	"-e": true, "--rsh": true, "-f": true, "--filter": true,
-	"--exclude": true, "--include": true, "--exclude-from": true, "--include-from": true,
-	"--files-from": true, "--rsync-path": true, "-T": true, "--temp-dir": true,
-	"--partial-dir": true, "--backup-dir": true, "--suffix": true, "--compare-dest": true,
-	"--copy-dest": true, "--link-dest": true, "--chmod": true, "--chown": true,
-	"--usermap": true, "--groupmap": true, "--timeout": true, "--contimeout": true,
-	"--port": true, "--password-file": true, "--bwlimit": true, "--max-size": true,
-	"--min-size": true, "--max-delete": true, "-B": true, "--block-size": true,
-	"--modify-window": true, "--out-format": true, "--log-file": true,
-	"--log-file-format": true, "--iconv": true, "-M": true, "--remote-option": true,
-	"--info": true, "--debug": true, "--skip-compress": true, "--compress-choice": true,
-	"--checksum-choice": true, "--address": true, "--sockopts": true,
-	"--checksum-seed": true, "--compress-level": true, "--compress-threads": true,
-	"--confine-root": true, "--copy-as": true, "--early-input": true,
-	"--max-alloc": true, "--nice": true, "--only-write-batch": true,
-	"--outbuf": true, "--protocol": true, "--read-batch": true,
-	"--stderr": true, "--stop-after": true, "--stop-at": true,
-	"--time-limit": true, "--write-batch": true,
-	"--zl": true, "--zc": true, "--zt": true, "--cc": true, "-@": true,
-}
+var rsyncValueOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"-e": true, "--rsh": true, "-f": true, "--filter": true,
+		"--exclude": true, "--include": true, "--exclude-from": true, "--include-from": true,
+		"--files-from": true, "--rsync-path": true, "-T": true, "--temp-dir": true,
+		"--partial-dir": true, "--backup-dir": true, "--suffix": true, "--compare-dest": true,
+		"--copy-dest": true, "--link-dest": true, "--chmod": true, "--chown": true,
+		"--usermap": true, "--groupmap": true, "--timeout": true, "--contimeout": true,
+		"--port": true, "--password-file": true, "--bwlimit": true, "--max-size": true,
+		"--min-size": true, "--max-delete": true, "-B": true, "--block-size": true,
+		"--modify-window": true, "--out-format": true, "--log-file": true,
+		"--log-file-format": true, "--iconv": true, "-M": true, "--remote-option": true,
+		"--info": true, "--debug": true, "--skip-compress": true, "--compress-choice": true,
+		"--checksum-choice": true, "--address": true, "--sockopts": true,
+		"--checksum-seed": true, "--compress-level": true, "--compress-threads": true,
+		"--confine-root": true, "--copy-as": true, "--early-input": true,
+		"--max-alloc": true, "--nice": true, "--only-write-batch": true,
+		"--outbuf": true, "--protocol": true, "--read-batch": true,
+		"--stderr": true, "--stop-after": true, "--stop-at": true,
+		"--time-limit": true, "--write-batch": true,
+		"--zl": true, "--zc": true, "--zt": true, "--cc": true, "-@": true,
+	}
+})
 
 func (t *RsyncGuardTool) ValidateTool(_ context.Context, input *core.ToolInput) (*core.ValidationResult, error) {
 	valid := &core.ValidationResult{IsValid: true}
@@ -107,7 +112,7 @@ func rsyncArgs(args []string) (operands []string, deleting, dryRun bool) {
 			if name == "--dry-run" {
 				dryRun = true
 			}
-			if rsyncValueOptions[name] && !hasValue && i+1 < len(args) {
+			if rsyncValueOptions()[name] && !hasValue && i+1 < len(args) {
 				i++
 			}
 			continue
@@ -139,7 +144,7 @@ func rsyncShortFlags(arg string) (dryRun, takesValue bool) {
 		if short == "-n" {
 			dryRun = true
 		}
-		if rsyncValueOptions[short] {
+		if rsyncValueOptions()[short] {
 			return dryRun, true
 		}
 	}
@@ -148,7 +153,7 @@ func rsyncShortFlags(arg string) (dryRun, takesValue bool) {
 
 func shortValueIsSeparate(arg string) bool {
 	for pos := 1; pos < len(arg); pos++ {
-		if rsyncValueOptions["-"+string(arg[pos])] {
+		if rsyncValueOptions()["-"+string(arg[pos])] {
 			return pos == len(arg)-1
 		}
 	}
@@ -156,9 +161,9 @@ func shortValueIsSeparate(arg string) bool {
 }
 
 func hasUnguardedExpansion(word string) bool {
-	for _, match := range rsyncExpansion.FindAllStringIndex(word, -1) {
+	for _, match := range rsyncExpansion().FindAllStringIndex(word, -1) {
 		expansion := word[match[0]:match[1]]
-		if rsyncRequiredVariable.MatchString(expansion) {
+		if rsyncRequiredVariable().MatchString(expansion) {
 			continue
 		}
 		return true

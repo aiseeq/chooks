@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
@@ -76,101 +77,113 @@ type claudeOption struct {
 // не подменяют настройки, MCP, плагины и хуки. Модель (--model,
 // --fallback-model, --advisor), агенты и каталоги агентов судит
 // candidatesFromArgs, путь --debug-file — debugFileRefusal
-var claudeOptions = map[string]claudeOption{
-	"--print": {}, "--continue": {}, "--help": {}, "--version": {}, "--verbose": {},
-	"--allow-dangerously-skip-permissions": {}, "--dangerously-skip-permissions": {},
-	"--ax-screen-reader": {}, "--brief": {}, "--chrome": {}, "--no-chrome": {}, "--ide": {},
-	"--disable-slash-commands": {}, "--exclude-dynamic-system-prompt-sections": {},
-	"--fork-session": {}, "--forward-subagent-text": {}, "--include-hook-events": {},
-	"--include-partial-messages": {}, "--no-session-persistence": {}, "--replay-user-messages": {},
-	"--strict-mcp-config": {}, "--bg": {}, "--background": {},
+var claudeOptions = sync.OnceValue(func() map[string]claudeOption {
+	return map[string]claudeOption{
+		"--print": {}, "--continue": {}, "--help": {}, "--version": {}, "--verbose": {},
+		"--allow-dangerously-skip-permissions": {}, "--dangerously-skip-permissions": {},
+		"--ax-screen-reader": {}, "--brief": {}, "--chrome": {}, "--no-chrome": {}, "--ide": {},
+		"--disable-slash-commands": {}, "--exclude-dynamic-system-prompt-sections": {},
+		"--fork-session": {}, "--forward-subagent-text": {}, "--include-hook-events": {},
+		"--include-partial-messages": {}, "--no-session-persistence": {}, "--replay-user-messages": {},
+		"--strict-mcp-config": {}, "--bg": {}, "--background": {},
 
-	"--allowedTools": {arity: claudeValues}, "--allowed-tools": {arity: claudeValues},
-	"--disallowedTools": {arity: claudeValues}, "--disallowed-tools": {arity: claudeValues},
-	"--tools": {arity: claudeValues}, "--betas": {arity: claudeValues},
-	"--append-system-prompt": {arity: claudeValue}, "--append-system-prompt-file": {arity: claudeValue},
-	"--system-prompt": {arity: claudeValue}, "--system-prompt-file": {arity: claudeValue},
-	"--system-prompt-snapshot": {arity: claudeValue}, "--autocompact": {arity: claudeValue},
-	"--effort": {arity: claudeValue}, "--input-format": {arity: claudeValue, kind: claudeInputFormat},
-	"--output-format": {arity: claudeValue}, "--json-schema": {arity: claudeValue},
-	"--max-budget-usd": {arity: claudeValue}, "--max-turns": {arity: claudeValue},
-	"--name": {arity: claudeValue}, "--permission-mode": {arity: claudeValue},
-	"--permission-prompts": {arity: claudeValue}, "--permission-prompt-tool": {arity: claudeValue},
-	"--session-id": {arity: claudeValue}, "--thinking": {arity: claudeValue},
-	"--max-thinking-tokens": {arity: claudeValue},
+		"--allowedTools": {arity: claudeValues}, "--allowed-tools": {arity: claudeValues},
+		"--disallowedTools": {arity: claudeValues}, "--disallowed-tools": {arity: claudeValues},
+		"--tools": {arity: claudeValues}, "--betas": {arity: claudeValues},
+		"--append-system-prompt": {arity: claudeValue}, "--append-system-prompt-file": {arity: claudeValue},
+		"--system-prompt": {arity: claudeValue}, "--system-prompt-file": {arity: claudeValue},
+		"--system-prompt-snapshot": {arity: claudeValue}, "--autocompact": {arity: claudeValue},
+		"--effort": {arity: claudeValue}, "--input-format": {arity: claudeValue, kind: claudeInputFormat},
+		"--output-format": {arity: claudeValue}, "--json-schema": {arity: claudeValue},
+		"--max-budget-usd": {arity: claudeValue}, "--max-turns": {arity: claudeValue},
+		"--name": {arity: claudeValue}, "--permission-mode": {arity: claudeValue},
+		"--permission-prompts": {arity: claudeValue}, "--permission-prompt-tool": {arity: claudeValue},
+		"--session-id": {arity: claudeValue}, "--thinking": {arity: claudeValue},
+		"--max-thinking-tokens": {arity: claudeValue},
 
-	"--resume": {arity: claudeOptionalValue}, "--from-pr": {arity: claudeOptionalValue},
-	"--debug": {arity: claudeOptionalValue}, "--prompt-suggestions": {arity: claudeOptionalValue},
+		"--resume": {arity: claudeOptionalValue}, "--from-pr": {arity: claudeOptionalValue},
+		"--debug": {arity: claudeOptionalValue}, "--prompt-suggestions": {arity: claudeOptionalValue},
 
-	"--model": {arity: claudeValue, kind: claudeJudged}, "--fallback-model": {arity: claudeValue, kind: claudeJudged},
-	"--advisor": {arity: claudeValue, kind: claudeJudged}, "--agent": {arity: claudeValue, kind: claudeJudged},
-	"--agents": {arity: claudeValue, kind: claudeJudged}, "--add-dir": {arity: claudeValues, kind: claudeJudged},
-	"--settings":   {arity: claudeValue, kind: claudeRefusedJudged},
-	"--plugin-dir": {arity: claudeValue, kind: claudeRefusedJudged},
-	"--debug-file": {arity: claudeValue, kind: claudeDebugFile},
-}
+		"--model": {arity: claudeValue, kind: claudeJudged}, "--fallback-model": {arity: claudeValue, kind: claudeJudged},
+		"--advisor": {arity: claudeValue, kind: claudeJudged}, "--agent": {arity: claudeValue, kind: claudeJudged},
+		"--agents": {arity: claudeValue, kind: claudeJudged}, "--add-dir": {arity: claudeValues, kind: claudeJudged},
+		"--settings":   {arity: claudeValue, kind: claudeRefusedJudged},
+		"--plugin-dir": {arity: claudeValue, kind: claudeRefusedJudged},
+		"--debug-file": {arity: claudeValue, kind: claudeDebugFile},
+	}
+})
 
 // claudeRefusedOptions — что делают опции вне claudeOptions, которыми claude
 // снимает хуки или подменяет настройки, MCP и плагины (claude --help
 // 2.1.332): отказ называет это, прочим опциям вне набора — «не в списке
 // известных»
-var claudeRefusedOptions = map[string]string{
-	"--bare":            "снимает хуки и плагины (минимальный режим, CLAUDE_CODE_SIMPLE)",
-	"--safe-mode":       "снимает хуки, плагины, MCP-серверы, агенты и CLAUDE.md",
-	"--restricted":      "не читает файлы настроек: хуки из ~/.claude/settings.json не работают",
-	"--settings":        "берёт настройки (хуки, модель, env) из файла или строки JSON",
-	"--setting-sources": "выбирает, какие файлы настроек читать: без user хуки из ~/.claude не работают",
-	"--mcp-config":      "добавляет MCP-серверы",
-	"--plugin-dir":      "добавляет плагин с его хуками и агентами",
-	"--plugin-url":      "скачивает и добавляет плагин с его хуками и агентами",
-}
+var claudeRefusedOptions = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"--bare":            "снимает хуки и плагины (минимальный режим, CLAUDE_CODE_SIMPLE)",
+		"--safe-mode":       "снимает хуки, плагины, MCP-серверы, агенты и CLAUDE.md",
+		"--restricted":      "не читает файлы настроек: хуки из ~/.claude/settings.json не работают",
+		"--settings":        "берёт настройки (хуки, модель, env) из файла или строки JSON",
+		"--setting-sources": "выбирает, какие файлы настроек читать: без user хуки из ~/.claude не работают",
+		"--mcp-config":      "добавляет MCP-серверы",
+		"--plugin-dir":      "добавляет плагин с его хуками и агентами",
+		"--plugin-url":      "скачивает и добавляет плагин с его хуками и агентами",
+	}
+})
 
 // claudeHookWords — слова, которые claude ищет в argv сам, помимо commander:
 // --bare и --safe-mode до первого «--» (по коду бинаря 2.1.332: includes,
 // ZQt), --restricted — в replConfigArgv, где граница «--» по коду не видна.
 // Значение опции, равное такому слову, тоже снимает хуки
-var claudeHookWords = []string{"--bare", "--safe-mode", "--restricted"}
+var claudeHookWords = sync.OnceValue(func() []string { return []string{"--bare", "--safe-mode", "--restricted"} })
 
 // claudeShortOptions — короткие опции из claudeOptions; -w (--worktree) в
 // набор не входит
-var claudeShortOptions = map[byte]string{
-	'c': "--continue", 'd': "--debug", 'h': "--help", 'n': "--name", 'p': "--print", 'r': "--resume", 'v': "--version",
-}
+var claudeShortOptions = sync.OnceValue(func() map[byte]string {
+	return map[byte]string{
+		'c': "--continue", 'd': "--debug", 'h': "--help", 'n': "--name", 'p': "--print", 'r': "--resume", 'v': "--version",
+	}
+})
 
 // claudeCommands — подкоманды claude (claude --help и .command в коде
 // бинаря): первое слово-операнд с таким именем запускает подкоманду, а не
 // промпт
-var claudeCommands = []string{
-	"agents", "attach", "auth", "auto-mode", "config", "doctor", "gateway", "import", "install", "kill",
-	"logs", "mcp", "plugin", "plugins", "project", "purge", "remote-control", "respawn", "rm", "sandbox",
-	"serve", "setup", "setup-token", "stop", "ultrareview", "update", "upgrade", "worktree-hook", "xaa",
-}
+var claudeCommands = sync.OnceValue(func() []string {
+	return []string{
+		"agents", "attach", "auth", "auto-mode", "config", "doctor", "gateway", "import", "install", "kill",
+		"logs", "mcp", "plugin", "plugins", "project", "purge", "remote-control", "respawn", "rm", "sandbox",
+		"serve", "setup", "setup-token", "stop", "ultrareview", "update", "upgrade", "worktree-hook", "xaa",
+	}
+})
 
 // claudeReadingCommands — подкоманды, которые только читают; "" — любое слово
 // (имя сервера, сессии). Остальные добавляют MCP-серверы и плагины, меняют
 // настройки, вход или сам клиент либо не проверены
-var claudeReadingCommands = [][]string{
-	{"mcp", "list"}, {"mcp", "get", ""}, {"auth", "status"}, {"plugin", "list"}, {"plugins", "list"},
-	{"agents"}, {"logs", ""}, {"doctor"},
-}
+var claudeReadingCommands = sync.OnceValue(func() [][]string {
+	return [][]string{
+		{"mcp", "list"}, {"mcp", "get", ""}, {"auth", "status"}, {"plugin", "list"}, {"plugins", "list"},
+		{"agents"}, {"logs", ""}, {"doctor"},
+	}
+})
 
 // claudeCommandOptions — опции подкоманды, которые не подменяют модель,
 // настройки, MCP и плагины: claude agents --json [--all] [--cwd <путь>]
 // печатает список сессий; прочие опции agents (--model, --mcp-config,
 // --settings, --plugin-dir) судятся как опции claude
-var claudeCommandOptions = map[string]map[string]claudeOption{
-	"agents": {"--json": {}, "--all": {}, "--cwd": {arity: claudeValue}},
-}
+var claudeCommandOptions = sync.OnceValue(func() map[string]map[string]claudeOption {
+	return map[string]map[string]claudeOption{
+		"agents": {"--json": {}, "--all": {}, "--cwd": {arity: claudeValue}},
+	}
+})
 
 // claudeEnvironmentName — переменная claude (CLAUDE_*, ANTHROPIC_*) в тексте
 // команды. Такие переменные у вызова claude судятся белым списком: claude
 // 2.1.332 читает их сотни, и новая в следующей версии может снять хуки
-var claudeEnvironmentName = regexp.MustCompile(`\b(?:CLAUDE|ANTHROPIC)_[A-Za-z0-9_]+`)
+var claudeEnvironmentName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b(?:CLAUDE|ANTHROPIC)_[A-Za-z0-9_]+`) })
 
 // environmentHazard inspects the complete command when it invokes a client.
 func environmentHazard(command string, client bool) (bool, error) {
 	// tmuxClientWord видит и claude-code: npx @anthropic-ai/claude-code
-	if !tmuxClientWord.MatchString(command) {
+	if !tmuxClientWord().MatchString(command) {
 		return false, nil
 	}
 	// незакрытый heredoc mvdan.cc/sh с v3.15 дочитывает до конца текста, как bash: обрезка до «<<» не нужна
@@ -207,7 +220,7 @@ func wrapperHasClient(file *syntax.File, command string) bool {
 		}
 		for _, arg := range args {
 			value, literal := literalValue(arg)
-			if literal && claudeClientWord.MatchString(value) {
+			if literal && claudeClientWord().MatchString(value) {
 				found = true
 			}
 		}
@@ -336,8 +349,8 @@ func unsafeEnvironmentName(name string) bool {
 	if name == "HOME" || name == "PATH" || name == "BASH_ENV" || name == "ENV" || name == "BUN_OPTIONS" || name == "NODE_OPTIONS" || strings.HasPrefix(name, "LD_") {
 		return true
 	}
-	_, model := modelEnvNames[name]
-	return model || claudeEnvironmentName.MatchString(name) && !slices.Contains(claudeEnvironmentAllowed, name)
+	_, model := modelEnvNames()[name]
+	return model || claudeEnvironmentName().MatchString(name) && !slices.Contains(claudeEnvironmentAllowed(), name)
 }
 
 func envWordsHazard(args []*syntax.Word) bool {
@@ -451,30 +464,34 @@ func envSplitHazard(text string) bool {
 // claudeEnvironmentAllowed — переменные claude, которые не снимают хуки и не
 // подменяют настройки, MCP и плагины. Модель (modelEnvNames) и
 // CLAUDE_CODE_SHELL_PREFIX model_guard судит отдельно
-var claudeEnvironmentAllowed = []string{
-	"CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD",
-	"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "CLAUDE_AX_SCREEN_READER", "CLAUDE_AX_STARTUP_QUIET_MS",
-}
+var claudeEnvironmentAllowed = sync.OnceValue(func() []string {
+	return []string{
+		"CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD",
+		"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "CLAUDE_AX_SCREEN_READER", "CLAUDE_AX_STARTUP_QUIET_MS",
+	}
+})
 
 // claudeEnvironmentEffects — что делают переменные, которыми claude снимает
 // хуки или берёт настройки не из ~/.claude: SIMPLE, SAFE_MODE, RESTRICTED —
 // по коду бинаря 2.1.332, прочее — по его тексту (не исполнено). Отказ
 // называет это, прочим вне claudeEnvironmentAllowed — «не в списке
 // известных». HOME судится с ними: claude берёт настройки из $HOME/.claude
-var claudeEnvironmentEffects = map[string]string{
-	"CLAUDE_CODE_SIMPLE":                   "то же, что --bare: снимает хуки и плагины",
-	"CLAUDE_CODE_SAFE_MODE":                "то же, что --safe-mode: снимает хуки, плагины и MCP-серверы",
-	"CLAUDE_CODE_RESTRICTED":               "то же, что --restricted: не читает файлы настроек, хуки не работают",
-	"CLAUDE_CONFIG_DIR":                    "берёт настройки и хуки не из ~/.claude",
-	"HOME":                                 "берёт настройки и хуки из .claude другого каталога",
-	"CLAUDE_CODE_PLUGIN_DIRS":              "добавляет каталоги плагинов с их хуками",
-	"CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG": "не исполняет личные хуки",
-	"CLAUDE_CODE_MANAGED_SETTINGS_PATH":    "берёт управляемые настройки (и их хуки) из другого каталога",
-}
+var claudeEnvironmentEffects = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"CLAUDE_CODE_SIMPLE":                   "то же, что --bare: снимает хуки и плагины",
+		"CLAUDE_CODE_SAFE_MODE":                "то же, что --safe-mode: снимает хуки, плагины и MCP-серверы",
+		"CLAUDE_CODE_RESTRICTED":               "то же, что --restricted: не читает файлы настроек, хуки не работают",
+		"CLAUDE_CONFIG_DIR":                    "берёт настройки и хуки не из ~/.claude",
+		"HOME":                                 "берёт настройки и хуки из .claude другого каталога",
+		"CLAUDE_CODE_PLUGIN_DIRS":              "добавляет каталоги плагинов с их хуками",
+		"CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG": "не исполняет личные хуки",
+		"CLAUDE_CODE_MANAGED_SETTINGS_PATH":    "берёт управляемые настройки (и их хуки) из другого каталога",
+	}
+})
 
 // argumentFeeders — обёртки, которые дописывают клиенту слова из ввода: их
 // опции по команде не видны
-var argumentFeeders = []string{"xargs", "parallel"}
+var argumentFeeders = sync.OnceValue(func() []string { return []string{"xargs", "parallel"} })
 
 // claudeArg — слово аргумента claude: text — его значение после кавычек,
 // подстановка заменена известным значением переменной или `$`; splits —
@@ -531,7 +548,7 @@ func claudeCallCandidates(call *shellcmd.Call, args []word, files modelFiles, cw
 	} else {
 		parsed.refuseCommand()
 	}
-	for _, feeder := range argumentFeeders {
+	for _, feeder := range argumentFeeders() {
 		if slices.Contains(call.Via, feeder) {
 			parsed.refuse(fmt.Sprintf("слова клиента claude дописывает %s из ввода: его опции не проверить", feeder))
 		}
@@ -603,7 +620,7 @@ func (p *claudeArguments) refuseHookWords(args []claudeArg) {
 	beforeDashDash := true
 	for i := range args {
 		arg := &args[i]
-		for _, name := range claudeHookWords {
+		for _, name := range claudeHookWords() {
 			// после «--» — только --restricted литералом: промпт из
 			// подстановки там — исход отказа «пиши промпт после --»
 			if !beforeDashDash && (name != "--restricted" || arg.unresolved) || !arg.couldBe(name) {
@@ -611,7 +628,7 @@ func (p *claudeArguments) refuseHookWords(args []claudeArg) {
 			}
 			arg.hookWord = true
 			if arg.unresolved {
-				p.refuse(fmt.Sprintf("слово %s может оказаться %s: claude ищет это слово в argv сам, и в месте значения опции, и %s; значение опции пиши --opt=\"$VALUE\", промпт — после --", arg.word.text, name, claudeRefusedOptions[name]))
+				p.refuse(fmt.Sprintf("слово %s может оказаться %s: claude ищет это слово в argv сам, и в месте значения опции, и %s; значение опции пиши --opt=\"$VALUE\", промпт — после --", arg.word.text, name, claudeRefusedOptions()[name]))
 				continue
 			}
 			// тот же текст, что у опции: слово в месте опции даёт один отказ
@@ -646,11 +663,11 @@ func splitsRefusal(arg claudeArg) string {
 // lookup — опция подкоманды (claudeCommandOptions) или claude
 func (p *claudeArguments) lookup(name string) (claudeOption, bool) {
 	if len(p.operands) > 0 {
-		if spec, ok := claudeCommandOptions[p.operands[0].text][name]; ok {
+		if spec, ok := claudeCommandOptions()[p.operands[0].text][name]; ok {
 			return spec, true
 		}
 	}
-	spec, ok := claudeOptions[name]
+	spec, ok := claudeOptions()[name]
 	return spec, ok
 }
 
@@ -673,7 +690,7 @@ func (p *claudeArguments) refuse(reason string) {
 }
 
 func refusedOption(name string) string {
-	if effect, ok := claudeRefusedOptions[name]; ok {
+	if effect, ok := claudeRefusedOptions()[name]; ok {
 		return fmt.Sprintf("опция %s клиента claude %s", name, effect)
 	}
 	return fmt.Sprintf("опция %s клиента claude не в списке известных: в нём только опции, которые не подменяют модель, настройки, MCP, плагины и хуки", name)
@@ -693,13 +710,13 @@ func (p *claudeArguments) option(arg claudeArg, queue []claudeArg) ([]claudeArg,
 		}
 		return p.apply(name, spec, arg, value, attached, queue)
 	}
-	name, known := claudeShortOptions[text[1]]
+	name, known := claudeShortOptions()[text[1]]
 	if !known {
 		p.refuse(refusedOption("-" + string(text[1])))
 		p.unknownLast = true
 		return queue, ""
 	}
-	spec := claudeOptions[name]
+	spec := claudeOptions()[name]
 	rest := text[2:]
 	if rest == "" || spec.arity != claudeFlag {
 		return p.apply(name, spec, arg, rest, rest != "", queue)
@@ -748,7 +765,7 @@ func attachedArg(arg claudeArg, value string) claudeArg {
 }
 
 func (p *claudeArguments) value(name string, arg claudeArg) {
-	switch claudeOptions[name].kind {
+	switch claudeOptions()[name].kind {
 	case claudeJudged, claudeRefusedJudged:
 		p.judged = append(p.judged, word{text: name, literal: true, shellLiteral: true, shellLiteralKnown: true}, arg.word)
 		if name == "--agents" {
@@ -767,20 +784,20 @@ func (p *claudeArguments) value(name string, arg claudeArg) {
 // refuseCommand — первое слово-операнд — подкоманда claude: пропуск только
 // подкоманде из claudeReadingCommands
 func (p *claudeArguments) refuseCommand() {
-	if len(p.operands) == 0 || !slices.Contains(claudeCommands, p.operands[0].text) {
+	if len(p.operands) == 0 || !slices.Contains(claudeCommands(), p.operands[0].text) {
 		return
 	}
 	texts := make([]string, len(p.operands))
 	for i, operand := range p.operands {
 		texts[i] = operand.text
 	}
-	for _, form := range claudeReadingCommands {
+	for _, form := range claudeReadingCommands() {
 		if len(form) == len(texts) && slices.Equal(form[:len(form)-1], texts[:len(form)-1]) && (form[len(form)-1] == "" || form[len(form)-1] == texts[len(texts)-1]) {
 			return
 		}
 	}
-	forms := make([]string, len(claudeReadingCommands))
-	for i, form := range claudeReadingCommands {
+	forms := make([]string, len(claudeReadingCommands()))
+	for i, form := range claudeReadingCommands() {
 		forms[i] = strings.Join(form, " ")
 		if form[len(form)-1] == "" {
 			forms[i] = strings.Join(form[:len(form)-1], " ") + " <имя>"
@@ -1319,25 +1336,25 @@ const environmentControl = "CHOOKS_ENVIRONMENT_CONTROL"
 
 // environmentSourcing — команды, которые задают переменные оболочки, где
 // потом запустится claude, текстом, которого в команде нет
-var environmentSourcing = []string{"source", ".", "eval"}
+var environmentSourcing = sync.OnceValue(func() []string { return []string{"source", ".", "eval"} })
 
 // clientEnvironmentNames — HOME и переменные claude из текста команды вне
 // claudeEnvironmentAllowed и modelEnvNames
 func clientEnvironmentNames(command string) []string {
-	names := append(claudeEnvironmentName.FindAllString(command, -1), "HOME")
+	names := append(claudeEnvironmentName().FindAllString(command, -1), "HOME")
 	if file, err := syntax.NewParser().Parse(strings.NewReader(command), ""); err == nil {
 		syntax.Walk(file, func(node syntax.Node) bool {
 			if w, ok := node.(*syntax.Word); ok {
 				if value, literal := literalValue(w); literal {
-					names = append(names, claudeEnvironmentName.FindAllString(value, -1)...)
+					names = append(names, claudeEnvironmentName().FindAllString(value, -1)...)
 				}
 			}
 			return true
 		})
 	}
 	names = slices.DeleteFunc(names, func(name string) bool {
-		_, model := modelEnvNames[name]
-		return model || slices.Contains(claudeEnvironmentAllowed, name)
+		_, model := modelEnvNames()[name]
+		return model || slices.Contains(claudeEnvironmentAllowed(), name)
 	})
 	slices.Sort(names)
 	return slices.Compact(names)
@@ -1360,7 +1377,7 @@ func defaultEnvironmentValue(name, value, home string) bool {
 }
 
 func environmentRefusal(name string) string {
-	if effect, ok := claudeEnvironmentEffects[name]; ok {
+	if effect, ok := claudeEnvironmentEffects()[name]; ok {
 		return fmt.Sprintf("переменная %s у клиента claude %s", name, effect)
 	}
 	return fmt.Sprintf("переменная %s у клиента claude не в списке известных: в нём только переменные, которые не снимают хуки и не подменяют настройки, MCP и плагины; убери это присваивание из окружения клиента", name)
@@ -1387,7 +1404,7 @@ func unknownEnvironmentCandidates(command string, calls []shellcmd.Call, names [
 	if slices.Contains(unknown, environmentControl) {
 		sourcing := false
 		for i := range calls {
-			sourcing = sourcing || slices.Contains(environmentSourcing, calls[i].Name)
+			sourcing = sourcing || slices.Contains(environmentSourcing(), calls[i].Name)
 		}
 		if !sourcing {
 			if name := namedEnvironmentWrite(calls, names); name != "" {
@@ -1453,7 +1470,7 @@ func environmentControlUnknown(command string) bool {
 			return true
 		}
 		name, literal := literalValue(call.Args[0])
-		if literal && (shellVariableWriter(name) || slices.Contains(environmentSourcing, name)) {
+		if literal && (shellVariableWriter(name) || slices.Contains(environmentSourcing(), name)) {
 			clear(knownCommands)
 		}
 		// имя из подстановки, которая называет клиента ("$(which claude)"),
@@ -1547,7 +1564,9 @@ func namedEnvironmentWrite(calls []shellcmd.Call, names []string) string {
 // literalSubscript — индекс в присваивании элементу массива из одних
 // литеральных знаков, без пробелов, кавычек, подстановок и знаков управления:
 // R[gh:owner/repo#1]=… (ключ ассоциативного массива)
-var literalSubscript = regexp.MustCompile(`(?:^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*\[([^\s\]$` + "`" + `;&|<>()'"\\]+)\]\+?=`)
+var literalSubscript = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*\[([^\s\]$` + "`" + `;&|<>()'"\\]+)\]\+?=`)
+})
 
 // blankLiteralSubscripts — команда, где такие индексы заменены нулями той же
 // длины. mvdan разбирает индекс как арифметику и не разбирает ключ
@@ -1555,7 +1574,7 @@ var literalSubscript = regexp.MustCompile(`(?:^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*\
 // из литеральных знаков ничего не запускает, и разбор без него видит те же
 // вызовы
 func blankLiteralSubscripts(command string) (string, bool) {
-	matches := literalSubscript.FindAllStringSubmatchIndex(command, -1)
+	matches := literalSubscript().FindAllStringSubmatchIndex(command, -1)
 	if len(matches) == 0 {
 		return command, false
 	}
@@ -1570,13 +1589,13 @@ func blankLiteralSubscripts(command string) (string, bool) {
 
 // claudeClientWord — слово claude или cl в тексте команды (не .claude/ и не
 // claude-hooks)
-var claudeClientWord = regexp.MustCompile(`(^|[^[:alnum:]_.-])(claude|cl)([^[:alnum:]_.-]|$)`)
+var claudeClientWord = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(^|[^[:alnum:]_.-])(claude|cl)([^[:alnum:]_.-]|$)`) })
 
 // unparsedClientCandidates — команда (или вложенный скрипт) не разобрана, а
 // в тексте есть запуск claude: его опции и окружение не проверить. Слово в
 // echo/printf — текст, не запуск
 func unparsedClientCandidates(text string) []modelCandidate {
-	for _, match := range claudeClientWord.FindAllStringSubmatchIndex(text, -1) {
+	for _, match := range claudeClientWord().FindAllStringSubmatchIndex(text, -1) {
 		if !printedMention(text, match[4]) {
 			return []modelCandidate{clientOptionCandidate("команда с клиентом claude не разобрана: его опции и окружение не проверить")}
 		}

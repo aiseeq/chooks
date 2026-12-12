@@ -37,19 +37,19 @@ func TestCheckDocFindsMarkers(t *testing.T) {
 		{"Завтра выкатка", RelativeDate.Description, "Завтра"},
 		{"Как решили на этой неделе", RelativeDate.Description, "на этой неделе"},
 		{"Вчерашний релиз", RelativeDate.Description, "Вчерашний"},
-		{"Быстрее в 3,5 раза", DecimalComma.Description, "3,5"},
-		{"Готово — выкачено", EmDash.Description, "Готово — выкачено"},
-		{"Статус «в работе»", TypographicQuotes.Description, "«в работе»"},
-		{"Перезаписывает, а не дописывает", ButNot.Description, "Перезаписывает, а не дописывает"},
-		{"Ошибка не в коде, а данные", NotXButY.Description, "не в коде, а данные"},
-		{"Не баг, а фича", NotXButY.Description, "Не баг, а фича"},
-		{"**Итог** — выкатка", EmDash.Description, "**Итог** — выкатка"},
-		{"`api` — сервис", EmDash.Description, "`api` — сервис"},
-		{"делим 10% — пополам", EmDash.Description, "10% — пополам"},
-		{"| — |", EmDash.Description, "| — |"},
-		{"срок 2–3 дня", EnDash.Description, "2–3"},
-		{"ответ «it's done» пришёл", TypographicQuotes.Description, "«it's done»"},
-		{"хвост цитаты»", TypographicQuotes.Description, "»"},
+		{"Быстрее в 3,5 раза", DecimalComma().Description, "3,5"},
+		{"Готово — выкачено", EmDash().Description, "Готово — выкачено"},
+		{"Статус «в работе»", TypographicQuotes().Description, "«в работе»"},
+		{"Перезаписывает, а не дописывает", ButNot().Description, "Перезаписывает, а не дописывает"},
+		{"Ошибка не в коде, а данные", NotXButY().Description, "не в коде, а данные"},
+		{"Не баг, а фича", NotXButY().Description, "Не баг, а фича"},
+		{"**Итог** — выкатка", EmDash().Description, "**Итог** — выкатка"},
+		{"`api` — сервис", EmDash().Description, "`api` — сервис"},
+		{"делим 10% — пополам", EmDash().Description, "10% — пополам"},
+		{"| — |", EmDash().Description, "| — |"},
+		{"срок 2–3 дня", EnDash().Description, "2–3"},
+		{"ответ «it's done» пришёл", TypographicQuotes().Description, "«it's done»"},
+		{"хвост цитаты»", TypographicQuotes().Description, "»"},
 		{"Готово к среде", RelativeDate.Description, "к среде"},
 		{"до среды решим", RelativeDate.Description, "до среды"},
 		{"созвон в пн", RelativeDate.Description, "в пн"},
@@ -68,8 +68,8 @@ func TestCheckDocFindsMarkers(t *testing.T) {
 		{"со следующей недели новый график", RelativeDate.Description, "со следующей недели"},
 		{"обсуждали на днях", RelativeDate.Description, "на днях"},
 		{"в следующем месяце", RelativeDate.Description, "в следующем месяце"},
-		{"цитата „в работе“", TypographicQuotes.Description, "„в работе“"},
-		{"план – факт", EnDash.Description, "план – факт"},
+		{"цитата „в работе“", TypographicQuotes().Description, "„в работе“"},
+		{"план – факт", EnDash().Description, "план – факт"},
 		{"| Эта неделя | релиз |", RelativeDate.Description, "Эта неделя"},
 		{"| следующая неделя | тест |", RelativeDate.Description, "следующая неделя"},
 		{"план к следующей неделе", RelativeDate.Description, "к следующей неделе"},
@@ -628,9 +628,9 @@ func TestCheckDocReportsLineNumbers(t *testing.T) {
 		UnlinkedKeyDescription + "@2",
 		RelativeDate.Description + "@3",
 		RelativeDate.Description + "@4",
-		DecimalComma.Description + "@5",
-		EmDash.Description + "@6",
-		EmDash.Description + "@7",
+		DecimalComma().Description + "@5",
+		EmDash().Description + "@6",
+		EmDash().Description + "@7",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("находки %v, нужно %v", got, want)
@@ -713,7 +713,7 @@ func TestCheckDocOneFindingPerTurn(t *testing.T) {
 // Диапазон дат через короткое тире — тоже дата: находка только тире
 func TestCheckDocDateRangeEnDash(t *testing.T) {
 	findings := CheckDoc("на неделе 12–15.10 планируется", projKeys)
-	if len(findings) != 1 || findings[0].Marker.Description != EnDash.Description {
+	if len(findings) != 1 || findings[0].Marker.Description != EnDash().Description {
 		t.Fatalf("находки %v, нужно одно короткое тире", descriptions(findings))
 	}
 }

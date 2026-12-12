@@ -4,26 +4,31 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // systemdRunValues опции systemd-run со значением (getopt systemd v259
 // "+hrC:H:M:E:p:tTPqvGdSu:" и длинные с required_argument)
-var systemdRunValues = []string{
-	"C", "H", "M", "E", "p", "u",
-	"capsule", "unit", "description", "slice", "expand-environment", "host", "machine", "service-type", "uid", "gid",
-	"nice", "setenv", "property", "on-active", "on-boot", "on-startup", "on-unit-active", "on-unit-inactive",
-	"on-calendar", "timer-property", "path-property", "socket-property", "working-directory", "root-directory",
-	"job-mode", "background", "json",
-}
+var systemdRunValues = sync.OnceValue(func() []string {
+	return []string{
+		"C", "H", "M", "E", "p", "u",
+		"capsule", "unit", "description", "slice", "expand-environment", "host", "machine", "service-type", "uid", "gid",
+		"nice", "setenv", "property", "on-active", "on-boot", "on-startup", "on-unit-active", "on-unit-inactive",
+		"on-calendar", "timer-property", "path-property", "socket-property", "working-directory", "root-directory",
+		"job-mode", "background", "json",
+	}
+})
 
 // systemdRunProperties опции systemd-run, задающие свойства юнитов: службы
 // (-p), таймера, пути, сокета
-var systemdRunProperties = []string{"p", "property", "timer-property", "path-property", "socket-property"}
+var systemdRunProperties = sync.OnceValue(func() []string {
+	return []string{"p", "property", "timer-property", "path-property", "socket-property"}
+})
 
 // unitEndActions действия SuccessAction= и FailureAction= (без -force,
 // -immediate), которые гасят менеджер или машину, — как команда systemctl:
 // выключения logind и exit
-var unitEndActions = append([]string{"exit"}, loginShutdownKinds...)
+var unitEndActions = sync.OnceValue(func() []string { return append([]string{"exit"}, loginShutdownKinds()...) })
 
 // systemdRunReason systemd-run [--user] -p SuccessAction=exit-force …:
 // когда временная служба (или таймер --on-*) завершится, менеджер выполнит
@@ -42,7 +47,7 @@ func unitEndActionReason(props []word, scope, tool string) (reason, hint string)
 	for _, p := range props {
 		key, action, _ := strings.Cut(p.text, "=")
 		end := strings.TrimSuffix(strings.TrimSuffix(action, "-force"), "-immediate")
-		if !p.literal || key != "SuccessAction" && key != "FailureAction" || !slices.Contains(unitEndActions, end) {
+		if !p.literal || key != "SuccessAction" && key != "FailureAction" || !slices.Contains(unitEndActions(), end) {
 			continue
 		}
 		label := strings.Replace(scope, "systemctl", tool, 1)
@@ -68,11 +73,13 @@ type systemdRunOptions struct {
 // "+hrC:H:M:E:p:tTPqvGdSu:") и их длинные имена. -R (--same-root-dir) в
 // systemd-run --help есть, а в getopt нет: systemd-run -R отвечает invalid
 // option и ничего не запускает
-var systemdRunShortNames = map[string]string{
-	"h": "help", "r": "remain-after-exit", "C": "capsule", "H": "host", "M": "machine", "E": "setenv",
-	"p": "property", "t": "pty", "T": "pty-late", "P": "pipe", "q": "quiet", "v": "verbose",
-	"G": "collect", "d": "same-dir", "S": "shell", "u": "unit",
-}
+var systemdRunShortNames = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"h": "help", "r": "remain-after-exit", "C": "capsule", "H": "host", "M": "machine", "E": "setenv",
+		"p": "property", "t": "pty", "T": "pty-late", "P": "pipe", "q": "quiet", "v": "verbose",
+		"G": "collect", "d": "same-dir", "S": "shell", "u": "unit",
+	}
+})
 
 // parseSystemdRunOptions разбирает все интересующие опции одним проходом,
 // как getopt_long: длинные имена допускают однозначные сокращения, короткие
@@ -96,7 +103,7 @@ func parseSystemdRunOptions(args []word) systemdRunOptions {
 				continue
 			}
 			value := word{text: rest, literal: args[i].literal}
-			if slices.Contains(systemdRunValues, name) && !inline {
+			if slices.Contains(systemdRunValues(), name) && !inline {
 				value = optionValue(args, &i, "")
 			}
 			applySystemdRunOption(&out, name, value)
@@ -107,12 +114,12 @@ func parseSystemdRunOptions(args []word) systemdRunOptions {
 		}
 		for j := 1; j < len(t); j++ {
 			letter := t[j : j+1]
-			name := systemdRunShortNames[letter]
+			name := systemdRunShortNames()[letter]
 			if name == "" {
 				continue
 			}
 			value := word{text: "", literal: args[i].literal}
-			if slices.Contains(systemdRunValues, letter) {
+			if slices.Contains(systemdRunValues(), letter) {
 				rest := t[j+1:]
 				if rest == "" {
 					value = optionValue(args, &i, "")
@@ -125,7 +132,7 @@ func parseSystemdRunOptions(args []word) systemdRunOptions {
 			if name == "shell" {
 				out.shellWord, out.shellLetter = i, j
 			}
-			if slices.Contains(systemdRunValues, letter) {
+			if slices.Contains(systemdRunValues(), letter) {
 				break
 			}
 		}
@@ -153,7 +160,7 @@ func applySystemdRunOption(out *systemdRunOptions, name string, value word) {
 	case "expand-environment":
 		out.expandEnvironmentNo = systemdFalse(value.text)
 	}
-	if slices.Contains(systemdRunProperties, name) {
+	if slices.Contains(systemdRunProperties(), name) {
 		out.properties = append(out.properties, value)
 	}
 }

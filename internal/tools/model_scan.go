@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aiseeq/akit/transcript"
@@ -23,7 +24,7 @@ const modelScanTime = "2006-01-02T15:04:05.000Z07:00"
 
 // assistantMarker — запись ответа модели: вызовы инструментов есть только в
 // ней, остальные строки транскрипта не разбираются
-var assistantMarker = []byte(`"type":"assistant"`)
+var assistantMarker = sync.OnceValue(func() []byte { return []byte(`"type":"assistant"`) })
 
 type modelScanExample struct{ file, timestamp, command string }
 type modelScanBucket struct {
@@ -40,9 +41,11 @@ type ModelScanResult struct {
 }
 
 var (
-	longModelMentionPattern = regexp.MustCompile(`(?i)--model(?:\s*=\s*|\s+)["']?([^\s"';&|]+)`)
+	longModelMentionPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)--model(?:\s*=\s*|\s+)["']?([^\s"';&|]+)`) })
 	// -m сразу за именем (codex -m x) или через слова (codex exec -m x)
-	shortModelMentionPattern = regexp.MustCompile(`(?i)(?:^|[\s;&|(])(?:claude|codex|opencode)(?:\s[^\n;&|]{0,160}?)?\s-m\s+["']?([^\s"';&|]+)`)
+	shortModelMentionPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(?:^|[\s;&|(])(?:claude|codex|opencode)(?:\s[^\n;&|]{0,160}?)?\s-m\s+["']?([^\s"';&|]+)`)
+	})
 )
 
 // ScanModelTranscripts потоково проверяет вызовы инструментов в jsonl-транскриптах.
@@ -88,7 +91,7 @@ func scanModelFile(ctx context.Context, root, path string, validator *ModelGuard
 		if failed == nil {
 			failed = ctx.Err()
 		}
-		return failed == nil && bytes.Contains(raw, assistantMarker)
+		return failed == nil && bytes.Contains(raw, assistantMarker())
 	}
 	_, err = transcript.Read(path, keep, func(event transcript.Event) {
 		if failed != nil || event.Role != transcript.Cmd || (event.Who != "Bash" && event.Who != "Agent") {
@@ -169,7 +172,7 @@ func unguardedModelMentions(command, path string) []string {
 		return nil
 	}
 	var out []string
-	for _, pattern := range []*regexp.Regexp{longModelMentionPattern, shortModelMentionPattern} {
+	for _, pattern := range []*regexp.Regexp{longModelMentionPattern(), shortModelMentionPattern()} {
 		for _, match := range pattern.FindAllStringSubmatch(command, -1) {
 			if !isApproved(match[1], models) {
 				out = append(out, normalizeModel(match[1]))

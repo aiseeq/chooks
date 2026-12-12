@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -42,27 +43,35 @@ const notLetter = `(?:^|[^\p{L}\p{N}_])`
 // Час — две цифры, как у date: «на 3:37» — игровое время партии sc2go.
 // Группы: 1 — предлог, 2–3 — день и месяц, 4–6 — часы, минуты, секунды, 7 — пояс
 // (имя или «+02:00»; «-13:00» — конец интервала «на 12:05-13:00», не пояс)
-var markRE = regexp.MustCompile(`(?i)` + notLetter + `((?:(?:на|в)\s+)|\s*)(?:(\d{1,2})\.(\d{2})(?:\.\d{2,4})?\s+(?:в\s+)?)?(\d{2}):(\d{2})(?::(\d{2}))?(?:\s*((?:CET|CEST|UTC|GMT|MSK)\b|\+\d{2}:?\d{2}\b))?`)
+var markRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)` + notLetter + `((?:(?:на|в)\s+)|\s*)(?:(\d{1,2})\.(\d{2})(?:\.\d{2,4})?\s+(?:в\s+)?)?(\d{2}):(\d{2})(?::(\d{2}))?(?:\s*((?:CET|CEST|UTC|GMT|MSK)\b|\+\d{2}:?\d{2}\b))?`)
+})
 
-var bareMarkContextRE = regexp.MustCompile(`(?i)по\s+date\s+сейчас\s*$`)
+var bareMarkContextRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)по\s+date\s+сейчас\s*$`) })
 
 // checkWordRE — «в ЧЧ:ММ» метка только после слова проверки: «проверил в 12:59»
-var checkWordRE = regexp.MustCompile(`(?i)провер\p{L}*\s*$`)
+var checkWordRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)провер\p{L}*\s*$`) })
 
 // planRE — слово прямо перед «на» (через одно слово самое большее), после
 // которого время плановое: «перенёс на 22:20», «поставил таймер на 13:30»
-var planRE = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(перен[её]с\p{L}*|перенести|переношу|отлож\p{L}*|назнач\p{L}*|запланир\p{L}*|сдвин\p{L}*|таймер\p{L}*|будильник\p{L}*|постав\p{L}*|сто[ия]т|срок\p{L}*|дедлайн\p{L}*)(\s+\S+)?\s*$`)
+var planRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[^\p{L}])(перен[её]с\p{L}*|перенести|переношу|отлож\p{L}*|назнач\p{L}*|запланир\p{L}*|сдвин\p{L}*|таймер\p{L}*|будильник\p{L}*|постав\p{L}*|сто[ия]т|срок\p{L}*|дедлайн\p{L}*)(\s+\S+)?\s*$`)
+})
 
 // sourceRE — слово перед «на» (через два слова самое большее), после
 // которого время источника: «данные актуальны на 13:01»
-var sourceRE = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(актуальн\p{L}*|обновл\p{L}*|записан\p{L}*|снят\p{L}*|снимок\p{L}*|выгрузк\p{L}*)(\s+\S+){0,2}\s*$`)
+var sourceRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[^\p{L}])(актуальн\p{L}*|обновл\p{L}*|записан\p{L}*|снят\p{L}*|снимок\p{L}*|выгрузк\p{L}*)(\s+\S+){0,2}\s*$`)
+})
 
 // labelRE — «(на ЧЧ:ММ)» в скобках и «проверил … на» — метка проверки,
 // какое бы слово ни стояло раньше
-var labelRE = regexp.MustCompile(`(?i)(\(\s*|провер\p{L}*(\s+\S+){0,2}\s*)$`)
+var labelRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)(\(\s*|провер\p{L}*(\s+\S+){0,2}\s*)$`) })
 
 // zoneOffsets — пояса, которые пишут в метках и выводит date
-var zoneOffsets = map[string]int{"CET": 1, "CEST": 2, "UTC": 0, "GMT": 0, "Z": 0, "MSK": 3, "EET": 2, "EEST": 3}
+var zoneOffsets = sync.OnceValue(func() map[string]int {
+	return map[string]int{"CET": 1, "CEST": 2, "UTC": 0, "GMT": 0, "Z": 0, "MSK": 3, "EET": 2, "EEST": 3}
+})
 
 // Marks — метки итогового сообщения, записанного в written; loc — местный
 // пояс. Ошибка — число в метке не разобралось; метки до неё отданы
@@ -74,7 +83,7 @@ func Marks(text string, written time.Time, loc *time.Location) ([]Mark, error) {
 			fenced = !fenced
 			continue
 		}
-		for _, m := range markRE.FindAllStringSubmatchIndex(line, -1) {
+		for _, m := range markRE().FindAllStringSubmatchIndex(line, -1) {
 			mark, ok, err := lineMark(line, m, written, loc)
 			if err != nil {
 				return out, fmt.Errorf("message line %d: %w", i, err)
@@ -105,10 +114,10 @@ func lineMark(line string, m []int, written time.Time, loc *time.Location) (Mark
 	// без «на»: «(12:00 CET)» — только с поясом (иначе «(02:17)» — время
 	// таймера в списке), «по date сейчас 12:49»
 	bareInParens := m[0] < len(line) && line[m[0]] == '(' && group(7) != ""
-	if strings.TrimSpace(group(1)) == "" && !bareInParens && !bareMarkContextRE.MatchString(prefix) {
+	if strings.TrimSpace(group(1)) == "" && !bareInParens && !bareMarkContextRE().MatchString(prefix) {
 		return Mark{}, false, nil
 	}
-	if strings.EqualFold(strings.TrimSpace(group(1)), "в") && !checkWordRE.MatchString(prefix) {
+	if strings.EqualFold(strings.TrimSpace(group(1)), "в") && !checkWordRE().MatchString(prefix) {
 		return Mark{}, false, nil
 	}
 	hour, minute, second, err := clockOf(group(4), group(5), group(6))
@@ -135,13 +144,13 @@ func lineMark(line string, m []int, written time.Time, loc *time.Location) (Mark
 }
 
 func classify(line, prefix string, at, written time.Time) string {
-	label := labelRE.MatchString(prefix)
+	label := labelRE().MatchString(prefix)
 	switch {
 	case quoted(prefix):
 		return ClassQuote
-	case !label && planRE.MatchString(prefix):
+	case !label && planRE().MatchString(prefix):
 		return ClassPlan
-	case !label && sourceRE.MatchString(prefix):
+	case !label && sourceRE().MatchString(prefix):
 		return ClassSource
 	case at.Sub(written).Abs() > 12*time.Hour:
 		return ClassOther
@@ -158,7 +167,7 @@ func quoted(prefix string) bool {
 }
 
 // statusSigns — знаки строки статуса; ⚠ — с селектором варианта и без
-var statusSigns = []string{"✅", "⏳", "⚠", "❓"}
+var statusSigns = sync.OnceValue(func() []string { return []string{"✅", "⏳", "⚠", "❓"} })
 
 // StatusLine — строка начинается знаком статуса, возможно после маркера
 // списка или выделения
@@ -167,7 +176,7 @@ func StatusLine(line string) bool {
 	for _, p := range []string{"- ", "* ", "**", "> "} {
 		s = strings.TrimSpace(strings.TrimPrefix(s, p))
 	}
-	for _, sign := range statusSigns {
+	for _, sign := range statusSigns() {
 		if strings.HasPrefix(s, sign) {
 			return true
 		}
@@ -176,7 +185,7 @@ func StatusLine(line string) bool {
 }
 
 func zoneLocation(name string, loc *time.Location) *time.Location {
-	if offset, ok := zoneOffsets[name]; ok {
+	if offset, ok := zoneOffsets()[name]; ok {
 		return time.FixedZone(name, offset*3600)
 	}
 	if strings.HasPrefix(name, "+") || strings.HasPrefix(name, "-") {

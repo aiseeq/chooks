@@ -3,6 +3,7 @@ package tools
 import (
 	"slices"
 	"strings"
+	"sync"
 )
 
 // substMark заменяет в слове подстановку $(…), `…` или <(…): тот же символ
@@ -53,7 +54,9 @@ type heredocBody struct {
 }
 
 // compoundOpeners слово в начале команды, открывающее составную команду, → слово, которое её закрывает
-var compoundOpeners = map[string]string{"{": "}", "if": "fi", "for": "done", "while": "done", "until": "done", "select": "done", "case": "esac"}
+var compoundOpeners = sync.OnceValue(func() map[string]string {
+	return map[string]string{"{": "}", "if": "fi", "for": "done", "while": "done", "until": "done", "select": "done", "case": "esac"}
+})
 
 // shLexer грубый разбор оболочки: кавычки, подстановки, here-doc, разделители
 type shLexer struct {
@@ -113,7 +116,7 @@ func (l *shLexer) flushWord() {
 // atCommandStart следующее слово — имя команды: перед ним только then, do, ! и подобные
 func (l *shLexer) atCommandStart() bool {
 	for _, w := range l.words {
-		if !rmKeywords[w.raw] {
+		if !rmKeywords()[w.raw] {
 			return false
 		}
 	}
@@ -122,7 +125,7 @@ func (l *shLexer) atCommandStart() bool {
 
 // trackCompound открывает или закрывает составную команду по слову в начале команды
 func (l *shLexer) trackCompound(word string) {
-	if closer, ok := compoundOpeners[word]; ok {
+	if closer, ok := compoundOpeners()[word]; ok {
 		l.closers = append(l.closers, closer)
 		return
 	}

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 )
@@ -15,17 +16,19 @@ const cgroupRoot = "/sys/fs/cgroup"
 
 // cgroupControls файлы cgroup, запись в которые гасит или душит все
 // процессы cgroup и вложенных: что делает запись
-var cgroupControls = map[string]string{
-	"cgroup.kill":   "убивает все процессы cgroup и вложенных",
-	"cgroup.freeze": "замораживает все процессы cgroup и вложенных",
-	"memory.max":    "ставит лимит памяти cgroup и вложенных: при нехватке ядро убивает их процессы",
-	"memory.high":   "ставит порог памяти cgroup и вложенных: выше него процессы душит возврат памяти",
-	"pids.max":      "ставит лимит числа процессов cgroup и вложенных: новые процессы не запустятся",
-	"cpu.max":       "ставит лимит CPU cgroup и вложенных: процессы встанут",
-}
+var cgroupControls = sync.OnceValue(func() map[string]string {
+	return map[string]string{
+		"cgroup.kill":   "убивает все процессы cgroup и вложенных",
+		"cgroup.freeze": "замораживает все процессы cgroup и вложенных",
+		"memory.max":    "ставит лимит памяти cgroup и вложенных: при нехватке ядро убивает их процессы",
+		"memory.high":   "ставит порог памяти cgroup и вложенных: выше него процессы душит возврат памяти",
+		"pids.max":      "ставит лимит числа процессов cgroup и вложенных: новые процессы не запустятся",
+		"cpu.max":       "ставит лимит CPU cgroup и вложенных: процессы встанут",
+	}
+})
 
 // cgroupWriteOps операторы перенаправления, пишущие в файл
-var cgroupWriteOps = []string{">", ">>", ">|", "&>", "&>>"}
+var cgroupWriteOps = sync.OnceValue(func() []string { return []string{">", ">>", ">|", "&>", "&>>"} })
 
 // cgroupHint подсказка к отказу на запись в cgroup сессии
 const cgroupHint = "Cgroup и срезы сессии и рабочего стола не трогай. Свой PID: pstop PID; осиротевший свой из прошлого вызова — попробуй pstop --own-unit PID. Отказал — сигнал не шли. Лимит юниту без процессов сессии: systemctl --user set-property юнит MemoryMax=…"
@@ -43,7 +46,7 @@ type cgroupWriteTarget struct {
 func cgroupWrites(c shellcmd.Call) []cgroupWriteTarget {
 	var out []cgroupWriteTarget
 	for _, r := range c.Redirs {
-		if !slices.Contains(cgroupWriteOps, r.Op) {
+		if !slices.Contains(cgroupWriteOps(), r.Op) {
 			continue
 		}
 		w := cgroupWriteTarget{file: r.Target}
@@ -93,13 +96,15 @@ func echoedValue(c shellcmd.Call) string {
 // cgroupReleaseRe значения, которые снимают ограничение файла cgroup: max у
 // лимитов (у cpu.max — и с периодом), 0 у cgroup.freeze. У cgroup.kill
 // такого нет
-var cgroupReleaseRe = map[string]*regexp.Regexp{
-	"memory.max":    regexp.MustCompile(`^max$`),
-	"memory.high":   regexp.MustCompile(`^max$`),
-	"pids.max":      regexp.MustCompile(`^max$`),
-	"cpu.max":       regexp.MustCompile(`^max( [0-9]+)?$`),
-	"cgroup.freeze": regexp.MustCompile(`^0$`),
-}
+var cgroupReleaseRe = sync.OnceValue(func() map[string]*regexp.Regexp {
+	return map[string]*regexp.Regexp{
+		"memory.max":    regexp.MustCompile(`^max$`),
+		"memory.high":   regexp.MustCompile(`^max$`),
+		"pids.max":      regexp.MustCompile(`^max$`),
+		"cpu.max":       regexp.MustCompile(`^max( [0-9]+)?$`),
+		"cgroup.freeze": regexp.MustCompile(`^0$`),
+	}
+})
 
 // cgroupWrite отказ на запись в файл управления cgroup (cgroup.kill,
 // memory.max…) литералом под /sys/fs/cgroup, если в этой cgroup или
@@ -112,9 +117,9 @@ func (s *killScan) cgroupWrite(c shellcmd.Call) error {
 	}
 	for _, w := range cgroupWrites(c) {
 		file, base := w.file, filepath.Base(w.file)
-		effect := cgroupControls[base]
+		effect := cgroupControls()[base]
 		dir, under := strings.CutPrefix(filepath.Dir(filepath.Clean(file)), cgroupRoot)
-		release := cgroupReleaseRe[base] != nil && cgroupReleaseRe[base].MatchString(w.value)
+		release := cgroupReleaseRe()[base] != nil && cgroupReleaseRe()[base].MatchString(w.value)
 		if effect == "" || release || !under || strings.ContainsAny(file, "$`") || dir != "" && dir[0] != '/' {
 			continue
 		}

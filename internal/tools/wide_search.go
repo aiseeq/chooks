@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 )
@@ -25,9 +26,11 @@ const WideSearchHintText = "дерево большое: код — `git grep` �
 // .var/app (2,5 ГБ, данные flatpak; .var — его предок) — общие хранилища
 // многих программ, тикет wide-search-config; папка одной программы в них —
 // не широкая
-var wideRoots = []string{"", ".cache", ".cache/claude-tmp", ".cache/claude-tmp/claude-1000", "git", "work",
-	".local/state", ".local/state/worker", transcriptsRoot, ".claude/improve/runs", "sc2", "sc2/demu",
-	".config", ".local/share", ".var/app"}
+var wideRoots = sync.OnceValue(func() []string {
+	return []string{"", ".cache", ".cache/claude-tmp", ".cache/claude-tmp/claude-1000", "git", "work",
+		".local/state", ".local/state/worker", transcriptsRoot, ".claude/improve/runs", "sc2", "sc2/demu",
+		".config", ".local/share", ".var/app"}
+})
 
 // transcriptsRoot — корень, у которого широкие и прямые потомки: папка
 // транскриптов одного проекта — до 2,9 ГБ (случай 03.12 03:50 CET), а список
@@ -187,7 +190,7 @@ func rgLongDepthArg(args []string, i int) (depth string, found bool, skip int, s
 		return "", true, 0, false
 	}
 	name, _, hasValue := strings.Cut(a, "=")
-	if slices.Contains(rgValueOpts, name) && !hasValue && i+1 < len(args) {
+	if slices.Contains(rgValueOpts(), name) && !hasValue && i+1 < len(args) {
 		return "", false, 1, false
 	}
 	return "", false, 0, false
@@ -200,7 +203,7 @@ func rgShortDepthArg(args []string, i int) (depth string, found bool, skip int, 
 	}
 	for j := 1; j < len(a); j++ {
 		opt := "-" + a[j:j+1]
-		if !slices.Contains(rgValueOpts, opt) {
+		if !slices.Contains(rgValueOpts(), opt) {
 			continue
 		}
 		if opt == "-d" {
@@ -476,10 +479,12 @@ func directoriesRecurse(args []string) bool {
 
 func rgPaths(c *shellcmd.Call) []walkArg {
 	patternGiven := slices.Contains(c.Args, "--files") || hasFlag(c.Args, 'e', "--regexp") || hasFlag(c.Args, 'f', "--file")
-	return positional(c, rgValueOpts, !patternGiven)
+	return positional(c, rgValueOpts(), !patternGiven)
 }
 
-var rgValueOpts = []string{"-e", "-f", "-g", "-t", "-T", "-m", "-A", "-B", "-C", "-M", "-j", "-d", "-E", "-r", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--max-columns", "--threads", "--max-depth", "--maxdepth", "--max-filesize", "--encoding", "--replace", "--type-add", "--type-clear", "--sort", "--sortr", "--ignore-file", "--pre", "--pre-glob", "--color", "--colors", "--context-separator", "--field-context-separator", "--field-match-separator", "--path-separator", "--dfa-size-limit", "--regex-size-limit", "--engine", "--hostname-bin", "--hyperlink-format"}
+var rgValueOpts = sync.OnceValue(func() []string {
+	return []string{"-e", "-f", "-g", "-t", "-T", "-m", "-A", "-B", "-C", "-M", "-j", "-d", "-E", "-r", "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--max-columns", "--threads", "--max-depth", "--maxdepth", "--max-filesize", "--encoding", "--replace", "--type-add", "--type-clear", "--sort", "--sortr", "--ignore-file", "--pre", "--pre-glob", "--color", "--colors", "--context-separator", "--field-context-separator", "--field-match-separator", "--path-separator", "--dfa-size-limit", "--regex-size-limit", "--engine", "--hostname-bin", "--hyperlink-format"}
+})
 
 // findPaths — начальные точки find: слова до первого выражения
 func findPaths(c *shellcmd.Call) []walkArg {
@@ -594,7 +599,7 @@ func isWideRoot(dir, home string) bool {
 	if home == "" {
 		return false
 	}
-	for _, r := range wideRoots {
+	for _, r := range wideRoots() {
 		root := filepath.Join(home, r)
 		if dir == root || strings.HasPrefix(root, strings.TrimSuffix(dir, "/")+"/") {
 			return true

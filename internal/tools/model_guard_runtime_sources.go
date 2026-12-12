@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
@@ -47,7 +48,7 @@ func hookSettingsReasons(raw []byte) []string {
 				}
 			}
 		}) {
-			if effect, ok := claudeEnvironmentEffects[name]; ok {
+			if effect, ok := claudeEnvironmentEffects()[name]; ok {
 				reasons = append(reasons, fmt.Sprintf("env %s %s", name, effect))
 			}
 		}
@@ -171,10 +172,12 @@ func claudeCodePackage(spec string) bool {
 
 // packageRunners — запускатели пакетов и их подкоманды, после которых идёт
 // пакет или bin (nil — пакет сразу после опций)
-var packageRunners = map[string][]string{
-	"npx": nil, "bunx": nil, "pnpx": nil,
-	"pnpm": {"dlx", "exec"}, "npm": {"exec", "x"}, "yarn": {"dlx", "exec"}, "bun": {"x"},
-}
+var packageRunners = sync.OnceValue(func() map[string][]string {
+	return map[string][]string{
+		"npx": nil, "bunx": nil, "pnpx": nil,
+		"pnpm": {"dlx", "exec"}, "npm": {"exec", "x"}, "yarn": {"dlx", "exec"}, "bun": {"x"},
+	}
+})
 
 // packageRunnerClaude — индекс первого аргумента claude в вызове
 // запускателя пакета: первый операнд после опций — пакет claude-code (с
@@ -183,7 +186,7 @@ var packageRunners = map[string][]string{
 // клиент. За операндом снимаются bin claude и «--» (npm exec <пакет> --
 // <аргументы>)
 func packageRunnerClaude(name string, args []string) (int, bool) {
-	subcommands, ok := packageRunners[name]
+	subcommands, ok := packageRunners()[name]
 	if !ok {
 		return 0, false
 	}
@@ -249,16 +252,16 @@ func screenProgram(args []string) (int, bool) {
 
 // claudeVersionName — имя бинаря версии claude
 // (~/.local/share/claude/versions/2.1.332)
-var claudeVersionName = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$`)
+var claudeVersionName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$`) })
 
 // clientInvocation — диалект клиента модели в вызове и индекс первого
 // аргумента клиента в args: имя из modelClients, бинарь версии claude,
 // запускатель пакета claude-code, программа за screen
 func clientInvocation(name string, args []string, raw string) (string, int, bool) {
-	if slices.Contains(modelClients, name) {
+	if slices.Contains(modelClients(), name) {
 		return clientDialect(name), 0, true
 	}
-	if claudeVersionName.MatchString(name) && strings.Contains(raw, "/claude/versions/"+name) {
+	if claudeVersionName().MatchString(name) && strings.Contains(raw, "/claude/versions/"+name) {
 		return "claude", 0, true
 	}
 	if offset, ok := packageRunnerClaude(name, args); ok {
@@ -333,7 +336,7 @@ func computedProgramWord(call *shellcmd.Call) (*syntax.Word, error) {
 
 // mentionedClient — клиент модели, который называет текст отдельным словом
 func mentionedClient(text string) string {
-	if m := modelClientWord.FindStringSubmatch(text); m != nil {
+	if m := modelClientWord().FindStringSubmatch(text); m != nil {
 		return m[2]
 	}
 	return ""
@@ -512,8 +515,10 @@ func computedClientName(source, command string, w *syntax.Word, logger core.Logg
 
 // hookSettingsMention — ключ, который снимает хуки, с присвоенным значением
 // в тексте команды не JSON-объектом (jq '.disableAllHooks = true')
-var hookSettingsMention = regexp.MustCompile(`disableAllHooks["'\\]*\s*[:=]\s*(["'\\]*)([A-Za-z0-9]*)`)
-var jqHookAssignment = regexp.MustCompile(`\.disableAllHooks\s*=\s*\$([A-Za-z_][A-Za-z0-9_]*)`)
+var hookSettingsMention = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`disableAllHooks["'\\]*\s*[:=]\s*(["'\\]*)([A-Za-z0-9]*)`)
+})
+var jqHookAssignment = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\.disableAllHooks\s*=\s*\$([A-Za-z_][A-Za-z0-9_]*)`) })
 
 // jqArgJSONHookOff разбирает привязки --argjson и фильтр из argv jq.
 func jqArgJSONHookOff(args []string) bool {
@@ -538,7 +543,7 @@ func jqArgJSONHookOff(args []string) bool {
 		}
 	}
 	name := ""
-	if match := jqHookAssignment.FindStringSubmatch(filter); match != nil {
+	if match := jqHookAssignment().FindStringSubmatch(filter); match != nil {
 		name = match[1]
 	}
 	return name != "" && values[name] == "true"
@@ -565,7 +570,7 @@ func writtenHookSettingsCandidates(command string) []modelCandidate {
 	for _, object := range jsonObjects(command) {
 		reasons = append(reasons, hookSettingsReasons(object)...)
 	}
-	for _, m := range hookSettingsMention.FindAllStringSubmatch(command, -1) {
+	for _, m := range hookSettingsMention().FindAllStringSubmatch(command, -1) {
 		if m[1] == "" && m[2] == "true" {
 			reasons = append(reasons, "disableAllHooks снимает хуки claude (остаются только управляемые)")
 		}

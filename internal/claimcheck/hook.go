@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aiseeq/chooks/internal/questioncheck"
@@ -489,7 +490,9 @@ func (h Hook) ask(ctx context.Context, body string) (string, questioncheck.Usage
 
 var errAccountsOut = errors.New("all codex accounts out of credits")
 
-var authRe = regexp.MustCompile(`(?i)\b401\b|unauthori[sz]ed|not logged in|log ?in again|authentication|refresh token|codex login`)
+var authRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b401\b|unauthori[sz]ed|not logged in|log ?in again|authentication|refresh token|codex login`)
+})
 
 // failReason — класс сбоя судьи для журнала и уведомления
 func failReason(ctx context.Context, err error) string {
@@ -497,11 +500,11 @@ func failReason(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return FailTimeout
-	case errors.Is(err, errAccountsOut), AccountOut(msg), rateRe.MatchString(msg):
+	case errors.Is(err, errAccountsOut), AccountOut(msg), rateRe().MatchString(msg):
 		return FailLimit
 	case errors.Is(err, exec.ErrNotFound):
 		return FailNoCodex
-	case authRe.MatchString(msg):
+	case authRe().MatchString(msg):
 		return FailAuth
 	}
 	return FailJudge

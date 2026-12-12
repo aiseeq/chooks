@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aiseeq/akit/shellcmd"
@@ -70,16 +71,20 @@ type Case struct {
 // instructionFile — путь к файлу инструкций агентов: CLAUDE.md, AGENTS.md,
 // скиллы, правила, память проектов, журнал решений, промпты Сна, настройки и
 // хуки Claude Code
-var instructionFile = regexp.MustCompile(`(?:^|/)(?:CLAUDE\.md|AGENTS\.md|SKILL\.md)$|/\.claude/(?:skills|rules|agents|hooks|improve/prompts)/|/\.claude/projects/[^/]+/memory/|/\.claude/(?:decisions\.md|settings(?:\.local)?\.json)$|/\.claude/codex/(?:frag|manifest)/|/\.claude/codex/constitution\.md$|/\.config/(?:chooks/config\.yaml|models/approved|cl(?:/|$))`)
+var instructionFile = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|/)(?:CLAUDE\.md|AGENTS\.md|SKILL\.md)$|/\.claude/(?:skills|rules|agents|hooks|improve/prompts)/|/\.claude/projects/[^/]+/memory/|/\.claude/(?:decisions\.md|settings(?:\.local)?\.json)$|/\.claude/codex/(?:frag|manifest)/|/\.claude/codex/constitution\.md$|/\.config/(?:chooks/config\.yaml|models/approved|cl(?:/|$))`)
+})
 
 // IsInstructionFile — путь ведёт к файлу инструкций агентов
 func IsInstructionFile(path string) bool {
-	return instructionFile.MatchString(filepath.Clean(path))
+	return instructionFile().MatchString(filepath.Clean(path))
 }
 
 // bashPath — путь к файлу инструкций в команде Bash; переменная в пути
 // ($HOME, ${D}) — его часть
-var bashPath = regexp.MustCompile(`[~$\w{}./-]*(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|\.claude/(?:skills|rules|agents|hooks|improve/prompts)/[\w./-]+|\.claude/projects/[^/\s]+/memory/[\w./-]+|\.claude/decisions\.md|\.claude/settings(?:\.local)?\.json|\.claude/codex/(?:frag|manifest)/[\w./-]+|\.claude/codex/constitution\.md|\.config/chooks/config\.yaml|\.config/models/approved|\.config/cl/[\w./-]+)`)
+var bashPath = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`[~$\w{}./-]*(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|\.claude/(?:skills|rules|agents|hooks|improve/prompts)/[\w./-]+|\.claude/projects/[^/\s]+/memory/[\w./-]+|\.claude/decisions\.md|\.claude/settings(?:\.local)?\.json|\.claude/codex/(?:frag|manifest)/[\w./-]+|\.claude/codex/constitution\.md|\.config/chooks/config\.yaml|\.config/models/approved|\.config/cl/[\w./-]+)`)
+})
 
 // bashEditor — команда правит файлы, названные в ней: sub из akit, sed -i,
 // perl -i, tee. Ищется в тексте, и слово в кавычках тоже срабатывает: это один
@@ -92,10 +97,12 @@ var bashPath = regexp.MustCompile(`[~$\w{}./-]*(?:CLAUDE\.md|AGENTS\.md|SKILL\.m
 // кавычек не флаг (тикет understand-bash-editor-missed-forms). Лишнее
 // срабатывание стоит вызова судьи, и только когда в команде назван файл
 // инструкций
-var bashEditor = regexp.MustCompile(`(?:^|[\s;&|(\x60'"\\/=])(?:sub|tee)(?:[\s;'"\x60]|$)|(?:\b|\\n)(?:sed|perl)\b(?:'[^']*'|"[^"]*"|\\\n|[^|;&\n'"])*\s(?:-\w*i|--in-place)`)
+var bashEditor = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[\s;&|(\x60'"\\/=])(?:sub|tee)(?:[\s;'"\x60]|$)|(?:\b|\\n)(?:sed|perl)\b(?:'[^']*'|"[^"]*"|\\\n|[^|;&\n'"])*\s(?:-\w*i|--in-place)`)
+})
 
 // bashRedirect — перенаправление вывода в файл инструкций
-var bashRedirect = regexp.MustCompile(`>{1,2}\s*["']?(` + bashPath.String() + `)`)
+var bashRedirect = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`>{1,2}\s*["']?(` + bashPath().String() + `)`) })
 
 func warnBashError(stderr io.Writer, err error) {
 	if err == nil || stderr == nil {
@@ -271,12 +278,12 @@ func redirectExpands(redirs []shellcmd.Redir) bool {
 }
 
 func textBashRuleFile(command string) string {
-	if m := bashRedirect.FindStringSubmatch(command); m != nil {
+	if m := bashRedirect().FindStringSubmatch(command); m != nil {
 		return m[1]
 	}
-	if bashEditor.MatchString(command) {
+	if bashEditor().MatchString(command) {
 		// последний путь — файл правки: первые бывают каталогом в cd
-		if all := bashPath.FindAllString(command, -1); len(all) > 0 {
+		if all := bashPath().FindAllString(command, -1); len(all) > 0 {
 			return all[len(all)-1]
 		}
 	}
@@ -375,7 +382,9 @@ func inplaceArg(args []string, name string) bool {
 	return false
 }
 
-var scriptWrite = regexp.MustCompile(`(?:open\s*\(\s*[r]?['"]([^'"]+)['"]\s*,\s*['"][wax+])|Path\s*\(\s*['"]([^'"]+)['"]\s*\)\s*\.write_text\s*\(|writeFile(?:Sync)?\s*\(\s*['"]([^'"]+)['"]`)
+var scriptWrite = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:open\s*\(\s*[r]?['"]([^'"]+)['"]\s*,\s*['"][wax+])|Path\s*\(\s*['"]([^'"]+)['"]\s*\)\s*\.write_text\s*\(|writeFile(?:Sync)?\s*\(\s*['"]([^'"]+)['"]`)
+})
 
 func scriptedWrites(args []string, redirs []shellcmd.Redir) []string {
 	var joined strings.Builder
@@ -387,11 +396,11 @@ func scriptedWrites(args []string, redirs []shellcmd.Redir) []string {
 	}
 	script := joined.String()
 	aliases := make(map[string]string)
-	for _, m := range scriptPathAlias.FindAllStringSubmatch(script, -1) {
+	for _, m := range scriptPathAlias().FindAllStringSubmatch(script, -1) {
 		aliases[m[1]] = m[2]
 	}
 	var files []string
-	for _, m := range scriptWrite.FindAllStringSubmatch(script, -1) {
+	for _, m := range scriptWrite().FindAllStringSubmatch(script, -1) {
 		for _, g := range m[1:] {
 			if g != "" {
 				files = append(files, g)
@@ -399,7 +408,7 @@ func scriptedWrites(args []string, redirs []shellcmd.Redir) []string {
 			}
 		}
 	}
-	for _, m := range scriptVariableWrite.FindAllStringSubmatch(script, -1) {
+	for _, m := range scriptVariableWrite().FindAllStringSubmatch(script, -1) {
 		for _, name := range m[1:] {
 			if file := aliases[name]; file != "" {
 				files = append(files, file)
@@ -409,14 +418,14 @@ func scriptedWrites(args []string, redirs []shellcmd.Redir) []string {
 	// путь собран в скрипте (expanduser, Path.home()/…, f-строка, shutil,
 	// os.replace): запись видна, цель нет — любой путь инструкций в тексте
 	// скрипта считается её целью; лишний вызов судьи дешевле пропуска
-	if scriptWriteMarker.MatchString(script) {
+	if scriptWriteMarker().MatchString(script) {
 		// путь — целая строка в кавычках или отдельный аргумент (sys.argv):
 		// «CLAUDE.md» в прозе внутри строки скрипта не цель
-		for _, m := range scriptQuotedPath.FindAllStringSubmatch(script, -1) {
+		for _, m := range scriptQuotedPath().FindAllStringSubmatch(script, -1) {
 			files = append(files, m[1])
 		}
 		files = append(files, args...)
-		for _, m := range scriptJoinedPath.FindAllStringSubmatch(script, -1) {
+		for _, m := range scriptJoinedPath().FindAllStringSubmatch(script, -1) {
 			files = append(files, "~/.claude/"+m[1]+"/x")
 		}
 	}
@@ -424,17 +433,23 @@ func scriptedWrites(args []string, redirs []shellcmd.Redir) []string {
 }
 
 // scriptWriteMarker признак записи в файл в скрипте python или node
-var scriptWriteMarker = regexp.MustCompile(`['"](?:[wax]|r\+)[bt+]*['"]|mode\s*=|\.write_(?:text|bytes)\s*\(|writeFile|appendFile|shutil\.(?:copy|move)|os\.(?:replace|rename)\s*\(`)
+var scriptWriteMarker = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`['"](?:[wax]|r\+)[bt+]*['"]|mode\s*=|\.write_(?:text|bytes)\s*\(|writeFile|appendFile|shutil\.(?:copy|move)|os\.(?:replace|rename)\s*\(`)
+})
 
 // scriptQuotedPath строковый литерал целиком из пути инструкций
-var scriptQuotedPath = regexp.MustCompile(`['"](` + bashPath.String() + `)['"]`)
+var scriptQuotedPath = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`['"](` + bashPath().String() + `)['"]`) })
 
 // scriptJoinedPath путь инструкций по частям: Path.home()/'.claude'/'rules',
 // os.path.join(home, '.claude', 'skills')
-var scriptJoinedPath = regexp.MustCompile(`['"]\.claude['"]\s*[/,]\s*['"](skills|rules|agents|hooks)['"]`)
+var scriptJoinedPath = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`['"]\.claude['"]\s*[/,]\s*['"](skills|rules|agents|hooks)['"]`)
+})
 
-var scriptPathAlias = regexp.MustCompile(`(?m)^\s*([A-Za-z_]\w*)\s*=\s*['"]([^'"]+)['"]`)
-var scriptVariableWrite = regexp.MustCompile(`(?:open\s*\(\s*([A-Za-z_]\w*)\s*,\s*['"][wax+])|Path\s*\(\s*([A-Za-z_]\w*)\s*\)\s*\.write_text\s*\(`)
+var scriptPathAlias = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^\s*([A-Za-z_]\w*)\s*=\s*['"]([^'"]+)['"]`) })
+var scriptVariableWrite = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:open\s*\(\s*([A-Za-z_]\w*)\s*,\s*['"][wax+])|Path\s*\(\s*([A-Za-z_]\w*)\s*\)\s*\.write_text\s*\(`)
+})
 
 func gitRuleWrite(c shellcmd.Call, cwd, home string) string {
 	args := c.Args
@@ -515,10 +530,12 @@ func rulePathInArgs(args []string, cwd, home string) string {
 	return ""
 }
 
-var opaqueWrite = regexp.MustCompile(`(?:^|[;&|]\s*)(?:eval|exec)\b|\|\s*(?:ba|z|k)?sh\b|\$\{?\w+\}?/[^\s;&|]*`)
+var opaqueWrite = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[;&|]\s*)(?:eval|exec)\b|\|\s*(?:ba|z|k)?sh\b|\$\{?\w+\}?/[^\s;&|]*`)
+})
 
 func opaqueShellWrite(command string, calls []shellcmd.Call) bool {
-	if opaqueWrite.MatchString(command) {
+	if opaqueWrite().MatchString(command) {
 		return true
 	}
 	for i := range calls {

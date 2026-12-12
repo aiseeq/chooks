@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -91,7 +92,7 @@ func (c SaidCase) Input() string {
 	b.WriteString("\n[Прежние слова пользователя]\n")
 	for _, quote := range c.Quotes {
 		if quote.Kind != "" {
-			kind := saidKinds[quote.Kind]
+			kind := saidKinds()[quote.Kind]
 			if kind == "" {
 				kind = quote.Kind
 			}
@@ -123,7 +124,9 @@ const humanReplyRunes = 3000
 const turnRunes = 16000
 
 // saidKinds — виды записей said.tsv по-русски, как их видит судья
-var saidKinds = map[string]string{"rule": "правило", "decision": "решение", "promise": "обещание"}
+var saidKinds = sync.OnceValue(func() map[string]string {
+	return map[string]string{"rule": "правило", "decision": "решение", "promise": "обещание"}
+})
 
 // SaidFinding — расхождение сообщения со словом пользователя
 type SaidFinding struct {
@@ -185,7 +188,7 @@ func (j Journals) FindSaid(message string, before time.Time, limit int) ([]SaidQ
 			_, body, _ = strings.Cut(body, "\n")
 		}
 		quote := SaidQuote{Source: "user-replies.md", Text: Excerpt(strings.TrimSpace(body), saidQuoteRunes)}
-		if m := replyHeader.FindStringSubmatch(header); m != nil {
+		if m := replyHeader().FindStringSubmatch(header); m != nil {
 			quote.Time = m[1]
 		}
 		quotes = append(quotes, quote)
@@ -211,7 +214,9 @@ type SaidRecord struct {
 }
 
 // saidColumns — шапка said.tsv
-var saidColumns = []string{"time", "session", "name", "project", "scope", "kind", "words", "quote", "ref", "supersedes"}
+var saidColumns = sync.OnceValue(func() []string {
+	return []string{"time", "session", "name", "project", "scope", "kind", "words", "quote", "ref", "supersedes"}
+})
 
 // ReadSaid читает said.tsv: первая строка — шапка, поля через табуляцию,
 // в тексте экранированы \\, \t и \n
@@ -221,14 +226,14 @@ func ReadSaid(path string) ([]SaidRecord, error) {
 		return nil, fmt.Errorf("read said: %w", err)
 	}
 	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if strings.Join(strings.Split(lines[0], "\t"), " ") != strings.Join(saidColumns, " ") {
-		return nil, fmt.Errorf("said header %q, want %q", lines[0], strings.Join(saidColumns, "\t"))
+	if strings.Join(strings.Split(lines[0], "\t"), " ") != strings.Join(saidColumns(), " ") {
+		return nil, fmt.Errorf("said header %q, want %q", lines[0], strings.Join(saidColumns(), "\t"))
 	}
 	var records []SaidRecord
 	for n, line := range lines[1:] {
 		fields := strings.Split(line, "\t")
-		if len(fields) != len(saidColumns) {
-			return nil, fmt.Errorf("said line %d: %d fields, want %d", n+2, len(fields), len(saidColumns))
+		if len(fields) != len(saidColumns()) {
+			return nil, fmt.Errorf("said line %d: %d fields, want %d", n+2, len(fields), len(saidColumns()))
 		}
 		at, err := time.Parse(time.RFC3339Nano, fields[0])
 		if err != nil {

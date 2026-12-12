@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -257,7 +258,7 @@ func commandModelCandidates(ctx context.Context, input *core.ToolInput, logger c
 		}
 		// Проверяем текст команды вместе с файлами: запись может обновлять
 		// уже существующий settings.json через dd, sponge и другие команды.
-		if writtenModel.Match([]byte(input.Command)) || writtenOverrides.Match([]byte(input.Command)) {
+		if writtenModel().Match([]byte(input.Command)) || writtenOverrides().Match([]byte(input.Command)) {
 			contents = append(contents, []byte(input.Command))
 		}
 		if len(contents) == 0 {
@@ -525,7 +526,7 @@ func shellEnvDeclarations(file *syntax.File, command, name string) ([]string, bo
 			for _, assign := range n.Assigns {
 				addAssign(assign)
 			}
-			if !declarers[n.Variant.Value] {
+			if !declarers()[n.Variant.Value] {
 				return true
 			}
 			for _, assign := range n.Args {
@@ -545,7 +546,7 @@ func shellEnvCallDeclaration(call *syntax.CallExpr, command, name string, add fu
 		return false
 	}
 	cmd, ok := literalValue(call.Args[0])
-	if !ok || !declarers[cmd] || cmd == "local" {
+	if !ok || !declarers()[cmd] || cmd == "local" {
 		return false
 	}
 	dynamic := false
@@ -950,13 +951,15 @@ var managedSettingsPath = "/etc/claude-code/managed-settings.json"
 
 // names confirmed in Claude Code 2.1.330 strings; Explore and Plan may be
 // disabled by environment, but treating their names as built in is safe.
-var builtinAgents = map[string]bool{"general-purpose": true, "Explore": true, "Plan": true, "claude-code-guide": true, "statusline-setup": true, "web-fetch": true, "claude": true, "fork": true}
+var builtinAgents = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{"general-purpose": true, "Explore": true, "Plan": true, "claude-code-guide": true, "statusline-setup": true, "web-fetch": true, "claude": true, "fork": true}
+})
 
 func builtinAgent(name string) bool {
-	if builtinAgents[name] {
+	if builtinAgents()[name] {
 		return true
 	}
-	for builtin := range builtinAgents {
+	for builtin := range builtinAgents() {
 		if strings.EqualFold(name, builtin) {
 			return true
 		}
@@ -1162,7 +1165,7 @@ func normalizeAgentName(name string) string {
 
 // agentFrontmatterBlock — frontmatter в начале определения, как в Claude
 // Code: ^---\s*\n … \n---
-var agentFrontmatterBlock = regexp.MustCompile(`^---\s*\n([\s\S]*?)\n---\s*(?:\n|$)`)
+var agentFrontmatterBlock = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^---\s*\n([\s\S]*?)\n---\s*(?:\n|$)`) })
 
 // agentFrontmatter — name и model верхнего уровня frontmatter определения
 // агента (YAML, как в Claude Code; BOM и CRLF снимаются); без name — имя
@@ -1170,7 +1173,7 @@ var agentFrontmatterBlock = regexp.MustCompile(`^---\s*\n([\s\S]*?)\n---\s*(?:\n
 func agentFrontmatter(data []byte, path string) (name, model string) {
 	name = strings.TrimSuffix(filepath.Base(path), ".md")
 	text := strings.ReplaceAll(strings.TrimPrefix(string(data), "\uFEFF"), "\r\n", "\n")
-	m := agentFrontmatterBlock.FindStringSubmatch(text)
+	m := agentFrontmatterBlock().FindStringSubmatch(text)
 	if m == nil {
 		return name, ""
 	}
@@ -1217,7 +1220,7 @@ func readSettingsFile(path string) ([]byte, error) {
 
 // modelClients — программы, которым модель задают в командной строке: cl
 // передаёт флаги claude, worker run|ask|continue берёт --model
-var modelClients = []string{"claude", "cl", "codex", "opencode", "worker"}
+var modelClients = sync.OnceValue(func() []string { return []string{"claude", "cl", "codex", "opencode", "worker"} })
 
 // clientDialect — по чьим правилам разбирать флаги клиента: cl — обёртка claude
 func clientDialect(name string) string {
@@ -1370,11 +1373,11 @@ func inlinedModelCandidatesAt(command, functionUnknown, initialCWD, home string,
 		logger.Warn("model_guard: shellcmd разобрал команду не целиком, модели ищутся и в тексте", "error", err)
 		found = append(found, partlyParsedCandidates(command, err)...)
 	}
-	if whichClaudeSubstitution.MatchString(command) {
+	if whichClaudeSubstitution().MatchString(command) {
 		// модели в тексте, где $(which claude) стоит вместо claude: и в
 		// тексте промпта или тела here-doc (так было до computedClientCall,
 		// который судит сам вызов)
-		found = append(found, textModelCandidates(whichClaudeSubstitution.ReplaceAllString(command, "claude"))...)
+		found = append(found, textModelCandidates(whichClaudeSubstitution().ReplaceAllString(command, "claude"))...)
 	}
 	// скрипт на stdin оболочки — после всех cd команды; вызовы claude в нём
 	// shellcmd отдал и циклу выше: повтор причины снимается
@@ -1598,7 +1601,9 @@ func shellOuterLiteral(text string) string {
 	return b.String()
 }
 
-var whichClaudeSubstitution = regexp.MustCompile(`\$\(\s*(?:which\s+claude|command\s+-v\s+claude)\s*\)`)
+var whichClaudeSubstitution = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\$\(\s*(?:which\s+claude|command\s+-v\s+claude)\s*\)`)
+})
 
 func modelCallDirectory(call *shellcmd.Call, cwd, home string, logger core.Logger) (string, bool) {
 	if call.Name == "cd" || call.Name == "pushd" {
@@ -1779,8 +1784,10 @@ func claudeSettingsCandidates(cwdCandidates []string, homes, configs pathSet, se
 	return found
 }
 
-var protectedSettingsTarget = regexp.MustCompile(`(?i)(?:settings(?:\.local)?\.json|agents/[^\s"';&|<>]+\.md)`)
-var writtenAgentTarget = regexp.MustCompile(`(?:^|/)agents/.+\.md$`)
+var protectedSettingsTarget = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:settings(?:\.local)?\.json|agents/[^\s"';&|<>]+\.md)`)
+})
+var writtenAgentTarget = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?:^|/)agents/.+\.md$`) })
 
 // protectedWriteTargetSet — цели записи в settings и агентов; copied — те
 // из них, что пишут sed -i, cp, mv, install и tee: их содержимое не видно
@@ -1792,7 +1799,7 @@ func protectedWriteTargetSet(command string) (targets, copied []string) {
 	}
 	byCommand := false
 	addTarget := func(value string) {
-		if protectedSettingsTarget.MatchString(value) || explicitSettingsTarget(command, value) {
+		if protectedSettingsTarget().MatchString(value) || explicitSettingsTarget(command, value) {
 			targets = append(targets, value)
 			if byCommand {
 				copied = append(copied, value)
@@ -1844,7 +1851,7 @@ func scanSedTargets(args []*syntax.Word, command string, addTarget func(string))
 	}
 	for _, arg := range args {
 		value, ok := literalValue(arg)
-		if ok && !strings.HasPrefix(value, "-") && (protectedSettingsTarget.MatchString(value) || explicitSettingsTarget(command, value)) {
+		if ok && !strings.HasPrefix(value, "-") && (protectedSettingsTarget().MatchString(value) || explicitSettingsTarget(command, value)) {
 			addTarget(value)
 		}
 	}
@@ -1880,7 +1887,7 @@ func copyCommandArguments(args []*syntax.Word, command string) ([]string, string
 	for i := 1; i < len(args); i++ {
 		value, isLiteral := literalValue(args[i])
 		if !isLiteral {
-			if value = shellWordText(command, args[i]); protectedSettingsTarget.MatchString(value) {
+			if value = shellWordText(command, args[i]); protectedSettingsTarget().MatchString(value) {
 				positional = append(positional, value)
 			}
 			continue
@@ -1916,11 +1923,13 @@ func sedInPlace(args []*syntax.Word) bool {
 	return false
 }
 
-var settingsFileArgument = regexp.MustCompile(`(?:^|\s)--settings(?:=|\s+)("[^"]*"|'[^']*'|[^\s;&|]+)`)
+var settingsFileArgument = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|\s)--settings(?:=|\s+)("[^"]*"|'[^']*'|[^\s;&|]+)`)
+})
 
 func explicitSettingsTarget(command, target string) bool {
 	target = filepath.Clean(strings.Trim(target, `"'`))
-	for _, match := range settingsFileArgument.FindAllStringSubmatch(command, -1) {
+	for _, match := range settingsFileArgument().FindAllStringSubmatch(command, -1) {
 		path := strings.Trim(match[1], `"'`)
 		if strings.HasPrefix(strings.TrimSpace(path), "{") {
 			continue
@@ -1949,10 +1958,10 @@ func writtenProtectedFileCandidates(command string) []modelCandidate {
 	found = append(found, agentModels...)
 	for _, target := range targets {
 		target = strings.Trim(target, "\"'")
-		if writtenAgentTarget.MatchString(target) {
+		if writtenAgentTarget().MatchString(target) {
 			continue
 		}
-		isParsedSettings := (protectedSettingsTarget.MatchString(target) || explicitSettingsTarget(command, target)) && parsedSettingsContents && parsedSettingsModels
+		isParsedSettings := (protectedSettingsTarget().MatchString(target) || explicitSettingsTarget(command, target)) && parsedSettingsContents && parsedSettingsModels
 		if !isParsedSettings || unknownSettings[target] {
 			found = append(found, modelCandidate{value: target, unknownWrite: true})
 		}
@@ -1977,7 +1986,7 @@ func writtenSettingsCandidates(command string, copied []string) ([]modelCandidat
 
 func writtenInlineModelCandidates(decoded string) []modelCandidate {
 	var found []modelCandidate
-	for _, match := range writtenModel.FindAllStringSubmatch(decoded, -1) {
+	for _, match := range writtenModel().FindAllStringSubmatch(decoded, -1) {
 		if match[1] == "model" {
 			found = append(found, modelCandidate{value: match[2]})
 		} else if c, ok := envCandidate(match[1], match[2], false); ok {
@@ -2034,7 +2043,7 @@ func markWrittenSettingsNode(node syntax.Node, decoded string, parsedSettingsCon
 			continue
 		}
 		target, literal := literalValue(redirect.Word)
-		if literal && (protectedSettingsTarget.MatchString(target) || explicitSettingsTarget(decoded, target)) && writtenRedirectIsUnknown(redirect, stmtHasHeredoc, parsedSettingsContents) {
+		if literal && (protectedSettingsTarget().MatchString(target) || explicitSettingsTarget(decoded, target)) && writtenRedirectIsUnknown(redirect, stmtHasHeredoc, parsedSettingsContents) {
 			unknownSettings[strings.Trim(target, "\"'")] = true
 		}
 	}
@@ -2046,7 +2055,7 @@ func markSedSettingsTargets(call *syntax.CallExpr, decoded string, unknownSettin
 		return
 	}
 	for _, arg := range call.Args[1:] {
-		if value, ok := literalValue(arg); ok && (protectedSettingsTarget.MatchString(value) || explicitSettingsTarget(decoded, value)) {
+		if value, ok := literalValue(arg); ok && (protectedSettingsTarget().MatchString(value) || explicitSettingsTarget(decoded, value)) {
 			unknownSettings[strings.Trim(value, "\"'")] = true
 		}
 	}
@@ -2113,21 +2122,25 @@ func claudeConfigDir(ctx context.Context) string {
 }
 
 // modelClientWord — отдельное слово клиента из modelClients (не .claude/ и не claude-hooks)
-var modelClientWord = regexp.MustCompile(`(^|[^[:alnum:]_.-])(claude|cl|codex|opencode|worker)([^[:alnum:]_.-]|$)`)
+var modelClientWord = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^[:alnum:]_.-])(claude|cl|codex|opencode|worker)([^[:alnum:]_.-]|$)`)
+})
 
 // envModelMention — присваивание переменной модели в тексте команды: A=x
 // или set -x A x (fish)
-var envModelMention = regexp.MustCompile(`\b(?:(` + modelEnvPattern() + `)=|set(?:\s+-\w+)*\s+(` + modelEnvPattern() + `)\s+)["']?([^\s"';&|]*)`)
+var envModelMention = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\b(?:(` + modelEnvPattern() + `)=|set(?:\s+-\w+)*\s+(` + modelEnvPattern() + `)\s+)["']?([^\s"';&|]*)`)
+})
 
 // textModelCandidates — модели в тексте команды, которую не разобрала
 // оболочка: --model, -m у агента и присваивания переменных модели, если в
 // команде есть агент
 func textModelCandidates(command string) []modelCandidate {
-	if !modelClientWord.MatchString(command) {
+	if !modelClientWord().MatchString(command) {
 		return nil
 	}
 	var found []modelCandidate
-	for _, pattern := range []*regexp.Regexp{longModelMentionPattern, shortModelMentionPattern} {
+	for _, pattern := range []*regexp.Regexp{longModelMentionPattern(), shortModelMentionPattern()} {
 		for _, m := range pattern.FindAllStringSubmatchIndex(command, -1) {
 			if printedMention(command, m[0]) {
 				continue
@@ -2141,10 +2154,12 @@ func textModelCandidates(command string) []modelCandidate {
 
 // textKeywords слова перед командой в простой команде: and, or, not у fish,
 // ключевые слова условий и циклов
-var textKeywords = []string{"and", "or", "not", "begin", "if", "while", "then", "do", "else", "!", "{"}
+var textKeywords = sync.OnceValue(func() []string {
+	return []string{"and", "or", "not", "begin", "if", "while", "then", "do", "else", "!", "{"}
+})
 
 // textPrinters команды, которые печатают свои слова, а не запускают их
-var textPrinters = []string{"echo", "printf", "print"}
+var textPrinters = sync.OnceValue(func() []string { return []string{"echo", "printf", "print"} })
 
 // printedMention — упоминание модели с позиции at стоит в простой команде,
 // которая его печатает (echo claude --model x): текст, а не запуск. Простая
@@ -2153,16 +2168,16 @@ var textPrinters = []string{"echo", "printf", "print"}
 func printedMention(text string, at int) bool {
 	segment := text[strings.LastIndexAny(text[:at], ";&|(`\n")+1 : at]
 	words := strings.Fields(segment)
-	for len(words) > 0 && slices.Contains(textKeywords, words[0]) {
+	for len(words) > 0 && slices.Contains(textKeywords(), words[0]) {
 		words = words[1:]
 	}
-	return len(words) > 0 && slices.Contains(textPrinters, words[0])
+	return len(words) > 0 && slices.Contains(textPrinters(), words[0])
 }
 
 // envTextCandidates — присваивания переменных модели в тексте скрипта
 func envTextCandidates(script string) []modelCandidate {
 	var found []modelCandidate
-	for _, m := range envModelMention.FindAllStringSubmatch(script, -1) {
+	for _, m := range envModelMention().FindAllStringSubmatch(script, -1) {
 		if c, ok := envCandidate(m[1]+m[2], m[3], strings.ContainsAny(m[3], "$`")); ok {
 			found = append(found, c)
 		}
@@ -2171,30 +2186,32 @@ func envTextCandidates(script string) []modelCandidate {
 }
 
 // modelEnvNames — переменные Claude Code, которые явно задают модель.
-var modelEnvNames = map[string]struct{}{
-	"ANTHROPIC_MODEL": {}, "ANTHROPIC_DEFAULT_MODEL": {},
-	"ANTHROPIC_DEFAULT_OPUS_MODEL": {}, "ANTHROPIC_DEFAULT_SONNET_MODEL": {},
-	"ANTHROPIC_DEFAULT_FABLE_MODEL": {}, "CLAUDE_CODE_SUBAGENT_MODEL": {},
-	"CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL": {},
-	"ANTHROPIC_DEFAULT_HAIKU_MODEL":       {}, "ANTHROPIC_SMALL_FAST_MODEL": {},
-	"CLAUDE_CODE_AUTO_MODE_MODEL": {}, "CLAUDE_CODE_BG_CLASSIFIER_MODEL": {},
-}
+var modelEnvNames = sync.OnceValue(func() map[string]struct{} {
+	return map[string]struct{}{
+		"ANTHROPIC_MODEL": {}, "ANTHROPIC_DEFAULT_MODEL": {},
+		"ANTHROPIC_DEFAULT_OPUS_MODEL": {}, "ANTHROPIC_DEFAULT_SONNET_MODEL": {},
+		"ANTHROPIC_DEFAULT_FABLE_MODEL": {}, "CLAUDE_CODE_SUBAGENT_MODEL": {},
+		"CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL": {},
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL":       {}, "ANTHROPIC_SMALL_FAST_MODEL": {},
+		"CLAUDE_CODE_AUTO_MODE_MODEL": {}, "CLAUDE_CODE_BG_CLASSIFIER_MODEL": {},
+	}
+})
 
 // ModelEnvironmentNames returns the environment keys inspected by model_guard.
 func ModelEnvironmentNames() []string {
-	return slices.Sorted(maps.Keys(modelEnvNames))
+	return slices.Sorted(maps.Keys(modelEnvNames()))
 }
 
 // modelEnvPattern — имена modelEnvNames альтернативой регулярного выражения
 func modelEnvPattern() string {
-	names := slices.Sorted(maps.Keys(modelEnvNames))
+	names := slices.Sorted(maps.Keys(modelEnvNames()))
 	return strings.Join(names, "|")
 }
 
 // envCandidate — кандидат из присваивания value переменной name; не
 // переменная модели или пустое значение — нет кандидата
 func envCandidate(name, value string, dynamic bool) (modelCandidate, bool) {
-	_, ok := modelEnvNames[name]
+	_, ok := modelEnvNames()[name]
 	if !ok || value == "" {
 		return modelCandidate{}, false
 	}
@@ -2205,11 +2222,13 @@ func envCandidate(name, value string, dynamic bool) (modelCandidate, bool) {
 // Special Builtins): префикс перед ними в posix остаётся в оболочке. Голые
 // export и readonly mvdan/sh отдаёт DeclClause, в кавычках (`"export" A`) —
 // вызовом
-var posixSpecialBuiltins = map[string]bool{
-	":": true, ".": true, "source": true, "break": true, "continue": true, "eval": true, "exec": true,
-	"exit": true, "export": true, "readonly": true, "return": true, "set": true, "shift": true,
-	"times": true, "trap": true, "unset": true,
-}
+var posixSpecialBuiltins = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		":": true, ".": true, "source": true, "break": true, "continue": true, "eval": true, "exec": true,
+		"exit": true, "export": true, "readonly": true, "return": true, "set": true, "shift": true,
+		"times": true, "trap": true, "unset": true,
+	}
+})
 
 // specialBuiltinCall — вызов может быть специальной встроенной POSIX: имя
 // литералом из posixSpecialBuiltins или вычисляемое (`c=:; A=x $c`: bash
@@ -2222,14 +2241,14 @@ func specialBuiltinCall(script string, n *syntax.CallExpr, calls []shellcmd.Call
 	if name, ok := literalValue(n.Args[0]); ok {
 		// `\readonly A`: literalValue оставляет обратную косую черту
 		// буквы, имени встроенной она не меняет
-		return posixSpecialBuiltins[strings.ReplaceAll(name, `\`, "")]
+		return posixSpecialBuiltins()[strings.ReplaceAll(name, `\`, "")]
 	}
 	if computedClient(script, n.Args[0], logger) != "" {
 		return false
 	}
 	named := false
 	for _, c := range matchingCalls(script, n, calls) {
-		if c.Name == "" || strings.ContainsAny(c.Name, "$`") || posixSpecialBuiltins[c.Name] {
+		if c.Name == "" || strings.ContainsAny(c.Name, "$`") || posixSpecialBuiltins()[c.Name] {
 			return true
 		}
 		named = true
@@ -2263,7 +2282,7 @@ func envModelCandidates(script string, calls []shellcmd.Call, logger core.Logger
 			// следующих команд; префикс export и readonly (`A=x export B`,
 			// DeclClause.Assigns с mvdan.cc/sh v3.15) в posix остаётся в
 			// оболочке, префикс declare, typeset и local — нет
-			if posixSpecialBuiltins[n.Variant.Value] {
+			if posixSpecialBuiltins()[n.Variant.Value] {
 				found = append(found, assignedModels(script, n.Assigns)...)
 			}
 			found = append(found, assignedModels(script, n.Args)...)
@@ -2367,25 +2386,27 @@ type scriptOption struct {
 // getopt_long accepts an unambiguous prefix of a long option. Keep the
 // argument behavior alongside the option names so abbreviations are handled
 // exactly like their full spelling.
-var scriptLongOptions = []scriptOption{
-	{name: "append"},
-	{name: "command", requiresArg: true},
-	{name: "return"},
-	{name: "flush"},
-	{name: "quiet"},
-	{name: "force"},
-	{name: "log-in", requiresArg: true},
-	{name: "log-out", requiresArg: true},
-	{name: "log-io", requiresArg: true},
-	{name: "log-timing", optionalArg: true},
-	{name: "logging-format", requiresArg: true},
-	{name: "echo", requiresArg: true},
-	{name: "output-limit", requiresArg: true},
-	{name: "shell", requiresArg: true},
-	{name: "session-command"},
-	{name: "help"},
-	{name: "version"},
-}
+var scriptLongOptions = sync.OnceValue(func() []scriptOption {
+	return []scriptOption{
+		{name: "append"},
+		{name: "command", requiresArg: true},
+		{name: "return"},
+		{name: "flush"},
+		{name: "quiet"},
+		{name: "force"},
+		{name: "log-in", requiresArg: true},
+		{name: "log-out", requiresArg: true},
+		{name: "log-io", requiresArg: true},
+		{name: "log-timing", optionalArg: true},
+		{name: "logging-format", requiresArg: true},
+		{name: "echo", requiresArg: true},
+		{name: "output-limit", requiresArg: true},
+		{name: "shell", requiresArg: true},
+		{name: "session-command"},
+		{name: "help"},
+		{name: "version"},
+	}
+})
 
 func scriptCommandStrings(args []string) []string {
 	for i := 0; i < len(args); i++ {
@@ -2437,9 +2458,9 @@ func scriptLongCommand(args []string, index int, option string) ([]string, bool,
 	name, value, hasValue := strings.Cut(option, "=")
 	var match *scriptOption
 	matches := 0
-	for i := range scriptLongOptions {
-		if strings.HasPrefix(scriptLongOptions[i].name, name) {
-			match = &scriptLongOptions[i]
+	for i := range scriptLongOptions() {
+		if strings.HasPrefix(scriptLongOptions()[i].name, name) {
+			match = &scriptLongOptions()[i]
 			matches++
 		}
 	}
@@ -2608,13 +2629,13 @@ func assignedModelWord(w string) []modelCandidate {
 }
 
 // valueFlags — флаги Claude, которые model_guard анализирует как пару.
-var valueFlags = []string{"--settings", "--agents", "--agent", "--fallback-model", "--advisor"}
+var valueFlags = sync.OnceValue(func() []string { return []string{"--settings", "--agents", "--agent", "--fallback-model", "--advisor"} })
 
 // ClaudeModelArgFlags — флаги claude, которые model_guard читает вместе со
 // значением в следующем слове: модель, настройки, агенты и каталоги агентов.
 // Остальные слова командной строки claude модель не задают
 func ClaudeModelArgFlags() []string {
-	return append([]string{"--model", "--add-dir", "--plugin-dir"}, valueFlags...)
+	return append([]string{"--model", "--add-dir", "--plugin-dir"}, valueFlags()...)
 }
 
 func claudeArgIsLiteral(arg word) bool {
@@ -2902,20 +2923,22 @@ func inlineAgentsJSON(text string) bool {
 
 // jsonModelKey — ключ модели в исходном тексте JSON, в том числе с
 // экранированными кавычками внутри "…": "model": и \"ANTHROPIC_MODEL\":
-var jsonModelKey = regexp.MustCompile(`\b(?:model|[A-Z_]+_MODEL)\\*"\s*:`)
+var jsonModelKey = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b(?:model|[A-Z_]+_MODEL)\\*"\s*:`) })
 
 // writtenModel — модель в тексте команды, которая пишет файл настроек:
 // "model":"x" и "ANTHROPIC_MODEL":"x"
-var writtenModel = regexp.MustCompile(`"(model|` + modelEnvPattern() + `)"\s*:\s*"([^"]*)"`)
+var writtenModel = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`"(model|` + modelEnvPattern() + `)"\s*:\s*"([^"]*)"`)
+})
 
 // writtenOverrides finds model IDs embedded in settings JSON in shell text.
-var writtenOverrides = regexp.MustCompile(`"modelOverrides"\s*:\s*\{([^}]*)\}`)
-var writtenOverrideValue = regexp.MustCompile(`"[^"]+"\s*:\s*"([^"]*)"`)
+var writtenOverrides = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`"modelOverrides"\s*:\s*\{([^}]*)\}`) })
+var writtenOverrideValue = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`"[^"]+"\s*:\s*"([^"]*)"`) })
 
 func writtenOverrideCandidates(raw []byte) []modelCandidate {
 	var found []modelCandidate
-	for _, object := range writtenOverrides.FindAllSubmatch(raw, -1) {
-		for _, value := range writtenOverrideValue.FindAllSubmatch(object[1], -1) {
+	for _, object := range writtenOverrides().FindAllSubmatch(raw, -1) {
+		for _, value := range writtenOverrideValue().FindAllSubmatch(object[1], -1) {
 			if strings.TrimSpace(string(value[1])) != "" {
 				found = append(found, modelCandidate{value: string(value[1])})
 			}
@@ -2995,7 +3018,7 @@ func jsonModelCandidates(flag string, arg word, readSettings func(string, shellc
 	if !arg.literal {
 		// Путь файла из переменной не прочесть, а JSON с подстановкой — модель
 		// переменной, если в нём есть поле модели
-		if jsonModelKey.MatchString(arg.text) {
+		if jsonModelKey().MatchString(arg.text) {
 			return []modelCandidate{{value: arg.text, dynamic: true}}
 		}
 		return nil
@@ -3072,7 +3095,7 @@ func (found jsonModels) settings(raw []byte) []modelCandidate {
 	if json.Unmarshal(raw, &settings) != nil {
 		if !json.Valid(raw) {
 			// Текст команды вместо файла, которого ещё нет
-			for _, m := range writtenModel.FindAllSubmatch(raw, -1) {
+			for _, m := range writtenModel().FindAllSubmatch(raw, -1) {
 				found.addField(string(m[1]), string(m[2]))
 			}
 			found = append(found, writtenOverrideCandidates(raw)...)

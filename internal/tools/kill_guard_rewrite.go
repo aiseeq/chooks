@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 	"mvdan.cc/sh/v3/syntax"
@@ -36,7 +37,7 @@ const maxNestedRewrites = 16
 
 // safeValueRe слово, которое переносится в текст команды без кавычек в
 // любом месте (и внутри '…', "…" вложенного скрипта)
-var safeValueRe = regexp.MustCompile(`^[A-Za-z0-9_.@=:/,+%-]*$`)
+var safeValueRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_.@=:/,+%-]*$`) })
 
 // callWords места слов вызова c в text: at — начало текста вызова (c.Raw),
 // spans — слова от имени (spans[0]) и его аргументов, относительно at.
@@ -64,8 +65,10 @@ func callWords(text string, c shellcmd.Call) (at int, spans [][2]int, err error)
 }
 
 // scriptValues опции script (util-linux) со значением отдельным словом
-var scriptValues = []string{"c", "command", "E", "echo", "I", "log-in", "O", "log-out", "B", "log-io", "T", "log-timing",
-	"m", "logging-format", "o", "output-limit"}
+var scriptValues = sync.OnceValue(func() []string {
+	return []string{"c", "command", "E", "echo", "I", "log-in", "O", "log-out", "B", "log-io", "T", "log-timing",
+		"m", "logging-format", "o", "output-limit"}
+})
 
 // scriptShell — script без -c (--command) запускает оболочку ($SHELL),
 // которая читает его ввод: script -q /dev/null
@@ -80,11 +83,11 @@ func scriptShell(args []string) bool {
 			if name == "command" || name == "help" || name == "version" {
 				return false
 			}
-			if !inline && slices.Contains(scriptValues, name) {
+			if !inline && slices.Contains(scriptValues(), name) {
 				i++
 			}
 		case strings.HasPrefix(a, "-") && a != "-":
-			letter, rest, next := shortValue(a, scriptValues)
+			letter, rest, next := shortValue(a, scriptValues())
 			if letter == "c" || strings.ContainsAny(strings.TrimSuffix(a[1:], letter+rest), "hV") {
 				return false
 			}

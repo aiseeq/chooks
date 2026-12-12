@@ -66,7 +66,7 @@ func TestKillGuardEndTexts(t *testing.T) {
 	// Ни одна команда не остаётся без текста: у каждой из systemctlEndVerbs
 	// при обоих менеджерах фраза не пустая; «гасит менеджер» — только у
 	// systemctl --user exit
-	for _, verb := range systemctlEndVerbs {
+	for _, verb := range systemctlEndVerbs() {
 		for _, scope := range []string{"systemctl", "systemctl --user"} {
 			e := systemctlEndEffect(scope, verb)
 			manager := strings.Contains(e, "гасит менеджер")

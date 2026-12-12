@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -1206,7 +1207,7 @@ func beginsUserTurn(r *row) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	text = strings.TrimSpace(systemReminderRE.ReplaceAllString(text, ""))
+	text = strings.TrimSpace(systemReminderRE().ReplaceAllString(text, ""))
 	if strings.Contains(text, "<command-name>") || strings.Contains(text, "<local-command-caveat>") || strings.Contains(text, "<local-command-stdout>") {
 		return false, nil
 	}
@@ -1217,8 +1218,10 @@ func beginsUserTurn(r *row) (bool, error) {
 	return text != "" || len(attachments) > 0, nil
 }
 
-var systemReminderRE = regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`)
-var peerEnvelopeRE = regexp.MustCompile(`(?s)^\s*(?:Another Claude session sent a message:\s*)?<cross-session-message[^>]*>\s*`)
+var systemReminderRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`) })
+var peerEnvelopeRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?s)^\s*(?:Another Claude session sent a message:\s*)?<cross-session-message[^>]*>\s*`)
+})
 
 func userPrompt(r *row) (*Prompt, bool, error) {
 	compact, err := isCompactSummary(r)
@@ -1314,7 +1317,7 @@ func humanText(r *row) (string, error) {
 }
 
 func cleanPeerText(text string) string {
-	text = peerEnvelopeRE.ReplaceAllString(text, "")
+	text = peerEnvelopeRE().ReplaceAllString(text, "")
 	return strings.TrimSpace(strings.TrimSuffix(text, "</cross-session-message>"))
 }
 
@@ -3143,12 +3146,12 @@ func hasSelectedSpan(selected []bool) bool {
 
 func mask(s string) string { x, _ := secretmask.Mask(s); return x }
 
-var wordRE = regexp.MustCompile(`[\pL\pN_./-]{2,}`)
+var wordRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[\pL\pN_./-]{2,}`) })
 
 func answerWords(s string) []string {
 	var a []string
 	seen := make(map[string]struct{})
-	for _, w := range wordRE.FindAllString(strings.ToLower(s), -1) {
+	for _, w := range wordRE().FindAllString(strings.ToLower(s), -1) {
 		if len([]rune(w)) >= 3 {
 			if _, ok := seen[w]; ok {
 				continue
@@ -3163,7 +3166,7 @@ func answerWords(s string) []string {
 
 func countAnswerWords(s string) int {
 	count := 0
-	for _, word := range wordRE.FindAllString(strings.ToLower(s), -1) {
+	for _, word := range wordRE().FindAllString(strings.ToLower(s), -1) {
 		if len([]rune(word)) >= 3 {
 			count++
 		}

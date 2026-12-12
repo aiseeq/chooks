@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -49,12 +50,12 @@ const writeGuardHeader = "Тело here-doc Claude Code проверит как 
 const claudeSplitLimit = 10000
 
 var (
-	backtickSpan = regexp.MustCompile("`[^`]*`")
-	flatSubst    = regexp.MustCompile(`\$\([^()]*\)`)
-	flatParens   = regexp.MustCompile(`\([^()]*\)`)
-	pieceSplit   = regexp.MustCompile(`[;|\n\r]|&&`)
-	redirToken   = regexp.MustCompile(`^[0-9&]*[<>]`)
-	bareRedirOp  = regexp.MustCompile(`^(?:[0-9]+|&)?(?:>>?[|&]?|<<?<?|<>)$`)
+	backtickSpan = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("`[^`]*`") })
+	flatSubst    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\$\([^()]*\)`) })
+	flatParens   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\([^()]*\)`) })
+	pieceSplit   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[;|\n\r]|&&`) })
+	redirToken   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9&]*[<>]`) })
+	bareRedirOp  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(?:[0-9]+|&)?(?:>>?[|&]?|<<?<?|<>)$`) })
 )
 
 // ValidateTool проверяет тела here-doc в команде Bash
@@ -102,16 +103,16 @@ func (t *WriteGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput
 func (t *WriteGuardTool) bodyHits(body string, vars *rmVars) []string {
 	mark := string(substMark)
 	s := strings.ReplaceAll(body, "\\\n", " ")
-	s = backtickSpan.ReplaceAllString(s, mark)
+	s = backtickSpan().ReplaceAllString(s, mark)
 	for range 16 {
 		prev := s
-		s = flatParens.ReplaceAllString(flatSubst.ReplaceAllString(s, mark), mark)
+		s = flatParens().ReplaceAllString(flatSubst().ReplaceAllString(s, mark), mark)
 		if s == prev {
 			break
 		}
 	}
 	var hits []string
-	for _, piece := range pieceSplit.Split(loneAmpersands(s), -1) {
+	for _, piece := range pieceSplit().Split(loneAmpersands(s), -1) {
 		words := pieceWords(piece)
 		if len(t.rm.checkCommand(words, vars, inlineNone)) > 0 {
 			hits = append(hits, "`"+strings.TrimSpace(strings.ReplaceAll(piece, mark, "$(…)"))+"`")
@@ -140,7 +141,7 @@ func loneAmpersands(s string) string {
 // ведущих { и ключевых слов, перенаправления помечены
 func pieceWords(piece string) []shWord {
 	fields := strings.Fields(strings.TrimLeft(piece, " \t"+string(substMark)))
-	for len(fields) > 0 && (fields[0] == "{" || rmKeywords[fields[0]]) {
+	for len(fields) > 0 && (fields[0] == "{" || rmKeywords()[fields[0]]) {
 		fields = fields[1:]
 	}
 	words := make([]shWord, 0, len(fields))
@@ -148,9 +149,9 @@ func pieceWords(piece string) []shWord {
 	for _, f := range fields {
 		w := shWord{raw: f, text: f, redirect: redirNext}
 		redirNext = false
-		if redirToken.MatchString(f) {
+		if redirToken().MatchString(f) {
 			w.redirect = true
-			redirNext = bareRedirOp.MatchString(f)
+			redirNext = bareRedirOp().MatchString(f)
 		}
 		words = append(words, w)
 	}

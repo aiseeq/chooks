@@ -181,8 +181,8 @@ func TestKillGuardGaps4Reasons(t *testing.T) {
 	for _, tc := range []struct{ command, hint string }{
 		{`systemctl --user stop agents.slice`, systemctlHint("systemctl --user", true)},
 		{`sudo systemctl stop session-3.scope`, systemctlHint("systemctl", true)},
-		{`tmux kill-server`, toolHints["tmux"]},
-		{`fuser -k .`, toolHints["fuser"]},
+		{`tmux kill-server`, toolHints()["tmux"]},
+		{`fuser -k .`, toolHints()["fuser"]},
 	} {
 		got := validateKill(t, tc.command).Suggestions
 		if !slices.Contains(got, tc.hint) || slices.Contains(got, killGuardHint) {
@@ -193,7 +193,7 @@ func TestKillGuardGaps4Reasons(t *testing.T) {
 		t.Errorf("юнит сессии назван прямо: «за ним» лишнее, получили %q", direct)
 	}
 	mixed := validateKill(t, `kill 1; tmux kill-server; tmux kill-session`).Suggestions
-	if want := []string{protectedProcessHint, toolHints["tmux"]}; !slices.Equal(mixed[len(mixed)-2:], want) {
+	if want := []string{protectedProcessHint, toolHints()["tmux"]}; !slices.Equal(mixed[len(mixed)-2:], want) {
 		t.Errorf("kill и tmux: ждали подсказки %q по разу, получили %q", want, mixed)
 	}
 	if plain := validateKill(t, `loginctl terminate-user aisee`).Suggestions; !slices.Contains(plain, killGuardHint) {

@@ -15,22 +15,22 @@ func descriptions(findings []Finding) []string {
 
 func TestCheckDraftFindsFormViolations(t *testing.T) {
 	cases := map[string]string{
-		"Готово — выкачено":                EmDash.Description,
-		"Готово – выкачено":                EnDash.Description,
-		"**Итог:** сделано":                Bold.Description,
-		"## Итог":                          Heading.Description,
-		"| Что | Кто |":                    MarkdownTable.Description,
-		"Смотри [тикет](https://x/PROJ-1)": MarkdownLink.Description,
-		"Статус «в работе»":                TypographicQuotes.Description,
-		"Перезаписывает, а не дописывает":  ButNot.Description,
+		"Готово — выкачено":                EmDash().Description,
+		"Готово – выкачено":                EnDash().Description,
+		"**Итог:** сделано":                Bold().Description,
+		"## Итог":                          Heading().Description,
+		"| Что | Кто |":                    MarkdownTable().Description,
+		"Смотри [тикет](https://x/PROJ-1)": MarkdownLink().Description,
+		"Статус «в работе»":                TypographicQuotes().Description,
+		"Перезаписывает, а не дописывает":  ButNot().Description,
 		"Это не баг кода, а данные":        ThisIsNotBut.Description,
 		"Не из списка, а из ответа":        RepeatedPreposition.Description,
 		"Нашлось три расхождения":          NumberWord.Description,
-		"Быстрее в 2,5 раза":               DecimalComma.Description,
-		"Выкатил 🚀":                        Emoji.Description,
-		"Отличный вопрос! Лимит сброшен":   Preamble.Description,
-		"Дай знать, если что":              Preamble.Description,
-		"Нашёл. Лимит сбрасывается в 4:00": ReportOpening.Description,
+		"Быстрее в 2,5 раза":               DecimalComma().Description,
+		"Выкатил 🚀":                        Emoji().Description,
+		"Отличный вопрос! Лимит сброшен":   Preamble().Description,
+		"Дай знать, если что":              Preamble().Description,
+		"Нашёл. Лимит сбрасывается в 4:00": ReportOpening().Description,
 	}
 	for text, want := range cases {
 		got := descriptions(CheckDraft(text))
@@ -63,7 +63,7 @@ func TestDraftKeyHint(t *testing.T) {
 		got = append(got, f.Fragment+": "+f.Marker.Hint(f.Fragment))
 	}
 	want := []string{
-		"OPS-3 — PROJ-12: " + EmDash.Fix,
+		"OPS-3 — PROJ-12: " + EmDash().Fix,
 		"PROJ-12: голый URL: 'https://jira.example/browse/PROJ-12'",
 		"OPS-3: голый URL: 'https://…/browse/OPS-3'",
 	}

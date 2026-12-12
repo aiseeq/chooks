@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 
@@ -15,16 +16,20 @@ import (
 )
 
 // jiraCommentEndpoint запрос, создающий или редактирующий комментарий в Jira
-var jiraCommentEndpoint = regexp.MustCompile(`rest/api/[23]/issue/[^/\s"']+/comment`)
+var jiraCommentEndpoint = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`rest/api/[23]/issue/[^/\s"']+/comment`) })
 
 // jiraWriteRequest признак записи в тексте команды, которую shellcmd не
 // разобрал: тело запроса или явный POST/PUT. Чтение комментариев (GET)
 // проверять нельзя — тире в остальной команде не относится к Jira
-var jiraWriteRequest = regexp.MustCompile(`(?i)--data(?:-binary|-raw)?\b|(?:^|\s)-d[=\s]|-X\s*(?:POST|PUT)\b|--request\s*(?:POST|PUT)\b`)
+var jiraWriteRequest = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)--data(?:-binary|-raw)?\b|(?:^|\s)-d[=\s]|-X\s*(?:POST|PUT)\b|--request\s*(?:POST|PUT)\b`)
+})
 
 // sedSubstitution замена s/старое/новое/ в sed или perl с разделителем
 // /, | или #: одна из групп - старый текст
-var sedSubstitution = regexp.MustCompile(`(?:^|[\s'"])s(?:/((?:[^/\\\n]|\\.)*)/|\|((?:[^|\\\n]|\\.)*)\||#((?:[^#\\\n]|\\.)*)#)`)
+var sedSubstitution = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[\s'"])s(?:/((?:[^/\\\n]|\\.)*)/|\|((?:[^|\\\n]|\\.)*)\||#((?:[^#\\\n]|\\.)*)#)`)
+})
 
 // stripSedPatterns убирает из команды старый текст замен sed: правка
 // комментария после блокировки ('s/три проекта/3 проекта/') несёт в шаблоне
@@ -32,7 +37,7 @@ var sedSubstitution = regexp.MustCompile(`(?:^|[\s'"])s(?:/((?:[^/\\\n]|\\.)*)/|
 func stripSedPatterns(command string) string {
 	var b strings.Builder
 	last := 0
-	for _, m := range sedSubstitution.FindAllStringSubmatchIndex(command, -1) {
+	for _, m := range sedSubstitution().FindAllStringSubmatchIndex(command, -1) {
 		for group := 1; group <= 3; group++ {
 			if start := m[2*group]; start >= 0 {
 				b.WriteString(command[last:start])
@@ -134,7 +139,7 @@ func (t *JiraStyleTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 	if !t.IsEnabled() || input.ToolName != "Bash" || input.Command == "" {
 		return &core.ValidationResult{IsValid: true}, nil
 	}
-	if !jiraCommentEndpoint.MatchString(input.Command) {
+	if !jiraCommentEndpoint().MatchString(input.Command) {
 		return &core.ValidationResult{IsValid: true}, nil
 	}
 
@@ -146,7 +151,7 @@ func (t *JiraStyleTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 	if calls == nil && err != nil {
 		// Команду не разобрать: вызов curl не выделить, отправкой считается
 		// текст с адресом и признаком записи, файлы тела не читаются
-		if !jiraWriteRequest.MatchString(input.Command) {
+		if !jiraWriteRequest().MatchString(input.Command) {
 			return &core.ValidationResult{IsValid: true}, nil
 		}
 		return t.checkTexts(stripSedPatterns(input.Command), nil), nil
@@ -208,7 +213,7 @@ func (t *JiraStyleTool) checkTexts(command string, bodies []string) *core.Valida
 
 	var violations []core.Violation
 	var suggestions []string
-	for _, marker := range jiraStyleMarkers {
+	for _, marker := range jiraStyleMarkers() {
 		scope := everywhere
 		if marker.textOnly {
 			scope = texts

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -32,22 +33,24 @@ func DefaultJournals(claudeDir string) Journals {
 }
 
 var (
-	wordPattern = regexp.MustCompile(`[\p{L}\p{N}][\p{L}\p{N}_-]*`)
+	wordPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[\p{L}\p{N}][\p{L}\p{N}_-]*`) })
 	// replyHeader — заголовок блока журнала реплик: «### 2026-10-22T14:33:15.508Z (…) · ~ · claude …»
-	replyHeader = regexp.MustCompile(`^### (\d{4}-\d{2}-\d{2}T[0-9:.]+Z)`)
+	replyHeader = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^### (\d{4}-\d{2}-\d{2}T[0-9:.]+Z)`) })
 )
 
 // stopWords — частые слова вопросов, которые ничего не находят
-var stopWords = map[string]bool{
-	"сейчас": true, "делать": true, "делаем": true, "давай": true, "можно": true, "нужно": true,
-	"нужен": true, "нужна": true, "нужны": true, "твоего": true, "твоё": true, "твое": true,
-	"вашего": true, "решение": true, "ответа": true, "ждёт": true, "ждет": true, "который": true,
-	"которая": true, "которые": true, "чтобы": true, "потом": true, "после": true, "сначала": true,
-	"тогда": true, "только": true, "ещё": true, "если": true, "когда": true, "какой": true,
-	"какую": true, "какие": true, "этого": true, "этому": true, "этот": true, "этой": true,
-	"будет": true, "будем": true, "сделать": true, "оставить": true, "правильно": true,
-	"вопрос": true, "вопросы": true, "открытый": true, "открытых": true, "скажи": true,
-}
+var stopWords = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"сейчас": true, "делать": true, "делаем": true, "давай": true, "можно": true, "нужно": true,
+		"нужен": true, "нужна": true, "нужны": true, "твоего": true, "твоё": true, "твое": true,
+		"вашего": true, "решение": true, "ответа": true, "ждёт": true, "ждет": true, "который": true,
+		"которая": true, "которые": true, "чтобы": true, "потом": true, "после": true, "сначала": true,
+		"тогда": true, "только": true, "ещё": true, "если": true, "когда": true, "какой": true,
+		"какую": true, "какие": true, "этого": true, "этому": true, "этот": true, "этой": true,
+		"будет": true, "будем": true, "сделать": true, "оставить": true, "правильно": true,
+		"вопрос": true, "вопросы": true, "открытый": true, "открытых": true, "скажи": true,
+	}
+})
 
 // keywords — основы значимых слов текста: без окончания, чтобы
 // «артефакт» находил «артефакта». Длинные и редкие слова полезнее, вес — по
@@ -55,8 +58,8 @@ var stopWords = map[string]bool{
 func keywords(text string) []string {
 	seen := map[string]bool{}
 	var keys []string
-	for _, word := range wordPattern.FindAllString(strings.ToLower(text), -1) {
-		if utf8.RuneCountInString(word) < 4 || stopWords[word] {
+	for _, word := range wordPattern().FindAllString(strings.ToLower(text), -1) {
+		if utf8.RuneCountInString(word) < 4 || stopWords()[word] {
 			continue
 		}
 		key := stem(word)
@@ -105,7 +108,7 @@ func replyBlocks(text string, before time.Time) []string {
 		current.Reset()
 	}
 	for line := range strings.SplitSeq(text, "\n") {
-		if m := replyHeader.FindStringSubmatch(line); m != nil {
+		if m := replyHeader().FindStringSubmatch(line); m != nil {
 			flush()
 			keep = true
 			if !before.IsZero() {

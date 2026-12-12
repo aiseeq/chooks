@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aiseeq/akit/shellcmd"
 	"mvdan.cc/sh/v3/syntax"
@@ -14,17 +15,19 @@ import (
 
 // curlDataOptions опции curl с телом запроса. --data-urlencode несёт
 // поля формы, не тело комментария, но запрос с ней - тоже запись
-var curlDataOptions = map[string]bool{
-	"-d": true, "--data": true, "--data-binary": true, "--data-raw": true,
-	"--data-ascii": true, "--data-urlencode": true, "--json": true,
-}
+var curlDataOptions = sync.OnceValue(func() map[string]bool {
+	return map[string]bool{
+		"-d": true, "--data": true, "--data-binary": true, "--data-raw": true,
+		"--data-ascii": true, "--data-urlencode": true, "--json": true,
+	}
+})
 
 // curlShortValued короткие опции curl со значением: в связке (-sSd @f)
 // после такой буквы остаток слова или следующее слово - её значение
 const curlShortValued = "AbcCdDeEFHKmoPQrtTuUwxXyYz"
 
 // curlWriteMethods методы, которыми комментарий создаётся или правится
-var curlWriteMethods = map[string]bool{"POST": true, "PUT": true, "PATCH": true}
+var curlWriteMethods = sync.OnceValue(func() map[string]bool { return map[string]bool{"POST": true, "PUT": true, "PATCH": true} })
 
 // curlRequest аргументы вызова curl, нужные проверке комментария
 type curlRequest struct {
@@ -59,23 +62,23 @@ func parseCurl(args []string, expand func(string) string) curlRequest {
 		case strings.HasPrefix(arg, "--") && strings.Contains(arg, "="):
 			option, value, _ := strings.Cut(arg, "=")
 			switch {
-			case curlDataOptions[option]:
+			case curlDataOptions()[option]:
 				req.data = append(req.data, curlData{option: option, value: value, arg: i})
 				req.write = true
 			case option == "--upload-file":
 				req.data = append(req.data, curlData{option: option, value: "@" + value, arg: i})
 				req.write = true
 			case option == "--request":
-				req.write = req.write || curlWriteMethods[strings.ToUpper(value)]
+				req.write = req.write || curlWriteMethods()[strings.ToUpper(value)]
 			case option == "--form":
 				req.write = true
 			}
-		case curlDataOptions[arg]:
+		case curlDataOptions()[arg]:
 			value := next()
 			req.data = append(req.data, curlData{option: arg, value: value, arg: i})
 			req.write = true
 		case arg == "--request":
-			req.write = req.write || curlWriteMethods[strings.ToUpper(next())]
+			req.write = req.write || curlWriteMethods()[strings.ToUpper(next())]
 		case arg == "--upload-file":
 			// файл уходит телом как есть, как -d @f; - значит вход
 			value := next()
@@ -87,7 +90,7 @@ func parseCurl(args []string, expand func(string) string) curlRequest {
 		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 1:
 			req.shortCluster(arg, next, func() int { return i })
 		default:
-			req.url = req.url || jiraCommentEndpoint.MatchString(arg) || jiraCommentEndpoint.MatchString(expand(arg))
+			req.url = req.url || jiraCommentEndpoint().MatchString(arg) || jiraCommentEndpoint().MatchString(expand(arg))
 		}
 	}
 	return req
@@ -111,7 +114,7 @@ func (req *curlRequest) shortCluster(arg string, next func() string, nextIndex f
 			req.data = append(req.data, curlData{option: "-d", value: value, arg: argIndex})
 			req.write = true
 		case 'X':
-			req.write = req.write || curlWriteMethods[strings.ToUpper(value)]
+			req.write = req.write || curlWriteMethods()[strings.ToUpper(value)]
 		case 'T':
 			req.data = append(req.data, curlData{option: "-T", value: "@" + value, arg: argIndex})
 			req.write = true
@@ -192,7 +195,7 @@ func (p *commandPlan) addWrites(index int, cwd string) {
 	}
 	inPlace := slices.ContainsFunc(c.Args, func(a string) bool {
 		return strings.HasPrefix(a, "-i") || strings.HasPrefix(a, "--in-place") ||
-			(c.Name == "perl" && perlInPlace.MatchString(a))
+			(c.Name == "perl" && perlInPlace().MatchString(a))
 	})
 	if c.Name == "tee" || ((c.Name == "sed" || c.Name == "perl") && inPlace) {
 		for ai, a := range c.Args {
@@ -314,7 +317,7 @@ func (p *commandPlan) addWritten(index int, raw string, tilde shellcmd.Tilde, cw
 }
 
 // perlInPlace связка ключей perl с правкой на месте: -pi, -0pi, -i.bak
-var perlInPlace = regexp.MustCompile(`^-[0-9alnp]*i`)
+var perlInPlace = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^-[0-9alnp]*i`) })
 
 // path путь из слова вызова index без кавычек, с переменными, присвоенными
 // в команде раньше вызова. Неизвестная переменная остаётся в пути как $NAME
@@ -325,18 +328,18 @@ func (p *commandPlan) path(raw string, index int, tilde shellcmd.Tilde) string {
 }
 
 // homeRef $HOME или ${HOME} в начале пути
-var homeRef = regexp.MustCompile(`^\$(?:HOME|\{HOME\})(/|$)`)
+var homeRef = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\$(?:HOME|\{HOME\})(/|$)`) })
 
 // expandHome $HOME в начале пути — домашний каталог, когда команда HOME не
 // присваивает: "$HOME/x/c.md" агенты пишут вместо ~/x/c.md
 func (p *commandPlan) expandHome(path string, index int) string {
-	if p.home == "" || !homeRef.MatchString(path) {
+	if p.home == "" || !homeRef().MatchString(path) {
 		return path
 	}
 	if _, assigned := p.vars.lastVisible("HOME", p.callOffset(index)); assigned || p.vars.unsettled("HOME", p.callOffset(index)) {
 		return path
 	}
-	return homeRef.ReplaceAllString(path, p.home+"$1")
+	return homeRef().ReplaceAllString(path, p.home+"$1")
 }
 
 // tildePath applies only the expansions identified by shellcmd. Other or
@@ -449,13 +452,13 @@ func (p *commandPlan) newDir(index int, cwd string) string {
 }
 
 // shellBraceVar ${NAME} - та же переменная, что $NAME
-var shellBraceVar = regexp.MustCompile(`\$\{(\w+)\}`)
+var shellBraceVar = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\$\{(\w+)\}`) })
 
 // normalizeShellPath путь из слова команды без кавычек: у нелитерального
 // слова shellcmd отдаёт исходный текст ("$S/c.json", @"$S"/c.json)
 func normalizeShellPath(raw string) string {
 	raw = strings.NewReplacer(`"`, "", `'`, "").Replace(strings.TrimSpace(raw))
-	return shellBraceVar.ReplaceAllString(raw, `$$$1`)
+	return shellBraceVar().ReplaceAllString(raw, `$$$1`)
 }
 
 // unexpanded путь с подстановкой, которую видно только при запуске
@@ -530,7 +533,7 @@ func (p *commandPlan) payloadFiles(send *commentSend) []payloadSource {
 func (p *commandPlan) assignedFiles(index int, value string) []payloadSource {
 	var files []payloadSource
 	at := p.callOffset(index)
-	for _, m := range shellVarRef.FindAllStringSubmatch(value, -1) {
+	for _, m := range shellVarRef().FindAllStringSubmatch(value, -1) {
 		v, ok := p.vars.lastVisible(m[1]+m[2], at)
 		if !ok {
 			continue
@@ -655,7 +658,7 @@ func (p *commandPlan) argFiles(index int) []payloadSource {
 		// sys.argv скрипта - чаще ключ, текст, ссылка, чем файл: файлом
 		// считается только слово с расширением ("$dir/c.md")
 		for _, ai := range args {
-			add(ai, true, fileNamed.MatchString(normalizeShellPath(c.Args[ai])))
+			add(ai, true, fileNamed().MatchString(normalizeShellPath(c.Args[ai])))
 		}
 	default:
 		for ai, a := range c.Args {
@@ -727,7 +730,7 @@ func pythonArgs(args []string) (script int, rest []int) {
 }
 
 // fileNamed слово - имя файла с расширением, без пробелов и кода
-var fileNamed = regexp.MustCompile(`^[^\s'"{}()|;,]*\.[A-Za-z0-9]{1,5}$`)
+var fileNamed = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[^\s'"{}()|;,]*\.[A-Za-z0-9]{1,5}$`) })
 
 // indexesFrom индексы from..n-1
 func indexesFrom(from, n int) []int {
@@ -785,7 +788,7 @@ func (p *commandPlan) readSource(src payloadSource) (body string, written bool, 
 // describeSend адрес отправки для сообщений: аргумент с адресом комментария
 func describeSend(send *commentSend) string {
 	for _, a := range send.call.Args {
-		if m := jiraCommentEndpoint.FindString(a); m != "" {
+		if m := jiraCommentEndpoint().FindString(a); m != "" {
 			return m
 		}
 	}
@@ -814,7 +817,7 @@ type shellVars struct {
 }
 
 // shellVarRef ссылка на переменную в пути: $NAME или ${NAME}
-var shellVarRef = regexp.MustCompile(`\$(\w+)|\$\{(\w+)\}`)
+var shellVarRef = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\$(\w+)|\$\{(\w+)\}`) })
 
 // commandVars присваивания команды по порядку текста, каждое со своей областью
 // видимости (подоболочка, звено конвейера, тело функции). Присваивание перед
@@ -849,8 +852,8 @@ func commandVars(command, home string, calls []shellcmd.Call) (shellVars, error)
 // присваивания, последнее видимое - неизвестного значения (Unknown) или
 // значение на месте ссылки зависит от вызова функции (unsettled)
 func (sv *shellVars) expand(path string, at int) string {
-	return shellVarRef.ReplaceAllStringFunc(path, func(ref string) string {
-		m := shellVarRef.FindStringSubmatch(ref)
+	return shellVarRef().ReplaceAllStringFunc(path, func(ref string) string {
+		m := shellVarRef().FindStringSubmatch(ref)
 		name := m[1] + m[2]
 		if at < 0 || sv.unsettled(name, at) {
 			return ref

@@ -40,7 +40,7 @@ const functionInlineLimit = 1 << 16
 // кругов, предел длины, строка с here-doc), а в словах этого вызова claude
 // или оболочка (или префикс окружения и claude в теле)
 func inlineShellFunctions(command string, logger core.Logger) (inlined, unknown string) {
-	if !tmuxClientWord.MatchString(command) {
+	if !tmuxClientWord().MatchString(command) {
 		return command, ""
 	}
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
@@ -257,7 +257,7 @@ func (s *inlineState) leave(text string, stmt *syntax.Stmt, n *syntax.CallExpr, 
 	}
 	s.left[name] = true
 	prefixed := len(n.Assigns) > 0 && slices.ContainsFunc(bodies, func(body *syntax.Stmt) bool {
-		return tmuxClientWord.MatchString(text[body.Pos().Offset():body.End().Offset()])
+		return tmuxClientWord().MatchString(text[body.Pos().Offset():body.End().Offset()])
 	})
 	client, shell := wordsRunClientOrShell(n.Args[1:])
 	if client || prefixed || shell && stmt != nil && slices.ContainsFunc(stmt.Redirs, func(r *syntax.Redirect) bool {
@@ -271,9 +271,9 @@ func (s *inlineState) leave(text string, stmt *syntax.Stmt, n *syntax.CallExpr, 
 func redirectMentionsClient(text string, r *syntax.Redirect) bool {
 	switch {
 	case r.Hdoc != nil:
-		return tmuxClientWord.MatchString(text[r.Hdoc.Pos().Offset():r.Hdoc.End().Offset()])
+		return tmuxClientWord().MatchString(text[r.Hdoc.Pos().Offset():r.Hdoc.End().Offset()])
 	case r.Op == syntax.WordHdoc:
-		return tmuxClientWord.MatchString(text[r.Word.Pos().Offset():r.Word.End().Offset()])
+		return tmuxClientWord().MatchString(text[r.Word.Pos().Offset():r.Word.End().Offset()])
 	}
 	return false
 }
@@ -342,7 +342,7 @@ func sourcedText(text string, n *syntax.CallExpr, name string) (string, bool) {
 		defines = defines || fn
 		return !defines
 	})
-	return script, defines || tmuxClientWord.MatchString(script)
+	return script, defines || tmuxClientWord().MatchString(script)
 }
 
 // matchingCalls — вызовы shellcmd для вызова n разбора mvdan: по смещению
@@ -393,7 +393,7 @@ func wordsRunClientOrShell(words []*syntax.Word) (client, shell bool) {
 		if !literal {
 			continue
 		}
-		client = client || clientDialect(filepath.Base(value)) == "claude" || shell && tmuxClientWord.MatchString(value)
+		client = client || clientDialect(filepath.Base(value)) == "claude" || shell && tmuxClientWord().MatchString(value)
 		shell = shell || isShellName(filepath.Base(value))
 	}
 	return client, shell
@@ -598,7 +598,7 @@ func takesCallPrefix(n *syntax.CallExpr, prefix string) bool {
 		return false
 	}
 	name, literal := literalValue(n.Args[0])
-	return !literal || !posixSpecialBuiltins[name] && !slices.Contains([]string{"declare", "typeset", "local"}, name)
+	return !literal || !posixSpecialBuiltins()[name] && !slices.Contains([]string{"declare", "typeset", "local"}, name)
 }
 
 // markParams — параметры среди частей parts стоят в месте where
@@ -1017,7 +1017,7 @@ func substitutionMentionsClient(command string, w *syntax.Word) bool {
 	for _, part := range w.Parts {
 		if subst, isSubst := part.(*syntax.CmdSubst); isSubst {
 			text := command[subst.Pos().Offset():subst.End().Offset()]
-			if strings.Contains(text, "claude") || tmuxClientWord.MatchString(text) {
+			if strings.Contains(text, "claude") || tmuxClientWord().MatchString(text) {
 				return true
 			}
 		}
@@ -1198,8 +1198,8 @@ func stdinScriptCandidates(command string, calls []shellcmd.Call, judge func(str
 	for _, script := range shellStdinScripts(command, file, calls) {
 		// `\tclaude` из echo -e: имя клиента может стоять за
 		// escape-последовательностью без границы слова
-		opaque = opaque || script.opaque && (strings.Contains(script.source, "claude") || tmuxClientWord.MatchString(script.source))
-		if !judged[script.text] && len(script.text) < len(command) && tmuxClientWord.MatchString(script.text) {
+		opaque = opaque || script.opaque && (strings.Contains(script.source, "claude") || tmuxClientWord().MatchString(script.source))
+		if !judged[script.text] && len(script.text) < len(command) && tmuxClientWord().MatchString(script.text) {
 			judged[script.text] = true
 			found = append(found, judge(script.text)...)
 		}

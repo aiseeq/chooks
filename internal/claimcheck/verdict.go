@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -148,7 +149,7 @@ const (
 	overlapMinWords = 3
 )
 
-var claimWordRE = regexp.MustCompile(`[\pL\pN_]+(?:[./-][\pL\pN_]+)*`)
+var claimWordRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[\pL\pN_]+(?:[./-][\pL\pN_]+)*`) })
 
 // SameClaim — утверждение судьи и размеченный тезис об одном: одно — подстрока
 // другого после схлопывания пробелов и регистра, или у них не меньше 60% общих
@@ -186,7 +187,7 @@ func normalizeSpace(s string) string {
 // тезисы похожими
 func claimWords(s string) map[string]bool {
 	words := map[string]bool{}
-	for _, w := range claimWordRE.FindAllString(s, -1) {
+	for _, w := range claimWordRE().FindAllString(s, -1) {
 		if utf8.RuneCountInString(w) >= 2 {
 			words[w] = true
 		}

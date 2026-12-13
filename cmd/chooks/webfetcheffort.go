@@ -16,8 +16,8 @@ const webFetchEffortTool = "webfetch_effort"
 const webFetchEffort = "high"
 
 // rewriteWebFetchEffort дописывает усилие high в вызов Agent с subagent_type
-// web-fetch без поля effort; явное усилие и другие агенты не трогает. nil —
-// подменять нечего
+// web-fetch без усилия (поля effort нет, оно null или пустое); явное усилие и
+// другие агенты не трогает. nil — подменять нечего
 func rewriteWebFetchEffort(input *core.ToolInput, config *core.Config) (map[string]any, error) {
 	if tool, exists := config.Tools[webFetchEffortTool]; exists && !tool.Enabled {
 		return nil, nil
@@ -32,7 +32,7 @@ func rewriteWebFetchEffort(input *core.ToolInput, config *core.Config) (map[stri
 	if toolInput["subagent_type"] != "web-fetch" {
 		return nil, nil
 	}
-	if _, set := toolInput["effort"]; set {
+	if effort, _ := toolInput["effort"].(string); effort != "" {
 		return nil, nil
 	}
 	toolInput["effort"] = webFetchEffort

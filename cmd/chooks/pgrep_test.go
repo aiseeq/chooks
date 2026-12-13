@@ -78,24 +78,29 @@ func TestRewritePgrepBesideMalformedNestedScript(t *testing.T) {
 	}
 }
 
-// web-fetch без effort получает high, прочие поля входа целы
+// web-fetch без усилия (поля нет, null, пустая строка) получает high, прочие
+// поля входа целы
 func TestWebFetchEffortSet(t *testing.T) {
 	config, logger := silentConfig(t)
-	input := &core.ToolInput{
-		ToolName:  "Agent",
-		ToolInput: json.RawMessage(`{"subagent_type":"web-fetch","description":"прочесть","prompt":"https://example.com"}`),
-	}
-	var out bytes.Buffer
-	writeAllowedOutput(input, config, logger, &out)
+	for name, effort := range map[string]string{"без поля": ``, "null": `,"effort":null`, "пусто": `,"effort":""`} {
+		t.Run(name, func(t *testing.T) {
+			input := &core.ToolInput{
+				ToolName:  "Agent",
+				ToolInput: json.RawMessage(`{"subagent_type":"web-fetch","description":"прочесть","prompt":"https://example.com"` + effort + `}`),
+			}
+			var out bytes.Buffer
+			writeAllowedOutput(input, config, logger, &out)
 
-	var got preToolUseOutput
-	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-		t.Fatalf("output %q: %v", out.String(), err)
-	}
-	updated := got.HookSpecificOutput.UpdatedInput
-	if updated["effort"] != "high" || updated["subagent_type"] != "web-fetch" ||
-		updated["prompt"] != "https://example.com" || updated["description"] != "прочесть" {
-		t.Errorf("output = %s", out.String())
+			var got preToolUseOutput
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatalf("output %q: %v", out.String(), err)
+			}
+			updated := got.HookSpecificOutput.UpdatedInput
+			if updated["effort"] != "high" || updated["subagent_type"] != "web-fetch" ||
+				updated["prompt"] != "https://example.com" || updated["description"] != "прочесть" {
+				t.Errorf("output = %s", out.String())
+			}
+		})
 	}
 }
 

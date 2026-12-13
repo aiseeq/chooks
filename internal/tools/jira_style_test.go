@@ -38,58 +38,58 @@ func validateJiraCommandIn(t *testing.T, cwd, command string) *core.ValidationRe
 	return result
 }
 
-func TestJiraStyleBlocksEmDashInInlinePayload(t *testing.T) {
+func TestJiraStyleFlagsEmDashInInlinePayload(t *testing.T) {
 	result := validateJiraCommand(t,
 		`curl -s -X POST --data-binary '{"body":"Готово — выкачено"}' "$JIRA_BASE_URL/rest/api/3/issue/PROJ-123/comment"`)
-	if result.IsValid {
-		t.Fatal("длинное тире в теле комментария должно блокироваться")
+	if jiraClean(t, result) {
+		t.Fatal("длинное тире в теле комментария должно давать находку")
 	}
 }
 
-func TestJiraStyleBlocksEscapedEmDash(t *testing.T) {
+func TestJiraStyleFlagsEscapedEmDash(t *testing.T) {
 	result := validateJiraCommand(t,
 		`curl -X PUT -d '{"text":"a — b"}' https://x.atlassian.net/rest/api/3/issue/PROJ-1/comment/42`)
-	if result.IsValid {
-		t.Fatal("длинное тире в escape-форме должно блокироваться")
+	if jiraClean(t, result) {
+		t.Fatal("длинное тире в escape-форме должно давать находку")
 	}
 }
 
-func TestJiraStyleBlocksMarkdownInPayloadFile(t *testing.T) {
+func TestJiraStyleFlagsMarkdownInPayloadFile(t *testing.T) {
 	payload := filepath.Join(t.TempDir(), "comment.json")
 	if err := os.WriteFile(payload, []byte(`{"body":"**Итог:** сделано"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	result := validateJiraCommand(t,
 		`curl -s -X POST --data-binary @`+payload+` "$JIRA_BASE_URL/rest/api/3/issue/PROJ-123/comment"`)
-	if result.IsValid {
-		t.Fatal("markdown в файле с телом комментария должен блокироваться")
+	if jiraClean(t, result) {
+		t.Fatal("markdown в файле с телом комментария должен давать находку")
 	}
 }
 
 func TestJiraStyleAllowsPlainComment(t *testing.T) {
 	result := validateJiraCommand(t,
 		`curl -s -X POST --data-binary '{"body":"Выкачено на UAT, версия 2.0.123"}' "$JIRA_BASE_URL/rest/api/3/issue/PROJ-123/comment"`)
-	if !result.IsValid {
-		t.Fatalf("обычный комментарий не должен блокироваться: %+v", result.Violations)
+	if !jiraClean(t, result) {
+		t.Fatalf("обычный комментарий не должен давать находку: %+v", result.Violations)
 	}
 }
 
 func TestJiraStyleIgnoresNonCommentRequests(t *testing.T) {
 	result := validateJiraCommand(t,
 		`echo "тире — в обычной команде" && curl "$JIRA_BASE_URL/rest/api/3/issue/PROJ-123?fields=summary"`)
-	if !result.IsValid {
-		t.Fatal("команда без комментария в Jira не должна блокироваться")
+	if !jiraClean(t, result) {
+		t.Fatal("команда без комментария в Jira не должна давать находку")
 	}
 }
 
 func TestJiraStyleIgnoresReadingComments(t *testing.T) {
 	result := validateJiraCommand(t,
 		`curl -s "$JIRA_BASE_URL/rest/api/3/issue/PROJ-123/comment" | python3 render.py # — сверка`)
-	if result.IsValid {
+	if jiraClean(t, result) {
 		return
 	}
-	// GET за комментариями не содержит тела, но тире в остальной команде не повод блокировать чтение
-	t.Fatal("чтение комментариев не должно блокироваться")
+	// GET за комментариями не содержит тела, но тире в остальной команде не повод для находки при чтении
+	t.Fatal("чтение комментариев не должно давать находку")
 }
 
 // jiraComment собирает команду, постящую комментарий с телом в формате
@@ -114,7 +114,7 @@ func jiraCommentFile(t *testing.T, adf string) string {
 	return `curl -s -X POST --data-binary @` + payload + ` "$JIRA_BASE_URL/rest/api/3/issue/PROJ-7/comment"`
 }
 
-func TestJiraStyleBlocksFormViolations(t *testing.T) {
+func TestJiraStyleFlagsFormViolations(t *testing.T) {
 	cases := map[string]string{
 		"ёлочки":                    `В карточке «Итог за день» теперь сумма без комиссии`,
 		"лапки":                     `Статус “в обработке” больше не залипает`,
@@ -135,29 +135,29 @@ func TestJiraStyleBlocksFormViolations(t *testing.T) {
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
-			if result := validateJiraCommand(t, jiraComment(t, text)); result.IsValid {
-				t.Fatalf("должно блокироваться: %s", text)
+			if result := validateJiraCommand(t, jiraComment(t, text)); jiraClean(t, result) {
+				t.Fatalf("должно давать находку: %s", text)
 			}
 		})
 	}
 }
 
-func TestJiraStyleBlocksEscapedCyrillicInADF(t *testing.T) {
+func TestJiraStyleFlagsEscapedCyrillicInADF(t *testing.T) {
 	// {"type":"text","text":"Две причины закрыты"}, записанный json.dumps
 	// без ensure_ascii=False: кириллица уходит в \uXXXX
 	adf := `{"body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[` +
 		`{"type":"text","text":"Две причины закрыты"}]}]}}`
-	if result := validateJiraCommand(t, jiraCommentFile(t, adf)); result.IsValid {
-		t.Fatal("числительное прописью в escape-форме должно блокироваться")
+	if result := validateJiraCommand(t, jiraCommentFile(t, adf)); jiraClean(t, result) {
+		t.Fatal("числительное прописью в escape-форме должно давать находку")
 	}
 }
 
-func TestJiraStyleBlocksGreetingAfterMentionNode(t *testing.T) {
+func TestJiraStyleFlagsGreetingAfterMentionNode(t *testing.T) {
 	adf := `{"body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[` +
 		`{"type":"mention","attrs":{"id":"acc-1","text":"@Иван Петров"}},` +
 		`{"type":"text","text":" привет, напомню про задачу"}]}]}}`
-	if result := validateJiraCommand(t, jiraCommentFile(t, adf)); result.IsValid {
-		t.Fatal("приветствие после упоминания должно блокироваться")
+	if result := validateJiraCommand(t, jiraCommentFile(t, adf)); jiraClean(t, result) {
+		t.Fatal("приветствие после упоминания должно давать находку")
 	}
 }
 
@@ -191,8 +191,8 @@ func TestJiraStyleAllowsLookalikes(t *testing.T) {
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
-			if result := validateJiraCommand(t, jiraComment(t, text)); !result.IsValid {
-				t.Fatalf("не должно блокироваться: %s: %v", text, result.Suggestions)
+			if result := validateJiraCommand(t, jiraComment(t, text)); !jiraClean(t, result) {
+				t.Fatalf("не должно давать находку: %s: %v", text, result.Suggestions)
 			}
 		})
 	}
@@ -235,8 +235,8 @@ PY
 	}
 	for name, command := range cases {
 		t.Run(name, func(t *testing.T) {
-			if result := validateJiraCommand(t, command); !result.IsValid {
-				t.Fatalf("маркер в коде не должен блокировать отправку: %v", result.Suggestions)
+			if result := validateJiraCommand(t, command); !jiraClean(t, result) {
+				t.Fatalf("маркер в коде не должен давать находку: %v", result.Suggestions)
 			}
 		})
 	}
@@ -245,7 +245,7 @@ PY
 // Текст комментария в генераторе той же команды, который строками JSON не
 // разобрать: строки Python в одинарных кавычках, многострочный аргумент
 // функции shell, новый текст замены sed
-func TestJiraStyleBlocksTextInGenerator(t *testing.T) {
+func TestJiraStyleFlagsTextInGenerator(t *testing.T) {
 	const send = ` curl -s -X POST --data-binary @$S/c.json "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment"`
 	cases := map[string]string{
 		"строка Python в одинарных кавычках": `python3 - > $S/c.json <<'EOF'
@@ -268,8 +268,8 @@ EOF
 	}
 	for name, command := range cases {
 		t.Run(name, func(t *testing.T) {
-			if result := validateJiraCommand(t, command); result.IsValid {
-				t.Fatal("нарушение в тексте комментария должно блокироваться")
+			if result := validateJiraCommand(t, command); jiraClean(t, result) {
+				t.Fatal("нарушение в тексте комментария должно давать находку")
 			}
 		})
 	}
@@ -277,7 +277,7 @@ EOF
 
 // Формы отправки комментария: тело в файле видно при любой записи пути
 // (-d@f, --json @f, относительный путь от cwd или после cd, $(cat f), вход
-// curl из файла или cat), нераскрытый файл - отказ, файл из heredoc этой же
+// curl из файла или cat), нераскрытый файл - находка, файл из heredoc этой же
 // команды не читается. Команды без вызова curl с адресом комментария и
 // признаком записи не проверяются
 func TestJiraStyleSendForms(t *testing.T) {
@@ -296,7 +296,7 @@ func TestJiraStyleSendForms(t *testing.T) {
 	write("stale.json", `{"body":"Готово — выкачено."}`)
 	// Тот же файл body.json в двух каталогах: в good чистый, в dir с
 	// нарушением. Переменная с прежним значением good и присваиванием dir,
-	// значение которого видно только при запуске, должна дать отказ
+	// значение которого видно только при запуске, должна дать находку
 	good := filepath.Join(dir, "good")
 	if err := os.Mkdir(good, 0o700); err != nil {
 		t.Fatal(err)
@@ -389,7 +389,7 @@ func TestJiraStyleSendForms(t *testing.T) {
 		{"mapfile -C на функцию", "/", "S=" + good + "; f() { S=" + dir + "; }; mapfile -C f -c 1 A <<< x; " + auth + "-d @$S/body.json" + url, "jira_comment_payload"},
 		{"lastpipe: последнее звено конвейера", "/", "shopt -s lastpipe; S=" + good + "; true | S=" + dir + "; " + auth + "-d @$S/body.json" + url, "jira_comment_payload"},
 		// Присваивание в звене конвейера (любом, на любой глубине): ссылка не
-		// раскрывается, включён ли lastpipe и где, не выясняется - отказ и без
+		// раскрывается, включён ли lastpipe и где, не выясняется - находка и без
 		// lastpipe, цена правила
 		{"без lastpipe звено конвейера закрыто", "/", "S=" + good + "; true | S=" + dir + "; " + auth + "-d @$S/body.json" + url, "jira_comment_payload"},
 		{"отправка в теле функции, присвоено до вызова", "/", "S=" + good + "; g() { " + auth + "-d @$S/body.json" + url + "; }; S=" + dir + "; g", "jira_comment_payload"},
@@ -495,11 +495,11 @@ func TestJiraStyleSendForms(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			result := validateJiraCommandIn(t, tc.cwd, tc.cmd)
 			got := ""
-			if !result.IsValid && len(result.Violations) > 0 {
+			if len(result.Violations) > 0 {
 				got = result.Violations[0].Type
 			}
-			if got != tc.want || result.IsValid != (tc.want == "") {
-				t.Fatalf("нарушение %q (пропуск %v), ожидалось %q: %v", got, result.IsValid, tc.want, result.Suggestions)
+			if got != tc.want || jiraClean(t, result) != (tc.want == "") {
+				t.Fatalf("нарушение %q (пропуск %v), ожидалось %q: %v", got, jiraClean(t, result), tc.want, result.Suggestions)
 			}
 		})
 	}
@@ -510,8 +510,8 @@ func TestJiraStyleSendForms(t *testing.T) {
 func TestJiraStyleNamesUnreadablePayloadFirst(t *testing.T) {
 	result := validateJiraCommandIn(t, "/",
 		`curl -X POST -d @$S/c.json -d '{"body":"Готово — выкачено"}' "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment"`)
-	if result.IsValid || len(result.Violations) < 2 {
-		t.Fatalf("ожидался отказ и по файлу, и по маркеру: %+v", result.Violations)
+	if jiraClean(t, result) || len(result.Violations) < 2 {
+		t.Fatalf("ожидалась находка и по файлу, и по маркеру: %+v", result.Violations)
 	}
 	if result.Violations[0].Type != "jira_comment_payload" || !strings.Contains(result.Violations[0].Suggestion, "$S/c.json") {
 		t.Fatalf("первым должен быть нераскрытый файл: %+v", result.Violations[0])
@@ -535,7 +535,7 @@ func testLogger(t *testing.T) core.Logger {
 // Правка sub OLD NEW FILE перед отправкой файла: проверяется текст файла
 // после правки. Тире только в OLD — пропуск (ложный отказ 03.12,
 // afbee126:7314); тире в NEW, в нетронутой части файла или при правке,
-// которая не сработает (другое число совпадений, --dry-run), — отказ
+// которая не сработает (другое число совпадений, --dry-run), — находка
 func TestJiraStyleSubEdit(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
@@ -582,8 +582,8 @@ func TestJiraStyleSubEdit(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			result := validateJiraCommandIn(t, dir, tc.cmd)
-			if result.IsValid != tc.allow {
-				t.Fatalf("IsValid = %v, want %v: %v", result.IsValid, tc.allow, result.Suggestions)
+			if jiraClean(t, result) != tc.allow {
+				t.Fatalf("IsValid = %v, want %v: %v", jiraClean(t, result), tc.allow, result.Suggestions)
 			}
 		})
 	}
@@ -633,15 +633,15 @@ func TestJiraStyleBodyVarFile(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			result := validateJiraCommandIn(t, dir, tc.cmd)
-			if result.IsValid != tc.allow {
-				t.Fatalf("IsValid = %v, want %v: %v", result.IsValid, tc.allow, result.Suggestions)
+			if jiraClean(t, result) != tc.allow {
+				t.Fatalf("IsValid = %v, want %v: %v", jiraClean(t, result), tc.allow, result.Suggestions)
 			}
 		})
 	}
 }
 
 // Файл генератора по пути через переменную: $HOME раскрывается, нераскрытый
-// путь — отказ, а не молчаливый пропуск (jira-style-generator-var-path)
+// путь — находка, а не молчаливый пропуск (jira-style-generator-var-path)
 func TestJiraStyleGeneratorVarPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -690,9 +690,19 @@ func TestJiraStyleGeneratorVarPath(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			result := validateJiraCommandIn(t, home, tc.cmd)
-			if result.IsValid != tc.allow {
-				t.Fatalf("IsValid = %v, want %v: %v", result.IsValid, tc.allow, result.Suggestions)
+			if jiraClean(t, result) != tc.allow {
+				t.Fatalf("IsValid = %v, want %v: %v", jiraClean(t, result), tc.allow, result.Suggestions)
 			}
 		})
 	}
+}
+
+// jiraClean — находок нет. Отправку проверка не останавливает никогда
+// (walls-no-word-1213): IsValid=false — провал теста
+func jiraClean(t *testing.T, result *core.ValidationResult) bool {
+	t.Helper()
+	if !result.IsValid {
+		t.Fatalf("jira_style остановил отправку: %+v", result.Violations)
+	}
+	return len(result.Violations) == 0
 }

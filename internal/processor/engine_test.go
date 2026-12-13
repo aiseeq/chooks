@@ -22,7 +22,8 @@ func newEngine(t *testing.T, config *core.Config) *Engine {
 	return engine
 }
 
-func TestEngine_BlocksJiraCommentStyle(t *testing.T) {
+// Находка jira_style вызов не останавливает: ответ allow с нарушением
+func TestEngine_FlagsJiraCommentStyle(t *testing.T) {
 	engine := newEngine(t, &core.Config{
 		Tools: map[string]core.ToolConfig{
 			"jira_style": {Enabled: true},
@@ -37,8 +38,8 @@ func TestEngine_BlocksJiraCommentStyle(t *testing.T) {
 		t.Fatalf("обработка не удалась: %v", err)
 	}
 
-	if response.Action != core.HookActionBlock {
-		t.Errorf("ожидалась блокировка комментария, получено %s", response.Action)
+	if response.Action != core.HookActionAllow || len(response.Violations) == 0 {
+		t.Errorf("ожидался allow с находкой, получено %s, нарушений %d", response.Action, len(response.Violations))
 	}
 }
 

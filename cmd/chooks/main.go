@@ -724,7 +724,7 @@ func runPreToolUse(ctx context.Context, data []byte, config *core.Config, logger
 	printResponse(logger, input, response, request.Stderr, request.Verbose)
 
 	if response.Action == core.HookActionAllow {
-		writeAllowedOutputContext(ctx, input, config, logger, request.Stdout)
+		writeAllowedOutputContext(ctx, input, config, logger, request.Stdout, allowedNotice(logger, input, response))
 		return exitAllowed, nil
 	}
 	// Warn и Block одинаково возвращают 2: только этот код доносит сообщение до модели
@@ -941,6 +941,24 @@ func printResponse(logger core.Logger, input *core.ToolInput, response *core.Hoo
 			violation.Severity, violation.Type, violation.Line, violation.Message)
 	}
 	fmt.Fprintf(stderr, "⏱  %.1f ms\n", response.ProcessTime)
+}
+
+// allowedNotice — находки разрешённого вызова (уровень info) текстом для
+// модели: проверка сообщает о них, не останавливая вызов. Пусто — находок нет
+func allowedNotice(logger core.Logger, input *core.ToolInput, response *core.HookResponse) string {
+	if len(response.Violations) == 0 {
+		return ""
+	}
+	logger.Info("hook noted findings", append(deniedCallFields(input),
+		"message", response.Violations[0].Message,
+		"violations", len(response.Violations),
+	)...)
+	var b strings.Builder
+	b.WriteString(response.Violations[0].Message)
+	for _, suggestion := range response.Suggestions {
+		fmt.Fprintf(&b, "\n  • %s", suggestion)
+	}
+	return b.String()
 }
 
 // newConfigCmd создает команду управления конфигурацией

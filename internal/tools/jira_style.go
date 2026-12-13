@@ -119,7 +119,8 @@ func (t *JiraStyleTool) editedText(command string, calls []shellcmd.Call) string
 // maxPayloadFileSize файл больше этого размера телом комментария не является
 const maxPayloadFileSize = 1 << 20
 
-// JiraStyleTool блокирует отправку комментария в Jira с маркерами агентского стиля
+// JiraStyleTool находит в отправляемом комментарии Jira маркеры агентского
+// стиля и сообщает о них, не останавливая отправку
 type JiraStyleTool struct {
 	*BaseTool
 }
@@ -158,12 +159,12 @@ func (t *JiraStyleTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 	}
 	home, err := hookctx.UserHomeDir(ctx)
 	if err != nil {
-		// ~ и cd без аргументов не раскрыть: такие пути тела - отказ
+		// ~ и cd без аргументов не раскрыть: такие пути тела - находка
 		t.Logger().Warn("jira_style: домашний каталог неизвестен", "error", err)
 	}
 	plan := planCommand(input.Command, input.CWD, home, calls)
 	if plan.varsErr != nil {
-		// Пути через переменные команды не раскрыть: такие файлы тела - отказ
+		// Пути через переменные команды не раскрыть: такие файлы тела - находка
 		t.Logger().Warn("jira_style: присваивания команды не разобраны", "error", plan.varsErr)
 	}
 	if len(plan.sends) == 0 {
@@ -179,28 +180,30 @@ func (t *JiraStyleTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 	if len(unreadable) == 0 {
 		return result, nil
 	}
-	t.Logger().Info("jira payload file unavailable, send refused", "files", unreadable)
-	// Непрочитанный файл - первым: ответ хука показывает первое сообщение,
+	t.Logger().Info("jira payload file unavailable, form unchecked", "files", unreadable)
+	// Непрочитанный файл - первым: находка показывает первое сообщение,
 	// а маркеры в видимой части тела идут подсказками следом
 	violations := make([]core.Violation, 0, len(unreadable)+len(result.Violations))
 	for _, u := range unreadable {
 		violations = append(violations, core.NewViolation(
 			"jira_comment_payload",
-			"Тело комментария для Jira в файле, который хук не может прочитать до отправки:",
+			"Тело комментария для Jira в файле, который хук не прочитал до отправки, форма не проверена:",
 			u,
-			core.LevelCritical,
+			core.LevelInfo,
 			0,
 			0,
 		))
 	}
 	suggestions := append(slices.Clone(unreadable),
-		"Дай путь к уже существующему файлу тела (-d @/абсолютный/путь; файл из генератора - создай отдельной командой до отправки) или запиши файл в этой же команде перед curl перенаправлением (cat > /абсолютный/путь <<'EOF' … EOF)")
-	return core.NewValidationResult(false, append(violations, result.Violations...),
+		"Проверь форму отправленного комментария: chooks style <файл тела>")
+	return core.NewValidationResult(true, append(violations, result.Violations...),
 		append(suggestions, result.Suggestions...)), nil
 }
 
 // checkTexts ищет маркеры в теле комментария: строки JSON команды и файлов
-// тела, сами файлы. Маркеры не только для текста ищутся и по всей команде
+// тела, сами файлы. Маркеры не только для текста ищутся и по всей команде.
+// Находка отправку не останавливает: отказа на форму пользователь не давал
+// (ревизия 13.12, walls-no-word-1213), её текст модель видит после вызова
 func (t *JiraStyleTool) checkTexts(command string, bodies []string) *core.ValidationResult {
 	texts := jsonStrings(command)
 	for _, body := range bodies {
@@ -228,9 +231,9 @@ func (t *JiraStyleTool) checkTexts(command string, bodies []string) *core.Valida
 				"jira_comment_style",
 				// Сообщение одно на все нарушения: ответ хука показывает
 				// первое, а список найденного идёт подсказками
-				"Комментарий для Jira написан мимо правил формы write-as-user, исправить:",
+				"Комментарий для Jira ушёл мимо правил формы write-as-user:",
 				suggestion,
-				core.LevelCritical,
+				core.LevelInfo,
 				0,
 				0,
 			))
@@ -239,10 +242,10 @@ func (t *JiraStyleTool) checkTexts(command string, bodies []string) *core.Valida
 		}
 	}
 	if len(suggestions) > 0 {
-		suggestions = append(suggestions, "Перепиши комментарий по скиллу write-as-user и отправь заново")
+		suggestions = append(suggestions, "Поправь комментарий в Jira по скиллу write-as-user")
 	}
 
-	return core.NewValidationResult(len(violations) == 0, violations, suggestions)
+	return core.NewValidationResult(true, violations, suggestions)
 }
 
 // readPayloadFile читает файл с телом запроса по абсолютному пути. Ошибка

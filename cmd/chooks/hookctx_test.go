@@ -301,7 +301,8 @@ func TestPreToolRequestRelativeCWD(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	req := hookctx.New(strings.NewReader(input), &stdout, &stderr, []string{"HOME=" + root, "XDG_RUNTIME_DIR=" + root}, root, 123, 45)
 	req.ConfigPath = config
-	if code := executeHook(context.Background(), req, hookPreToolUse); code != exitBlocked {
+	// Тело из work/body.json прочитано: находка о тире в выводе, вызов идёт
+	if code := executeHook(context.Background(), req, hookPreToolUse); code != exitAllowed || !strings.Contains(stdout.String(), "тире") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }
@@ -466,13 +467,11 @@ func TestPreToolCommandsParallel(t *testing.T) {
 			if i%2 != 0 {
 				expected = exitBlocked
 			}
-		case 4:
-			if i%2 == 0 {
-				expected = exitBlocked
-			}
 		}
-		if result.code != expected || result.out != "" || (expected == exitBlocked && result.stderr == "") || (expected == exitAllowed && result.stderr != "") {
-			t.Errorf("request %d: %+v want code=%d", i, result, expected)
+		// Тело Jira с тире (чётные): находка в выводе, вызов идёт
+		finding := i%5 == 4 && i%2 == 0
+		if result.code != expected || strings.Contains(result.out, "тире") != finding || (!finding && result.out != "") || (expected == exitBlocked && result.stderr == "") || (expected == exitAllowed && result.stderr != "") {
+			t.Errorf("request %d: %+v want code=%d finding=%v", i, result, expected, finding)
 		}
 	}
 }
@@ -533,12 +532,11 @@ func TestRequestRelativeDirectoriesParallel(t *testing.T) {
 			req := hookctx.New(strings.NewReader(input), &out, &stderr, []string{"HOME=" + dir, "CLAUDE_CONFIG_DIR=" + filepath.Join(dir, "claude"), "CLAUDE_PID=" + fmt.Sprint(pid), "XDG_RUNTIME_DIR=" + filepath.Join(dir, "run")}, dir, pid, os.Getpid())
 			req.ConfigPath = filepath.Join(dir, "config.yaml")
 			code := executeHook(context.Background(), req, hookPreToolUse)
-			want := exitAllowed
-			if i%2 == 0 {
-				want = exitBlocked
-			}
-			if code != want || out.Len() != 0 || (want == exitBlocked && !strings.Contains(stderr.String(), "тире")) || (want == exitAllowed && stderr.Len() != 0) {
-				t.Errorf("request %d: code=%d stdout=%q stderr=%q, want code=%d", i, code, out.String(), stderr.String(), want)
+			// Каждый запрос читает тело своего cwd: находка о тире — только у
+			// чётных, вызов идёт у всех
+			flagged := i%2 == 0
+			if code != exitAllowed || strings.Contains(out.String(), "тире") != flagged || stderr.Len() != 0 {
+				t.Errorf("request %d: code=%d stdout=%q stderr=%q, want finding=%v", i, code, out.String(), stderr.String(), flagged)
 			}
 		})
 	}

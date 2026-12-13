@@ -33,7 +33,7 @@ func processStart() (time.Time, error) {
 
 func writeAllowedOutput(input *core.ToolInput, config *core.Config, logger core.Logger, out io.Writer) {
 	request, _ := hookctx.FromProcess()
-	writeAllowedOutputContext(hookctx.WithRequest(context.Background(), request), input, config, logger, out, "")
+	writeAllowedOutputContext(hookctx.WithRequest(context.Background(), request), input, config, logger, out)
 }
 
 func runSessionEvent(eventName string, data []byte, config *core.Config, logger core.Logger) {

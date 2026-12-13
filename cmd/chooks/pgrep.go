@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/aiseeq/akit/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
@@ -18,7 +17,7 @@ import (
 const pgrepAncestorsTool = "pgrep_ancestors"
 
 // preToolUseOutput — ответ PreToolUse: подмена входа инструмента (pgrep) и
-// подсказка модели (находки проверок, широкий обход диска). Без permissionDecision: решение о
+// подсказка модели (широкий обход диска). Без permissionDecision: решение о
 // разрешении остаётся за обычным порядком. Подсказка допустима по решению
 // fallback-hook-not-hint: запрещён только отказ, прерывающий агента
 type preToolUseOutput struct {
@@ -29,32 +28,24 @@ type preToolUseOutput struct {
 	} `json:"hookSpecificOutput"`
 }
 
-// writeAllowedOutputContext пишет ответ разрешённого вызова: находки проверок
-// (notice), подмену pgrep и подсказку о широком обходе одним JSON; нечего сказать — ничего
-func writeAllowedOutputContext(ctx context.Context, input *core.ToolInput, config *core.Config, logger core.Logger, out io.Writer, notice string) {
+// writeAllowedOutputContext пишет ответ разрешённого вызова: подмену pgrep и
+// подсказку о широком обходе одним JSON; нечего сказать — ничего
+func writeAllowedOutputContext(ctx context.Context, input *core.ToolInput, config *core.Config, logger core.Logger, out io.Writer) {
 	updated, err := rewritePgrep(input, config, logger)
 	if err != nil {
 		logger.Warn("pre-tool-use: pgrep not rewritten", "tool", input.ToolName, "error", err)
 	}
-	var parts []string
-	if notice != "" {
-		parts = append(parts, notice)
-	}
 	hint, err := wideSearchContext(ctx, input, config, logger)
-	switch {
-	case err != nil:
+	if err != nil {
 		logger.Warn("pre-tool-use: wide search not checked", "tool", input.ToolName, "error", err)
-	case hint != "":
-		parts = append(parts, hint)
 	}
-	text := strings.Join(parts, "\n\n")
-	if updated == nil && text == "" {
+	if updated == nil && hint == "" {
 		return
 	}
 	var output preToolUseOutput
 	output.HookSpecificOutput.HookEventName = "PreToolUse"
 	output.HookSpecificOutput.UpdatedInput = updated
-	output.HookSpecificOutput.AdditionalContext = text
+	output.HookSpecificOutput.AdditionalContext = hint
 	if err := json.NewEncoder(out).Encode(output); err != nil {
 		logger.Warn("pre-tool-use output not written", "error", err)
 		return

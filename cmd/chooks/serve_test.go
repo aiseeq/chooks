@@ -933,7 +933,7 @@ func newFixture(t *testing.T, kind string) fixture {
 }
 
 // fixtureCommands — команды pre-tool-use: модель (A отказывает, B пускает) и
-// тело Jira из файла cwd (A с jira_style пускает с находкой, B молча)
+// тело Jira из файла cwd (A с jira_style отказывает, B пускает)
 var fixtureCommands = []string{
 	"claude --model sonnet -p hi",
 	"curl -X POST -d @body.json https://x.atlassian.net/rest/api/3/issue/PROJ-1/comment",
@@ -1043,8 +1043,7 @@ func diffOutcome(a, b fixtureOutcome) string {
 
 // Сценарий 3: запросы A и B вперемешку, по 200 каждого, через прокси к
 // одному демону. Вывод и файлы каждого совпадают с отдельным CLI на той же
-// фикстуре; решения A и B противоположны: модель A не пускает, тело Jira
-// A пускает с находкой
+// фикстуре; решения A и B противоположны
 func TestProxyInterleavedFixturesMatchCLI(t *testing.T) {
 	const perFixture = 200
 	var served atomic.Int64
@@ -1061,11 +1060,11 @@ func TestProxyInterleavedFixturesMatchCLI(t *testing.T) {
 			reference[fmt.Sprint(kind, i)] = outcomeOf(t, f, run)
 		}
 	}
-	if a, b := reference["A0"], reference["B0"]; a.code != exitBlocked || b.code != exitAllowed {
-		t.Fatalf("model: CLI A code %d, B code %d; want A blocked, B allowed\nA stderr %q", a.code, b.code, a.stderr)
-	}
-	if a, b := reference["A1"], reference["B1"]; a.code != exitAllowed || b.code != exitAllowed || !strings.Contains(a.stdout, "тире") || b.stdout != "" {
-		t.Fatalf("jira: CLI A code %d stdout %q, B code %d stdout %q; want both allowed, finding only in A", a.code, a.stdout, b.code, b.stdout)
+	for i := range fixtureCommands {
+		a, b := reference[fmt.Sprint("A", i)], reference[fmt.Sprint("B", i)]
+		if a.code != exitBlocked || b.code != exitAllowed {
+			t.Fatalf("command %d: CLI A code %d, B code %d; want A blocked, B allowed\nA stderr %q", i, a.code, b.code, a.stderr)
+		}
 	}
 	// Фикстуры и env — до горутин: в них t.Fatal нельзя
 	fixtures := make([]fixture, 2*perFixture)

@@ -170,7 +170,7 @@ func relativeEnvCases() []relativeEnvCase {
 		{name: "PATH execerrdot=0", hook: hookWebFetchFallback, env: map[string]string{"PATH": ":tools:/usr/bin:/bin", "GODEBUG": "execerrdot=0"}, files: webFiles,
 			decoy: map[string]string{"webtext": webtext("page-decoy.txt"), "page-decoy.txt": "DECOY\n"}, input: webFetch, wantStdout: "TOOLS PAGE"},
 		{name: "cwd", hook: hookPreToolUse, files: with(defaultConfig, map[string]string{"work/body.json": `{"body":"готово — сейчас"}`}),
-			decoy: map[string]string{"work/body.json": `{"body":"готово"}`}, input: jira, wantStdout: "тире"},
+			decoy: map[string]string{"work/body.json": `{"body":"готово"}`}, input: jira, wantCode: exitBlocked, wantStderr: "тире"},
 		{name: "transcript_path", hook: hookUnsentCheck, files: with(defaultConfig, map[string]string{"t.jsonl": human + "\n"}), decoy: map[string]string{"t.jsonl": human + "\n" + history + "\n"},
 			input: `{"session_id":"s1","cwd":"@CWD@","transcript_path":"t.jsonl","hook_event_name":"Stop","last_assistant_message":"Ещё не отправлено: ответ Оле"}`, wantStdout: `"decision":"block"`},
 		// Снимок недели пишет время сброса со смещением пояса запроса
@@ -182,7 +182,7 @@ func relativeEnvCases() []relativeEnvCase {
 		{name: "statusline HOME match", hook: "statusline", files: defaultConfig,
 			input: `{"session_id":"s1","cwd":"@CWD@/home/a/b/c","workspace":{"current_dir":"@CWD@/home/a/b/c"}}`, wantStdout: " C "},
 		// Удалённый cwd: относительные пути не открываются ни у CLI, ни у демона
-		{name: "deleted cwd", hook: hookPreToolUse, deletedCwd: true, input: jira, wantStdout: "stat work/body.json: no such file or directory"},
+		{name: "deleted cwd", hook: hookPreToolUse, deletedCwd: true, input: jira, wantCode: exitBlocked, wantStderr: "stat work/body.json: no such file or directory"},
 		{name: "deleted cwd config", hook: hookNoPrompt, config: "c.yaml", deletedCwd: true, input: `{"session_id":"s1","hook_event_name":"Elicitation"}`, wantStdout: `"action":"decline"`},
 	}
 }

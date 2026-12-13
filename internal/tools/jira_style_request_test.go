@@ -27,7 +27,7 @@ func TestJiraStyleRequestHome(t *testing.T) {
 		}
 		req := hookctx.New(nil, nil, nil, []string{"HOME=" + home}, root, 1, 2)
 		result, err := guard.ValidateTool(hookctx.WithRequest(context.Background(), req), input)
-		if err != nil || jiraClean(t, result) != tc.valid {
+		if err != nil || result.IsValid != tc.valid {
 			t.Errorf("%s: result=%+v err=%v", tc.name, result, err)
 		}
 	}

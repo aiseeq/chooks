@@ -5,8 +5,9 @@ package main
 // собираются из справки, так агент видит причину отказа до вызова
 const preToolUseLong = `Проверки перед вызовом инструмента (PreToolUse). Отказ проверки движка — код 2,
 причина и подсказка — в stderr, их читает модель. Проверку включает ключ
-tools.<имя>.enabled в config.yaml. Без ключа включены git_guard, rsync_guard,
-pgrep_ancestors, wide_search_hint и understand_check, остальные выключены.
+tools.<имя>.enabled в config.yaml. Без ключа включены git_guard,
+rsync_guard, pgrep_ancestors, webfetch_effort,
+wide_search_hint и understand_check, остальные выключены.
 
 Отказывают:
   kill_guard (Bash, Monitor) — kill, pkill, killall, killall5, цель которых до
@@ -44,6 +45,10 @@ pgrep_ancestors, wide_search_hint и understand_check, остальные вык
   pgrep_ancestors (Bash, Monitor) — дописывает -A к pgrep -f (подмена входа
     в stdout): иначе pgrep находит оболочку своей же команды, и цикл «ждать,
     пока процесс кончится» не кончается.
+  webfetch_effort (Agent) — дописывает effort high в вызов Agent с
+    subagent_type web-fetch без своего effort (подмена входа в stdout):
+    встроенный web-fetch иначе работает на medium. Явное усилие и другие
+    агенты не трогает.
   wide_search_hint (Bash, Monitor) — подсказка модели (additionalContext в
     stdout), вызов не прерывается: grep -r, rg, find, du, ls -R по ~, ~/.cache,
     ~/.cache/claude-tmp (и claude-1000 — все scratchpad), ~/git, ~/work,

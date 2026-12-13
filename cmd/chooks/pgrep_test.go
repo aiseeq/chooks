@@ -77,3 +77,49 @@ func TestRewritePgrepBesideMalformedNestedScript(t *testing.T) {
 		t.Errorf("output = %s", out.String())
 	}
 }
+
+// web-fetch без effort получает high, прочие поля входа целы
+func TestWebFetchEffortSet(t *testing.T) {
+	config, logger := silentConfig(t)
+	input := &core.ToolInput{
+		ToolName:  "Agent",
+		ToolInput: json.RawMessage(`{"subagent_type":"web-fetch","description":"прочесть","prompt":"https://example.com"}`),
+	}
+	var out bytes.Buffer
+	writeAllowedOutput(input, config, logger, &out)
+
+	var got preToolUseOutput
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("output %q: %v", out.String(), err)
+	}
+	updated := got.HookSpecificOutput.UpdatedInput
+	if updated["effort"] != "high" || updated["subagent_type"] != "web-fetch" ||
+		updated["prompt"] != "https://example.com" || updated["description"] != "прочесть" {
+		t.Errorf("output = %s", out.String())
+	}
+}
+
+// Явное усилие, другой агент, агент без типа и выключенный ключ — без подмены
+func TestWebFetchEffortSilent(t *testing.T) {
+	config, logger := silentConfig(t)
+	off := &core.Config{Tools: map[string]core.ToolConfig{webFetchEffortTool: {Enabled: false}}}
+	cases := map[string]struct {
+		config *core.Config
+		input  string
+	}{
+		"явный max": {config, `{"subagent_type":"web-fetch","prompt":"x","effort":"max"}`},
+		"явный low": {config, `{"subagent_type":"web-fetch","prompt":"x","effort":"low"}`},
+		"fighter":   {config, `{"subagent_type":"fighter","prompt":"x"}`},
+		"без типа":  {config, `{"prompt":"x"}`},
+		"выключен":  {off, `{"subagent_type":"web-fetch","prompt":"x"}`},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			writeAllowedOutput(&core.ToolInput{ToolName: "Agent", ToolInput: json.RawMessage(c.input)}, c.config, logger, &out)
+			if out.Len() != 0 {
+				t.Errorf("output = %q, want none", out.String())
+			}
+		})
+	}
+}

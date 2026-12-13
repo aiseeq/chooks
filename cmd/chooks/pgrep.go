@@ -16,9 +16,9 @@ import (
 // там, куда settings.json направляет PreToolUse (Bash, Monitor)
 const pgrepAncestorsTool = "pgrep_ancestors"
 
-// preToolUseOutput — ответ PreToolUse: подмена входа инструмента (pgrep) и
-// подсказка модели (широкий обход диска). Без permissionDecision: решение о
-// разрешении остаётся за обычным порядком. Подсказка допустима по решению
+// preToolUseOutput — ответ PreToolUse: подмена входа инструмента (pgrep,
+// усилие web-fetch) и подсказка модели (широкий обход диска). Без
+// permissionDecision: решение о разрешении остаётся за обычным порядком. Подсказка допустима по решению
 // fallback-hook-not-hint: запрещён только отказ, прерывающий агента
 type preToolUseOutput struct {
 	HookSpecificOutput struct {
@@ -28,12 +28,19 @@ type preToolUseOutput struct {
 	} `json:"hookSpecificOutput"`
 }
 
-// writeAllowedOutputContext пишет ответ разрешённого вызова: подмену pgrep и
-// подсказку о широком обходе одним JSON; нечего сказать — ничего
+// writeAllowedOutputContext пишет ответ разрешённого вызова: подмену входа
+// (pgrep, усилие web-fetch) и подсказку о широком обходе одним JSON; нечего
+// сказать — ничего
 func writeAllowedOutputContext(ctx context.Context, input *core.ToolInput, config *core.Config, logger core.Logger, out io.Writer) {
 	updated, err := rewritePgrep(input, config, logger)
 	if err != nil {
 		logger.Warn("pre-tool-use: pgrep not rewritten", "tool", input.ToolName, "error", err)
+	}
+	if updated == nil {
+		updated, err = rewriteWebFetchEffort(input, config)
+		if err != nil {
+			logger.Warn("pre-tool-use: web-fetch effort not set", "tool", input.ToolName, "error", err)
+		}
 	}
 	hint, err := wideSearchContext(ctx, input, config, logger)
 	if err != nil {
@@ -51,7 +58,7 @@ func writeAllowedOutputContext(ctx context.Context, input *core.ToolInput, confi
 		return
 	}
 	if updated != nil {
-		logger.Info("pgrep rewritten", "session", input.SessionID, "tool", input.ToolName)
+		logger.Info("tool input rewritten", "session", input.SessionID, "tool", input.ToolName)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/aiseeq/akit/shellcmd"
@@ -37,11 +36,18 @@ func writeAllowedOutputContext(ctx context.Context, input *core.ToolInput, confi
 	if err != nil {
 		logger.Warn("pre-tool-use: pgrep not rewritten", "tool", input.ToolName, "error", err)
 	}
-	hint, err := wideSearchContext(ctx, input, config, logger)
-	if err != nil {
-		logger.Warn("pre-tool-use: wide search not checked", "tool", input.ToolName, "error", err)
+	var parts []string
+	if notice != "" {
+		parts = append(parts, notice)
 	}
-	text := strings.Join(slices.DeleteFunc([]string{notice, hint}, func(s string) bool { return s == "" }), "\n\n")
+	hint, err := wideSearchContext(ctx, input, config, logger)
+	switch {
+	case err != nil:
+		logger.Warn("pre-tool-use: wide search not checked", "tool", input.ToolName, "error", err)
+	case hint != "":
+		parts = append(parts, hint)
+	}
+	text := strings.Join(parts, "\n\n")
 	if updated == nil && text == "" {
 		return
 	}

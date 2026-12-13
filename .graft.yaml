@@ -28,6 +28,7 @@ tasks:
   install:
     desc: установить chooks и chooks-hook в ~/bin, unit-файлы демона в ~/.config/systemd/user (не включая) и конфигурацию в ~/.config/chooks
     deps: [build]
+    heavy: true
     run:
       - {install: bin/chooks}
       - {install: bin/chooks-hook}

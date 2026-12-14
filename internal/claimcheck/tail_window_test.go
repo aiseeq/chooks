@@ -18,7 +18,7 @@ func TestStopInputFindsAnswerBeyondFirstTailWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	filler := strings.Repeat("y", 512<<10)
-	for range 6 {
+	for range 7 {
 		b, err := json.Marshal(map[string]any{"type": "system", "subtype": "note", "content": filler})
 		if err != nil {
 			t.Fatal(err)
@@ -32,9 +32,15 @@ func TestStopInputFindsAnswerBeyondFirstTailWindow(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	before := readChars(t)
 	input, err := testHook(t, nil).stopInput(ctx, StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: lastAnswer})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// окно 1+1+2 МиБ на поиск и около 1 МиБ на построение входа (замер
+	// 5,25 МБ): расширение не перечитывает уже прочитанное
+	if read := readChars(t) - before; read > 6<<20 {
+		t.Fatalf("read %d bytes", read)
 	}
 	if !strings.Contains(input.Answer, lastAnswer) {
 		t.Fatalf("answer %q, want %q", input.Answer, lastAnswer)

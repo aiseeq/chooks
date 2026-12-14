@@ -324,7 +324,9 @@ func readTailRows(ctx context.Context, path string, targetOffset int64, options 
 	rows := targetRows
 	left := targetOffset
 	partial := []byte(nil)
-	for window := int64(1 << 20); ; window = min(window*2, targetOffset) {
+	window := int64(1 << 20)
+	orphanResultExpansionUsed := false
+	for {
 		if err := ctx.Err(); err != nil {
 			return nil, row{}, err
 		}
@@ -347,9 +349,68 @@ func readTailRows(ctx context.Context, path string, targetOffset int64, options 
 		}
 		answerWindowStart := answerTurnWindowStart(rows, target.Line)
 		if !readWholePrefix && !options.Unbounded && tailWindowComplete(rows, target.Line, turnStartIndex, answerWindowStart, start == 0) {
-			return rows, target, nil
+			if options.CallsOnly || options.NoContext || !tailHasVisibleOrphanResult(ctx, rows, target.Line, turnStartIndex, answerWindowStart) || orphanResultExpansionUsed {
+				return rows, target, nil
+			}
+			// A single extra MiB reaches a call just beyond the loaded suffix;
+			// don't chase unrelated or missing IDs through the whole transcript.
+			orphanResultExpansionUsed = true
+			window = min(window+(1<<20), targetOffset)
+			continue
+		}
+		window = min(window*2, targetOffset)
+	}
+}
+
+// tailHasVisibleOrphanResult checks only answer-relevant tool results in the
+// prior-context window. Such a result can change MatchingTools or RecentTools
+// when its call is just before the loaded suffix; unrelated orphan results
+// elsewhere must not force a scan to the start of a large transcript.
+func tailHasVisibleOrphanResult(ctx context.Context, rows []row, line, turnStartIndex, answerStart int) bool {
+	if turnStartIndex <= 0 {
+		return false
+	}
+	start := contextWindowStart(rows, turnStartIndex)
+	if start < 0 || start >= turnStartIndex {
+		return false
+	}
+	_, answer, _, err := decision(rows, line, answerStart)
+	if err != nil || answer == "" {
+		return false
+	}
+	matcher := newWordMatcher(answerWords(answer))
+	calls := make(map[string]struct{})
+	for i := 0; i < turnStartIndex; i++ {
+		if rows[i].E.Type != "assistant" {
+			continue
+		}
+		for j := range rows[i].Blocks {
+			b := &rows[i].Blocks[j]
+			if b.Type == "tool_use" && b.ID != "" {
+				calls[b.ID] = struct{}{}
+			}
 		}
 	}
+	// MatchingTools can show an answer-relevant result from this context window;
+	// appendContext can label it only if its call is present anywhere before the
+	// turn. Expand when that call is outside the suffix.
+	for i := start; i < line && i < len(rows); i++ {
+		for j := range rows[i].Blocks {
+			b := &rows[i].Blocks[j]
+			if b.Type == "tool_result" && b.ToolUseID != "" {
+				if _, ok := calls[b.ToolUseID]; !ok {
+					text, err := plain(b.Content)
+					if err == nil {
+						matched, err := matcher.containsAny(ctx, text)
+						if err == nil && matched {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 func tailWindowComplete(rows []row, line, turnStartIndex, answerWindowStart int, atFileStart bool) bool {

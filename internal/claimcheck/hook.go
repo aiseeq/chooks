@@ -588,10 +588,12 @@ func (h Hook) waitLine(ctx context.Context, path string, latest bool, find func(
 	cursor := transcriptCursor{}
 	lastLine := 0
 	var found int64 = -1
+	textSeen := false
 	for {
 		err := scanTranscriptTail(path, &cursor, func(r *row) {
 			if latest && messageText(r.Blocks) != "" {
 				found = -1
+				textSeen = true
 			}
 			if find(r) {
 				found = r.Offset
@@ -601,10 +603,15 @@ func (h Hook) waitLine(ctx context.Context, path string, latest bool, find func(
 		if err != nil {
 			return nil, err
 		}
-		if found < 0 && cursor.initial && !cursor.whole && cursor.window < tailscan.Max {
+		if found < 0 && cursor.initial && cursor.head > 0 && cursor.window < tailscan.Max && !(latest && textSeen) {
 			// Событие дальше окна хвоста (после него записано много или
-			// сама запись длинная): то же место с окном вдвое больше
-			cursor = transcriptCursor{window: cursor.window * 2}
+			// сама запись длинная): окно вдвое больше, дочитывается только
+			// более ранняя часть. При latest ответ с текстом в окне уже
+			// перекрывает всё раннее — расширять незачем. Дальше tailscan.Max
+			// не идём: событие хука пишется в конец файла, и если его нет в
+			// 32 МиБ, оно ещё не записано — ждём дописанных строк, а не
+			// читаем историю сессии в сотни МБ
+			cursor.expand = true
 			continue
 		}
 		if found >= 0 {
@@ -650,9 +657,13 @@ type transcriptCursor struct {
 	line   int
 	// window — окно первого прохода с конца файла; 0 — initialTailWindow
 	window int64
-	// initial — последний проход был первым (по окну хвоста), whole — окно
-	// дошло до начала файла
-	initial, whole bool
+	// head — смещение первой целой строки, прочитанной первым проходом
+	// (окном хвоста и его расширениями)
+	head int64
+	// initial — последний проход был первым (по окну хвоста или его
+	// расширению); expand — следующий проход дочитывает окно до вдвое
+	// большего перед head
+	initial, expand bool
 }
 
 // initialTailWindow — первое окно поиска события с конца транскрипта
@@ -669,6 +680,9 @@ func scanTranscriptTail(path string, cursor *transcriptCursor, fn func(*row)) er
 	info, err := f.Stat()
 	if err != nil {
 		return fmt.Errorf("stat transcript: %w", err)
+	}
+	if cursor.expand {
+		return scanTranscriptPrefix(f, cursor, fn)
 	}
 	if cursor.offset > 0 {
 		return scanTranscriptAppends(f, info.Size(), cursor, fn)
@@ -717,20 +731,51 @@ func scanInitialTranscriptTail(f *os.File, size int64, cursor *transcriptCursor,
 	}
 	window := min(size, cursor.window)
 	start := size - window
-	cursor.initial, cursor.whole = true, start == 0
+	cursor.initial = true
 	buf := make([]byte, window)
 	if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
 		return fmt.Errorf("read transcript tail: %w", err)
 	}
-	if start > 0 {
-		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
-			start += int64(i + 1)
-			buf = buf[i+1:]
-		} else {
-			buf = nil
-			start = size
-		}
+	buf, start = dropPartialFirstLine(buf, start, size)
+	cursor.head = start
+	cursor.offset = scanTailLines(buf, start, cursor, fn)
+	return nil
+}
+
+// scanTranscriptPrefix дочитывает окно первого прохода до вдвое большего:
+// только часть перед cursor.head, cursor.offset (конец прочитанного) не
+// меняется
+func scanTranscriptPrefix(f *os.File, cursor *transcriptCursor, fn func(*row)) error {
+	cursor.expand = false
+	end := cursor.head
+	start := max(end-cursor.window, 0)
+	cursor.window *= 2
+	buf := make([]byte, end-start)
+	if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
+		return fmt.Errorf("read transcript tail: %w", err)
 	}
+	buf, start = dropPartialFirstLine(buf, start, end)
+	cursor.head = start
+	scanTailLines(buf, start, cursor, fn)
+	return nil
+}
+
+// dropPartialFirstLine отбрасывает начало buf до первой целой строки, если
+// buf прочитан не с начала файла; end — смещение конца buf
+func dropPartialFirstLine(buf []byte, start, end int64) ([]byte, int64) {
+	if start == 0 {
+		return buf, start
+	}
+	i := bytes.IndexByte(buf, '\n')
+	if i < 0 {
+		return nil, end
+	}
+	return buf[i+1:], start + int64(i+1)
+}
+
+// scanTailLines разбирает целые строки buf с ответом агента, начиная со
+// смещения start; возвращает смещение после последней целой строки
+func scanTailLines(buf []byte, start int64, cursor *transcriptCursor, fn func(*row)) int64 {
 	for len(buf) > 0 {
 		i := bytes.IndexByte(buf, '\n')
 		if i < 0 {
@@ -757,8 +802,7 @@ func scanInitialTranscriptTail(f *os.File, size int64, cursor *transcriptCursor,
 		buf = buf[i+1:]
 		start += int64(i + 1)
 	}
-	cursor.offset = start
-	return nil
+	return start
 }
 
 // lastAnswerLine — номер и текст последней строки ответа агента с текстом

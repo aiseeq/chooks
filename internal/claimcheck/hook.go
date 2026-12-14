@@ -661,6 +661,8 @@ type transcriptCursor struct {
 	// (окном хвоста и его расширениями); tailEnd — размер файла при первом
 	// проходе: окно window отсчитывается от него
 	head, tailEnd int64
+	// seen — размер файла при прошлом чтении дописанного
+	seen int64
 	// lineStartUnknown — в окне первого прохода не нашлось перевода строки:
 	// offset стоит не на начале недописанной строки, её начало ищет
 	// расширение окна
@@ -677,6 +679,9 @@ type transcriptCursor struct {
 func (c *transcriptCursor) canExpand(superseded bool) bool {
 	return c.initial && c.head > 0 && c.window < tailscan.Max && !superseded
 }
+
+// appendLineMax — предел строки, которую разбирает чтение дописанного
+const appendLineMax = 32 << 20
 
 // initialTailWindow — первое окно поиска события с конца транскрипта
 const initialTailWindow = 1 << 20
@@ -704,37 +709,51 @@ func scanTranscriptTail(path string, cursor *transcriptCursor, fn func(*row)) er
 
 func scanTranscriptAppends(f *os.File, size int64, cursor *transcriptCursor, fn func(*row)) error {
 	cursor.initial = false
-	if _, err := f.Seek(cursor.offset, 0); err != nil {
-		return fmt.Errorf("seek transcript: %w", err)
+	if size == cursor.seen {
+		// файл не вырос: недописанная строка за offset уже прочитана
+		return nil
 	}
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), 32*1024*1024)
-	var consumed int64
-	for scanner.Scan() {
-		data := scanner.Bytes()
-		if cursor.offset+consumed+int64(len(data))+1 > size {
-			break
+	cursor.seen = size
+	reader := bufio.NewReaderSize(io.NewSectionReader(f, cursor.offset, size-cursor.offset), 64*1024)
+	var line []byte
+	var lineLen int64
+	skip := false
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		lineLen += int64(len(chunk))
+		if errors.Is(err, bufio.ErrBufferFull) {
+			// строка длиннее appendLineMax не бывает ответом агента: её
+			// хвост пропускается до перевода строки, а не обрывает проверку
+			skip = skip || len(line)+len(chunk) > appendLineMax
+			if !skip {
+				line = append(line, chunk...)
+			}
+			continue
 		}
-		lineOffset := cursor.offset + consumed
-		consumed += int64(len(data)) + 1
+		if err != nil {
+			// io.EOF: недописанная строка — с её начала читает следующий опрос
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return fmt.Errorf("read transcript: %w", err)
+		}
+		lineOffset := cursor.offset
+		cursor.offset += lineLen
 		cursor.line++
-		if !bytes.Contains(data, []byte(`"assistant"`)) {
+		data := append(line, chunk[:len(chunk)-1]...)
+		tooLong := skip || len(data) > appendLineMax
+		line, lineLen, skip = line[:0], 0, false
+		if tooLong || !bytes.Contains(data, []byte(`"assistant"`)) {
 			continue
 		}
 		var e event
 		if json.Unmarshal(data, &e) != nil || e.Type != "assistant" {
 			continue
 		}
-		blocks, err := parseBlocks(e.Message.Content)
-		if err == nil {
+		if blocks, err := parseBlocks(e.Message.Content); err == nil {
 			fn(&row{Line: cursor.line, Offset: lineOffset, E: e, Blocks: blocks})
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read transcript: %w", err)
-	}
-	cursor.offset += consumed
-	return nil
 }
 
 func scanInitialTranscriptTail(f *os.File, size int64, cursor *transcriptCursor, fn func(*row)) error {

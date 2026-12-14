@@ -640,7 +640,7 @@ func TestWaitLinePassesCancellationToBuild(t *testing.T) {
 	path := fixture(t, ev("assistant", "t1", []any{map[string]any{"type": "text", "text": "ответ"}}))
 	h := testHook(t, &stubJudge{answer: answerOf(okClaim)})
 	started, exited := make(chan struct{}), make(chan struct{})
-	h.Build = func(ctx context.Context, _ string, _ int, _ Options) (*Input, error) {
+	h.Build = func(ctx context.Context, _ string, _ int64, _ Options) (*Input, error) {
 		close(started)
 		<-ctx.Done()
 		close(exited)
@@ -712,7 +712,7 @@ func TestWaitLineLatestDropsEarlierMatch(t *testing.T) {
 	)
 	h := testHook(t, &stubJudge{answer: answerOf(okClaim)})
 	var builds atomic.Int64
-	h.Build = func(context.Context, string, int, Options) (*Input, error) { builds.Add(1); return &Input{}, nil }
+	h.Build = func(context.Context, string, int64, Options) (*Input, error) { builds.Add(1); return &Input{}, nil }
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	_, err := h.waitLine(ctx, path, true, func(r *row) bool { return messageText(r.Blocks) == "ранний ответ" })

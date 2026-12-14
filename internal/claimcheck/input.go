@@ -4,9 +4,11 @@ package claimcheck
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"regexp"
@@ -32,8 +34,9 @@ type Input struct {
 	LastEventTime string   `json:"lastEventTime"`
 	// TurnLine — строка транскрипта, с которой начат ход: ключ хода у хука,
 	// судье не идёт
-	TurnLine  int  `json:"-"`
-	CallsOnly bool `json:"-"`
+	TurnLine   int   `json:"-"`
+	TurnOffset int64 `json:"-"`
+	CallsOnly  bool  `json:"-"`
 	// NoContext — поле context судье не идёт (v8t)
 	NoContext bool `json:"-"`
 }
@@ -214,6 +217,7 @@ type block struct {
 }
 type row struct {
 	Line   int
+	Offset int64
 	E      event
 	Blocks []block
 }
@@ -223,11 +227,263 @@ func BuildInput(ctx context.Context, path string, line int, options Options) (*I
 	if line < 1 {
 		return nil, fmt.Errorf("line must be positive")
 	}
-	rows, err := readRowsContext(ctx, path, line)
+	offset, err := transcriptLineOffset(ctx, path, line)
 	if err != nil {
 		return nil, err
 	}
-	return buildInputFromRows(ctx, rows, line, options)
+	return buildInputAtOffsetReadMode(ctx, path, offset, options, true)
+}
+
+// BuildInputAtOffset builds an input for the complete JSONL record starting at offset.
+func BuildInputAtOffset(ctx context.Context, path string, offset int64, options Options) (*Input, error) {
+	return buildInputAtOffset(ctx, path, offset, options)
+}
+
+func buildInputAtOffset(ctx context.Context, path string, offset int64, options Options) (*Input, error) {
+	return buildInputAtOffsetReadMode(ctx, path, offset, options, options.Unbounded)
+}
+
+func buildInputAtOffsetReadMode(ctx context.Context, path string, offset int64, options Options, readWholePrefix bool) (*Input, error) {
+	rows, target, err := readTailRows(ctx, path, offset, options, readWholePrefix)
+	if err != nil {
+		return nil, err
+	}
+	in, err := buildInputFromRows(ctx, rows, target.Line, options)
+	if err == nil && in.TurnLine > 0 {
+		in.TurnOffset = rows[in.TurnLine-1].Offset
+	}
+	return in, err
+}
+
+// transcriptLineOffset preserves the developer CLI's physical --line interface.
+func transcriptLineOffset(ctx context.Context, path string, line int) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, fmt.Errorf("open transcript: %w", err)
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	var offset int64
+	for n := 1; ; n++ {
+		if n&transcriptContextCheckInterval == 0 {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+		}
+		if n == line {
+			return offset, nil
+		}
+		b, err := r.ReadBytes('\n')
+		if len(b) == 0 && err != nil {
+			if err == io.EOF {
+				return 0, fmt.Errorf("no event at line %d", line)
+			}
+			return 0, fmt.Errorf("read transcript: %w", err)
+		}
+		offset += int64(len(b))
+		if err != nil {
+			if err == io.EOF {
+				return 0, fmt.Errorf("no event at line %d", line)
+			}
+			return 0, fmt.Errorf("read transcript: %w", err)
+		}
+	}
+}
+
+// readTailRows expands a suffix window until it includes a prompt boundary and
+// the full prior-context window. Rows keep suffix-relative line numbers; all
+// ordering and context limits are relative to the same physical records.
+func readTailRows(ctx context.Context, path string, targetOffset int64, options Options, readWholePrefix bool) ([]row, row, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, row{}, fmt.Errorf("open transcript: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, row{}, fmt.Errorf("stat transcript: %w", err)
+	}
+	if targetOffset < 0 || targetOffset >= info.Size() {
+		return nil, row{}, fmt.Errorf("no event at offset %d", targetOffset)
+	}
+	targetReader := bufio.NewReader(io.NewSectionReader(f, targetOffset, info.Size()-targetOffset))
+	targetRecord, readErr := targetReader.ReadBytes('\n')
+	if len(targetRecord) == 0 {
+		return nil, row{}, fmt.Errorf("no event at offset %d", targetOffset)
+	}
+	if readErr != nil && readErr != io.EOF {
+		return nil, row{}, fmt.Errorf("read transcript target: %w", readErr)
+	}
+	targetRows, err := parseTailRows(ctx, targetRecord, targetOffset)
+	if err != nil {
+		return nil, row{}, err
+	}
+	if len(targetRows) == 0 {
+		return nil, row{}, fmt.Errorf("no event at offset %d", targetOffset)
+	}
+	rows := targetRows
+	left := targetOffset
+	partial := []byte(nil)
+	for window := int64(1 << 20); ; window = min(window*2, targetOffset) {
+		if err := ctx.Err(); err != nil {
+			return nil, row{}, err
+		}
+		var start int64
+		rows, left, partial, start, err = expandTailRows(ctx, f, targetOffset, window, left, partial, rows)
+		if err != nil {
+			return nil, row{}, err
+		}
+		targetIndex := sort.Search(len(rows), func(i int) bool { return rows[i].Offset >= targetOffset })
+		if targetIndex == len(rows) || rows[targetIndex].Offset != targetOffset {
+			return nil, row{}, fmt.Errorf("no event at offset %d", targetOffset)
+		}
+		target := rows[targetIndex]
+		if start == 0 {
+			return rows, target, nil
+		}
+		turnStartIndex, _, err := turnStart(rows, target.Line)
+		if err != nil {
+			return nil, row{}, err
+		}
+		answerWindowStart := answerTurnWindowStart(rows, target.Line)
+		if !readWholePrefix && !options.Unbounded && tailWindowComplete(rows, target.Line, turnStartIndex, answerWindowStart, start == 0) {
+			return rows, target, nil
+		}
+	}
+}
+
+func tailWindowComplete(rows []row, line, turnStartIndex, answerWindowStart int, atFileStart bool) bool {
+	if turnStartIndex < contextWindowLines {
+		return false
+	}
+	if turnStartIndex >= len(rows) {
+		return false
+	}
+	// A regular message establishes the prompt boundary by itself. Queued human
+	// attachments and peer deliveries depend on the preceding turn boundary.
+	start := rows[turnStartIndex]
+	if start.E.Type == "attachment" && (start.E.Attachment.Origin.Kind == "human" || start.E.Attachment.Type == "queued_command" && start.E.Attachment.Origin.Kind == "peer") {
+		if answerWindowStart == 0 {
+			return false
+		}
+	}
+	for i := turnStartIndex + 1; i < line && i < len(rows); i++ {
+		r := &rows[i]
+		if r.E.Type == "attachment" && r.E.Attachment.Type == "queued_command" && r.E.Attachment.Origin.Kind == "peer" && answerWindowStart == 0 {
+			return false
+		}
+	}
+	// Without a turn_duration, answerTurnStart searches from the beginning of
+	// the transcript. A compact boundary in the suffix means that this search
+	// can select an earlier compaction that is outside the current window.
+	// Keep expanding until the prefix is complete so stopAnswer and its
+	// relevance scoring see the same text as the full-file builder.
+	if !atFileStart && answerWindowStart == 0 && hasCompactBoundary(rows, line) {
+		return false
+	}
+	return atFileStart || priorContextStateComplete(rows, turnStartIndex)
+}
+
+func hasCompactBoundary(rows []row, line int) bool {
+	for i := range rows {
+		if rows[i].Line >= line {
+			break
+		}
+		if rows[i].E.Type == "system" && rows[i].E.Subtype == "compact_boundary" || rows[i].E.Type == "user" && rows[i].E.IsCompactSummary {
+			return true
+		}
+	}
+	return false
+}
+
+func priorContextStateComplete(rows []row, start int) bool {
+	if start <= 0 {
+		return false
+	}
+	hasPreviousAnswer := false
+	toolCalls := 0
+	for i := start - 1; i >= 0; i-- {
+		r := &rows[i]
+		if r.E.Type != "assistant" {
+			continue
+		}
+		if messageText(r.Blocks) != "" {
+			hasPreviousAnswer = true
+		}
+		for j := range r.Blocks {
+			if r.Blocks[j].Type == "tool_use" {
+				toolCalls++
+			}
+		}
+		if hasPreviousAnswer && toolCalls >= maxContextToolCalls {
+			return true
+		}
+	}
+	return false
+}
+
+func expandTailRows(ctx context.Context, f *os.File, targetOffset, window, left int64, partial []byte, rows []row) ([]row, int64, []byte, int64, error) {
+	start := max(targetOffset-window, 0)
+	chunk := make([]byte, left-start)
+	if len(chunk) > 0 {
+		if _, err := f.ReadAt(chunk, start); err != nil && err != io.EOF {
+			return nil, left, partial, start, fmt.Errorf("read transcript tail: %w", err)
+		}
+	}
+	chunk = append(chunk, partial...)
+	if start > 0 {
+		i := bytes.IndexByte(chunk, '\n')
+		if i < 0 {
+			return rows, start, chunk, start, nil
+		}
+		start += int64(i + 1)
+		chunk = chunk[i+1:]
+	}
+	newRows, err := parseTailRows(ctx, chunk, start)
+	if err != nil {
+		return nil, left, partial, start, err
+	}
+	shiftRows(rows, len(newRows))
+	return append(newRows, rows...), start, nil, start, nil
+}
+
+func shiftRows(rows []row, by int) {
+	for i := range rows {
+		rows[i].Line += by
+	}
+}
+
+func parseTailRows(ctx context.Context, buf []byte, base int64) ([]row, error) {
+	var rows []row
+	for line := 1; len(buf) > 0; line++ {
+		if line&transcriptContextCheckInterval == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		i := bytes.IndexByte(buf, '\n')
+		record, advance := buf, len(buf)
+		if i >= 0 {
+			record, advance = buf[:i], i+1
+		}
+		offset := base
+		var e event
+		if err := json.Unmarshal(record, &e); err != nil {
+			return nil, fmt.Errorf("decode transcript line %d: %w", line, err)
+		}
+		blocks, err := parseBlocks(e.Message.Content)
+		if err != nil {
+			return nil, fmt.Errorf("parse transcript line %d content: %w", line, err)
+		}
+		rows = append(rows, row{Line: line, Offset: offset, E: e, Blocks: blocks})
+		if i < 0 {
+			buf = nil
+		} else {
+			buf = buf[advance:]
+			base += int64(advance)
+		}
+	}
+	return rows, nil
 }
 
 func buildInputFromRows(ctx context.Context, rows []row, line int, options Options) (*Input, error) {
@@ -355,40 +611,6 @@ func inputJSONSize(input *Input) (int, error) {
 		return 0, fmt.Errorf("encode input size: %w", err)
 	}
 	return utf8.RuneCount(encoded), nil
-}
-
-func readRowsContext(ctx context.Context, path string, line int) ([]row, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open transcript: %w", err)
-	}
-	defer f.Close()
-	var rows []row
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), 32*1024*1024)
-	for n := 1; scanner.Scan(); n++ {
-		if n&transcriptContextCheckInterval == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-		if n > line {
-			break
-		}
-		var e event
-		if err := json.Unmarshal(scanner.Bytes(), &e); err != nil {
-			return nil, fmt.Errorf("decode transcript line %d: %w", n, err)
-		}
-		bs, err := parseBlocks(e.Message.Content)
-		if err != nil {
-			return nil, fmt.Errorf("parse transcript line %d content: %w", n, err)
-		}
-		rows = append(rows, row{Line: n, E: e, Blocks: bs})
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read transcript: %w", err)
-	}
-	return rows, nil
 }
 
 func parseBlocks(content json.RawMessage) ([]block, error) {

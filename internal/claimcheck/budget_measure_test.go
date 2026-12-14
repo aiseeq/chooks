@@ -182,8 +182,8 @@ func processCPU(t *testing.T) time.Duration {
 }
 
 // slowBuild — сборка входа, которая длится дольше бюджета и не смотрит на ctx
-func slowBuild(delay time.Duration) func(context.Context, string, int, Options) (*Input, error) {
-	return func(context.Context, string, int, Options) (*Input, error) {
+func slowBuild(delay time.Duration) func(context.Context, string, int64, Options) (*Input, error) {
+	return func(context.Context, string, int64, Options) (*Input, error) {
 		time.Sleep(delay)
 		return &Input{Event: "stop", Answer: "ответ"}, nil
 	}

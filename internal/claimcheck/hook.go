@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/aiseeq/chooks/internal/questioncheck"
+	"github.com/aiseeq/chooks/internal/tailscan"
 )
 
 // Хук claim-check: судья по ходу агента ищет утверждения о фактах без
@@ -90,8 +92,9 @@ type Hook struct {
 	SlotPoll time.Duration
 	// Budget — срок судьи вместе с ожиданием места
 	Budget time.Duration
-	// Build overrides input construction when provided.
-	Build func(context.Context, string, int, Options) (*Input, error)
+	// Build — построение входа по смещению записи события; nil —
+	// BuildInputAtOffset (подмена для тестов)
+	Build func(context.Context, string, int64, Options) (*Input, error)
 	// LateMarks — метки времени ответа, которые позже его отправки
 	// (marks.Late); nil — метки не проверяются
 	LateMarks func(text string, sent time.Time) ([]TimeMark, error)
@@ -343,6 +346,9 @@ func (h Hook) Send(ctx context.Context, event SendEvent) Outcome {
 	}
 	defer unlock()
 	turn := fmt.Sprintf("%s:%d", event.TranscriptPath, input.TurnLine)
+	if input.TurnOffset > 0 {
+		turn = fmt.Sprintf("%s:@%d", event.TranscriptPath, input.TurnOffset)
+	}
 	state, err := h.readSendState(statePath, turn)
 	if err != nil {
 		return h.fail(entry, started, FailState, err)
@@ -581,40 +587,28 @@ func (h Hook) waitLine(ctx context.Context, path string, latest bool, find func(
 	deadline := time.Now().Add(wait)
 	cursor := transcriptCursor{}
 	lastLine := 0
-	found := 0
+	var found int64 = -1
 	for {
 		err := scanTranscriptTail(path, &cursor, func(r *row) {
 			if latest && messageText(r.Blocks) != "" {
-				found = 0
+				found = -1
 			}
 			if find(r) {
-				found = r.Line
+				found = r.Offset
 			}
 		})
 		lastLine = cursor.line
 		if err != nil {
 			return nil, err
 		}
-		if found > 0 {
-			build := h.Build
-			if build == nil {
-				build = BuildInput
-			}
-			type result struct {
-				input *Input
-				err   error
-			}
-			done := make(chan result, 1)
-			go func() {
-				input, err := build(ctx, path, found, Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt), NoContext: NoContext(h.Prompt)})
-				done <- result{input, err}
-			}()
-			select {
-			case got := <-done:
-				return got.input, got.err
-			case <-ctx.Done():
-				return nil, fmt.Errorf("build claim-check input: %w", ctx.Err())
-			}
+		if found < 0 && cursor.initial && !cursor.whole && cursor.window < tailscan.Max {
+			// Событие дальше окна хвоста (после него записано много или
+			// сама запись длинная): то же место с окном вдвое больше
+			cursor = transcriptCursor{window: cursor.window * 2}
+			continue
+		}
+		if found >= 0 {
+			return h.buildAt(ctx, path, found)
 		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("transcript %s has no matching event yet (last candidate line %d)", path, lastLine)
@@ -627,10 +621,42 @@ func (h Hook) waitLine(ctx context.Context, path string, latest bool, find func(
 	}
 }
 
+// buildAt строит вход судьи на записи по смещению offset; отмена ctx
+// возвращает сразу, не дожидаясь разбора транскрипта
+func (h Hook) buildAt(ctx context.Context, path string, offset int64) (*Input, error) {
+	build := h.Build
+	if build == nil {
+		build = BuildInputAtOffset
+	}
+	type result struct {
+		input *Input
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		input, err := build(ctx, path, offset, Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt), NoContext: NoContext(h.Prompt)})
+		done <- result{input, err}
+	}()
+	select {
+	case got := <-done:
+		return got.input, got.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("build claim-check input: %w", ctx.Err())
+	}
+}
+
 type transcriptCursor struct {
 	offset int64
 	line   int
+	// window — окно первого прохода с конца файла; 0 — initialTailWindow
+	window int64
+	// initial — последний проход был первым (по окну хвоста), whole — окно
+	// дошло до начала файла
+	initial, whole bool
 }
+
+// initialTailWindow — первое окно поиска события с конца транскрипта
+const initialTailWindow = 1 << 20
 
 // scanTranscriptTail consumes only complete JSONL records appended since the
 // prior pass. The offset stays at the start of an incomplete trailing record.
@@ -640,23 +666,31 @@ func scanTranscriptTail(path string, cursor *transcriptCursor, fn func(*row)) er
 		return fmt.Errorf("open transcript: %w", err)
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("stat transcript: %w", err)
+	}
+	if cursor.offset > 0 {
+		return scanTranscriptAppends(f, info.Size(), cursor, fn)
+	}
+	return scanInitialTranscriptTail(f, info.Size(), cursor, fn)
+}
+
+func scanTranscriptAppends(f *os.File, size int64, cursor *transcriptCursor, fn func(*row)) error {
+	cursor.initial = false
 	if _, err := f.Seek(cursor.offset, 0); err != nil {
 		return fmt.Errorf("seek transcript: %w", err)
 	}
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 32*1024*1024)
-	info, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("stat transcript: %w", err)
-	}
 	var consumed int64
 	for scanner.Scan() {
 		data := scanner.Bytes()
-		lineBytes := int64(len(data)) + 1
-		if cursor.offset+consumed+lineBytes > info.Size() {
+		if cursor.offset+consumed+int64(len(data))+1 > size {
 			break
 		}
-		consumed += lineBytes
+		lineOffset := cursor.offset + consumed
+		consumed += int64(len(data)) + 1
 		cursor.line++
 		if !bytes.Contains(data, []byte(`"assistant"`)) {
 			continue
@@ -667,13 +701,63 @@ func scanTranscriptTail(path string, cursor *transcriptCursor, fn func(*row)) er
 		}
 		blocks, err := parseBlocks(e.Message.Content)
 		if err == nil {
-			fn(&row{Line: cursor.line, E: e, Blocks: blocks})
+			fn(&row{Line: cursor.line, Offset: lineOffset, E: e, Blocks: blocks})
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read transcript: %w", err)
 	}
 	cursor.offset += consumed
+	return nil
+}
+
+func scanInitialTranscriptTail(f *os.File, size int64, cursor *transcriptCursor, fn func(*row)) error {
+	if cursor.window == 0 {
+		cursor.window = initialTailWindow
+	}
+	window := min(size, cursor.window)
+	start := size - window
+	cursor.initial, cursor.whole = true, start == 0
+	buf := make([]byte, window)
+	if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
+		return fmt.Errorf("read transcript tail: %w", err)
+	}
+	if start > 0 {
+		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
+			start += int64(i + 1)
+			buf = buf[i+1:]
+		} else {
+			buf = nil
+			start = size
+		}
+	}
+	for len(buf) > 0 {
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			break
+		}
+		data := buf[:i]
+		lineOffset := start
+		cursor.line++
+		if !bytes.Contains(data, []byte(`"assistant"`)) {
+			buf = buf[i+1:]
+			start += int64(i + 1)
+			continue
+		}
+		var e event
+		if json.Unmarshal(data, &e) != nil || e.Type != "assistant" {
+			buf = buf[i+1:]
+			start += int64(i + 1)
+			continue
+		}
+		blocks, err := parseBlocks(e.Message.Content)
+		if err == nil {
+			fn(&row{Line: cursor.line, Offset: lineOffset, E: e, Blocks: blocks})
+		}
+		buf = buf[i+1:]
+		start += int64(i + 1)
+	}
+	cursor.offset = start
 	return nil
 }
 

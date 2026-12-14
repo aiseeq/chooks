@@ -603,7 +603,7 @@ func (h Hook) waitLine(ctx context.Context, path string, latest bool, find func(
 		if err != nil {
 			return nil, err
 		}
-		if found < 0 && cursor.initial && cursor.head > 0 && cursor.window < tailscan.Max && !(latest && textSeen) {
+		if found < 0 && cursor.canExpand(latest && textSeen) {
 			// Событие дальше окна хвоста (после него записано много или
 			// сама запись длинная): окно вдвое больше, дочитывается только
 			// более ранняя часть. При latest ответ с текстом в окне уже
@@ -664,6 +664,13 @@ type transcriptCursor struct {
 	// расширению); expand — следующий проход дочитывает окно до вдвое
 	// большего перед head
 	initial, expand bool
+}
+
+// canExpand — первый проход можно расширить к началу файла: он ещё не дошёл
+// до начала и до tailscan.Max, а superseded (ответ с текстом в окне при поиске
+// последнего ответа) не перекрывает всё раннее
+func (c *transcriptCursor) canExpand(superseded bool) bool {
+	return c.initial && c.head > 0 && c.window < tailscan.Max && !superseded
 }
 
 // initialTailWindow — первое окно поиска события с конца транскрипта

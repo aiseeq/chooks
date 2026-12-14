@@ -303,25 +303,10 @@ func readTailRows(ctx context.Context, path string, targetOffset int64, options 
 	if err != nil {
 		return nil, row{}, fmt.Errorf("stat transcript: %w", err)
 	}
-	if targetOffset < 0 || targetOffset >= info.Size() {
-		return nil, row{}, fmt.Errorf("no event at offset %d", targetOffset)
-	}
-	targetReader := bufio.NewReader(io.NewSectionReader(f, targetOffset, info.Size()-targetOffset))
-	targetRecord, readErr := targetReader.ReadBytes('\n')
-	if len(targetRecord) == 0 {
-		return nil, row{}, fmt.Errorf("no event at offset %d", targetOffset)
-	}
-	if readErr != nil && readErr != io.EOF {
-		return nil, row{}, fmt.Errorf("read transcript target: %w", readErr)
-	}
-	targetRows, err := parseTailRows(ctx, targetRecord, targetOffset)
+	rows, err := readTargetRow(ctx, f, info.Size(), targetOffset)
 	if err != nil {
 		return nil, row{}, err
 	}
-	if len(targetRows) == 0 {
-		return nil, row{}, fmt.Errorf("no event at offset %d", targetOffset)
-	}
-	rows := targetRows
 	left := targetOffset
 	partial := []byte(nil)
 	window := int64(1 << 20)
@@ -348,69 +333,121 @@ func readTailRows(ctx context.Context, path string, targetOffset int64, options 
 			return nil, row{}, err
 		}
 		answerWindowStart := answerTurnWindowStart(rows, target.Line)
-		if !readWholePrefix && !options.Unbounded && tailWindowComplete(rows, target.Line, turnStartIndex, answerWindowStart, start == 0) {
-			if options.CallsOnly || options.NoContext || !tailHasVisibleOrphanResult(ctx, rows, target.Line, turnStartIndex, answerWindowStart) || orphanResultExpansionUsed {
-				return rows, target, nil
-			}
-			// A single extra MiB reaches a call just beyond the loaded suffix;
-			// don't chase unrelated or missing IDs through the whole transcript.
-			orphanResultExpansionUsed = true
-			window = min(window+(1<<20), targetOffset)
+		if readWholePrefix || options.Unbounded || !tailWindowComplete(rows, target.Line, turnStartIndex, answerWindowStart, false) {
+			window = min(window*2, targetOffset)
 			continue
 		}
-		window = min(window*2, targetOffset)
+		orphan, err := needsOrphanCall(ctx, rows, target.Line, turnStartIndex, answerWindowStart, options, orphanResultExpansionUsed)
+		if err != nil {
+			return nil, row{}, err
+		}
+		if !orphan {
+			return rows, target, nil
+		}
+		// A single extra MiB reaches a call just beyond the loaded suffix;
+		// don't chase unrelated or missing IDs through the whole transcript.
+		orphanResultExpansionUsed = true
+		window = min(window+(1<<20), targetOffset)
 	}
+}
+
+// readTargetRow читает и разбирает запись события по смещению targetOffset
+func readTargetRow(ctx context.Context, f *os.File, size, targetOffset int64) ([]row, error) {
+	if targetOffset < 0 || targetOffset >= size {
+		return nil, fmt.Errorf("no event at offset %d", targetOffset)
+	}
+	targetReader := bufio.NewReader(io.NewSectionReader(f, targetOffset, size-targetOffset))
+	targetRecord, readErr := targetReader.ReadBytes('\n')
+	if len(targetRecord) == 0 {
+		return nil, fmt.Errorf("no event at offset %d", targetOffset)
+	}
+	if readErr != nil && readErr != io.EOF {
+		return nil, fmt.Errorf("read transcript target: %w", readErr)
+	}
+	rows, err := parseTailRows(ctx, targetRecord, targetOffset)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("no event at offset %d", targetOffset)
+	}
+	return rows, nil
+}
+
+// needsOrphanCall — окну хвоста нужно одно расширение ради вызова результата,
+// видимого судье (tailHasVisibleOrphanResult); used — расширение уже было
+func needsOrphanCall(ctx context.Context, rows []row, line, turnStartIndex, answerStart int, options Options, used bool) (bool, error) {
+	if used || options.CallsOnly || options.NoContext {
+		return false, nil
+	}
+	return tailHasVisibleOrphanResult(ctx, rows, line, turnStartIndex, answerStart)
 }
 
 // tailHasVisibleOrphanResult checks only answer-relevant tool results in the
 // prior-context window. Such a result can change MatchingTools or RecentTools
 // when its call is just before the loaded suffix; unrelated orphan results
 // elsewhere must not force a scan to the start of a large transcript.
-func tailHasVisibleOrphanResult(ctx context.Context, rows []row, line, turnStartIndex, answerStart int) bool {
+func tailHasVisibleOrphanResult(ctx context.Context, rows []row, line, turnStartIndex, answerStart int) (bool, error) {
 	if turnStartIndex <= 0 {
-		return false
+		return false, nil
 	}
 	start := contextWindowStart(rows, turnStartIndex)
 	if start < 0 || start >= turnStartIndex {
-		return false
+		return false, nil
 	}
 	_, answer, _, err := decision(rows, line, answerStart)
-	if err != nil || answer == "" {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if answer == "" {
+		return false, nil
 	}
 	matcher := newWordMatcher(answerWords(answer))
-	calls := make(map[string]struct{})
-	for i := 0; i < turnStartIndex; i++ {
-		if rows[i].E.Type != "assistant" {
-			continue
-		}
-		for j := range rows[i].Blocks {
-			b := &rows[i].Blocks[j]
-			if b.Type == "tool_use" && b.ID != "" {
-				calls[b.ID] = struct{}{}
-			}
-		}
-	}
+	calls := toolCallIDs(rows[:turnStartIndex])
 	// MatchingTools can show an answer-relevant result from this context window;
 	// appendContext can label it only if its call is present anywhere before the
 	// turn. Expand when that call is outside the suffix.
 	for i := start; i < line && i < len(rows); i++ {
 		for j := range rows[i].Blocks {
-			b := &rows[i].Blocks[j]
-			if b.Type == "tool_result" && b.ToolUseID != "" {
-				if _, ok := calls[b.ToolUseID]; !ok {
-					text, err := plain(b.Content)
-					if err == nil {
-						matched, err := matcher.containsAny(ctx, text)
-						if err == nil && matched {
-							return true
-						}
-					}
-				}
+			matched, err := orphanResultMatches(ctx, &rows[i].Blocks[j], calls, matcher)
+			if err != nil || matched {
+				return matched, err
 			}
 		}
 	}
-	return false
+	return false, nil
+}
+
+// toolCallIDs — id вызовов инструментов в ответах агента rows
+func toolCallIDs(rows []row) map[string]struct{} {
+	calls := make(map[string]struct{})
+	for i := range rows {
+		if rows[i].E.Type != "assistant" {
+			continue
+		}
+		for j := range rows[i].Blocks {
+			if b := &rows[i].Blocks[j]; b.Type == "tool_use" && b.ID != "" {
+				calls[b.ID] = struct{}{}
+			}
+		}
+	}
+	return calls
+}
+
+// orphanResultMatches — b результат вызова, которого нет в calls, и в его
+// тексте есть слова ответа
+func orphanResultMatches(ctx context.Context, b *block, calls map[string]struct{}, matcher *wordMatcher) (bool, error) {
+	if b.Type != "tool_result" || b.ToolUseID == "" {
+		return false, nil
+	}
+	if _, ok := calls[b.ToolUseID]; ok {
+		return false, nil
+	}
+	text, err := plain(b.Content)
+	if err != nil {
+		return false, err
+	}
+	return matcher.containsAny(ctx, text)
 }
 
 func tailWindowComplete(rows []row, line, turnStartIndex, answerWindowStart int, atFileStart bool) bool {

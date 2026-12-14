@@ -71,7 +71,7 @@ func TestWaitLineSkipsOversizedAppendedLine(t *testing.T) {
 // заново
 func TestScanAppendsSkipsUnchangedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "r6.jsonl")
-	r6Append(t, path, r4Prompt, r6Pad(4<<20)[:4<<20-10])
+	r6Append(t, path, r4Prompt, r6Pad(4 << 20)[:4<<20-10])
 	cursor := transcriptCursor{}
 	if err := scanTranscriptTail(path, &cursor, func(*row) {}); err != nil {
 		t.Fatal(err)

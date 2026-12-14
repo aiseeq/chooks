@@ -380,14 +380,14 @@ func needsOrphanCall(ctx context.Context, rows []row, line, turnStartIndex, answ
 	if used || options.CallsOnly || options.NoContext {
 		return false, nil
 	}
-	return tailHasVisibleOrphanResult(ctx, rows, line, turnStartIndex, answerStart)
+	return tailHasVisibleOrphanResult(ctx, rows, line, turnStartIndex, answerStart, options.LastMessage)
 }
 
 // tailHasVisibleOrphanResult checks only answer-relevant tool results in the
 // prior-context window. Such a result can change MatchingTools or RecentTools
 // when its call is just before the loaded suffix; unrelated orphan results
 // elsewhere must not force a scan to the start of a large transcript.
-func tailHasVisibleOrphanResult(ctx context.Context, rows []row, line, turnStartIndex, answerStart int) (bool, error) {
+func tailHasVisibleOrphanResult(ctx context.Context, rows []row, line, turnStartIndex, answerStart int, lastMessage bool) (bool, error) {
 	if turnStartIndex <= 0 {
 		return false, nil
 	}
@@ -395,9 +395,14 @@ func tailHasVisibleOrphanResult(ctx context.Context, rows []row, line, turnStart
 	if start < 0 || start >= turnStartIndex {
 		return false, nil
 	}
-	_, answer, _, err := decision(rows, line, answerStart)
+	kind, answer, target, err := decision(rows, line, answerStart)
 	if err != nil {
 		return false, err
+	}
+	if lastMessage && kind == "stop" {
+		// слова те же, что у buildInputFromRows: с LastMessage — только
+		// последнее сообщение ответа
+		answer = messageText(target.Blocks)
 	}
 	if answer == "" {
 		return false, nil

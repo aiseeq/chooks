@@ -658,8 +658,13 @@ type transcriptCursor struct {
 	// window — окно первого прохода с конца файла; 0 — initialTailWindow
 	window int64
 	// head — смещение первой целой строки, прочитанной первым проходом
-	// (окном хвоста и его расширениями)
-	head int64
+	// (окном хвоста и его расширениями); tailEnd — размер файла при первом
+	// проходе: окно window отсчитывается от него
+	head, tailEnd int64
+	// lineStartUnknown — в окне первого прохода не нашлось перевода строки:
+	// offset стоит не на начале недописанной строки, её начало ищет
+	// расширение окна
+	lineStartUnknown bool
 	// initial — последний проход был первым (по окну хвоста или его
 	// расширению); expand — следующий проход дочитывает окно до вдвое
 	// большего перед head
@@ -743,8 +748,10 @@ func scanInitialTranscriptTail(f *os.File, size int64, cursor *transcriptCursor,
 	if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
 		return fmt.Errorf("read transcript tail: %w", err)
 	}
-	buf, start = dropPartialFirstLine(buf, start, size)
+	cursor.tailEnd = size
+	buf, start, found := dropPartialFirstLine(buf, start, size)
 	cursor.head = start
+	cursor.lineStartUnknown = !found
 	cursor.offset = scanTailLines(buf, start, cursor, fn)
 	return nil
 }
@@ -754,30 +761,37 @@ func scanInitialTranscriptTail(f *os.File, size int64, cursor *transcriptCursor,
 // меняется
 func scanTranscriptPrefix(f *os.File, cursor *transcriptCursor, fn func(*row)) error {
 	cursor.expand = false
-	end := cursor.head
-	start := max(end-cursor.window, 0)
 	cursor.window *= 2
+	end := cursor.head
+	// окно отсчитывается от конца файла при первом проходе, а не от head:
+	// отброшенная неполная строка на краю каждого куска не съедает окно
+	start := min(max(cursor.tailEnd-cursor.window, 0), end)
 	buf := make([]byte, end-start)
 	if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
 		return fmt.Errorf("read transcript tail: %w", err)
 	}
-	buf, start = dropPartialFirstLine(buf, start, end)
+	buf, start, found := dropPartialFirstLine(buf, start, end)
 	cursor.head = start
-	scanTailLines(buf, start, cursor, fn)
+	next := scanTailLines(buf, start, cursor, fn)
+	if cursor.lineStartUnknown && found {
+		// нашлось начало недописанной строки: дописывание читается с него
+		cursor.offset, cursor.lineStartUnknown = next, false
+	}
 	return nil
 }
 
 // dropPartialFirstLine отбрасывает начало buf до первой целой строки, если
-// buf прочитан не с начала файла; end — смещение конца buf
-func dropPartialFirstLine(buf []byte, start, end int64) ([]byte, int64) {
+// buf прочитан не с начала файла; end — смещение конца buf. found — начало
+// строки нашлось (начало файла или перевод строки в buf)
+func dropPartialFirstLine(buf []byte, start, end int64) ([]byte, int64, bool) {
 	if start == 0 {
-		return buf, start
+		return buf, start, true
 	}
 	i := bytes.IndexByte(buf, '\n')
 	if i < 0 {
-		return nil, end
+		return nil, end, false
 	}
-	return buf[i+1:], start + int64(i+1)
+	return buf[i+1:], start + int64(i+1), true
 }
 
 // scanTailLines разбирает целые строки buf с ответом агента, начиная со

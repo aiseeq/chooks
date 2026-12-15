@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -33,6 +34,8 @@ type sentCache struct {
 	at       time.Time
 	messages []unsentcheck.SentMessage
 	ok       bool
+	// prewarming — идёт фоновое обновление (prewarm): второе не стартует
+	prewarming atomic.Bool
 }
 
 // fileStamp — mtime и размер файла; exists=false — файла нет
@@ -75,6 +78,35 @@ func (c *sentCache) load(clock func() time.Time, key func() (sentKey, error), fi
 		c.messages = nil
 	}
 	return messages, nil
+}
+
+// prewarm — фоновое обновление кэша, когда ключ сменился: Stop после записи
+// в базу берёт готовый вывод, а не ждёт reddy (тикет
+// time-norm-job-chooks-unsent-check-1214: днём любая запись в reddy.db
+// сбрасывала кэш, и 5,6% Stop ждали reddy 0,6–2 с). Одновременно идёт одно
+// обновление; ключ прежний — без запуска и без копии вывода, которую дал бы
+// load. Ключ снова сверяет load под mutex: Stop, заполнивший кэш раньше,
+// второго запуска не даёт. ran — reddy запускался
+func (c *sentCache) prewarm(clock func() time.Time, key func() (sentKey, error), fill func() ([]unsentcheck.SentMessage, error)) (ran bool, err error) {
+	if !c.prewarming.CompareAndSwap(false, true) {
+		return false, nil
+	}
+	defer c.prewarming.Store(false)
+	k, err := key()
+	if err != nil {
+		return false, err
+	}
+	c.mu.Lock()
+	fresh := c.ok && c.key == k
+	c.mu.Unlock()
+	if fresh {
+		return false, nil
+	}
+	_, err = c.load(clock, key, func() ([]unsentcheck.SentMessage, error) {
+		ran = true
+		return fill()
+	})
+	return ran, err
 }
 
 // reddySentKey — ключ кэша по окружению запроса: база — в

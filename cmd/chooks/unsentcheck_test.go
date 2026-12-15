@@ -114,3 +114,97 @@ func TestReddySentFailureReason(t *testing.T) {
 		t.Fatalf("ошибка = %v", err)
 	}
 }
+
+// resetReddySentCache — пустой общий кэш демона до и после теста
+func resetReddySentCache(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		reddySentCache.mu.Lock()
+		defer reddySentCache.mu.Unlock()
+		reddySentCache.ok, reddySentCache.messages, reddySentCache.key = false, nil, sentKey{}
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+// Прогрев после пакета инструментов: в демоне запускает reddy, когда база
+// сменилась, и Stop берёт готовый вывод; в CLI не запускается
+func TestPrewarmReddySent(t *testing.T) {
+	resetReddySentCache(t)
+	logger, err := core.NewLogger(core.LoggerConfig{Level: "debug"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	runs := filepath.Join(home, "runs")
+	db := filepath.Join(home, ".local", "share", "reddy", "reddy.db")
+	for _, dir := range []string{filepath.Join(home, "bin"), filepath.Dir(db)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(db, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n[ \"$1 $2 $3\" = 'sent --json --offline' ] || exit 2\necho run >> '" + runs + "'\nprintf '%s\\n' '{\"messages\":[]}'\n"
+	if err := os.WriteFile(filepath.Join(home, "bin", "reddy"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	request := hookctx.New(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, []string{"HOME=" + home, "PATH=/nonexistent", "REDDY_SKIP="}, home, 1, 1)
+	count := func() int {
+		data, err := os.ReadFile(runs)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return strings.Count(string(data), "run")
+	}
+	daemon := context.WithValue(context.Background(), daemonCallKey{}, &daemonCall{})
+	prewarm := func(ctx context.Context) {
+		if task := prewarmReddySent(ctx, request, logger); task != nil {
+			task.wait()
+		}
+	}
+
+	prewarm(context.Background())
+	if n := count(); n != 0 {
+		t.Fatalf("CLI: запусков reddy %d, want 0", n)
+	}
+	prewarm(daemon)
+	prewarm(daemon)
+	if n := count(); n != 1 {
+		t.Fatalf("демон, база прежняя: запусков %d, want 1", n)
+	}
+	if _, err := reddySent(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("Stop после прогрева: запусков %d, want 1", n)
+	}
+	if err := os.WriteFile(db, []byte("12"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prewarm(daemon)
+	if _, err := reddySent(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("база сменилась: запусков %d, want 2", n)
+	}
+
+	// Подкоманда post-tool-batch в демоне запускает прогрев после ответа
+	if err := os.WriteFile(db, []byte("123"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	batch := hookctx.New(strings.NewReader(`{"session_id":"s1","cwd":"`+home+`","hook_event_name":"PostToolBatch"}`), &bytes.Buffer{}, &bytes.Buffer{},
+		[]string{"HOME=" + home, "PATH=/nonexistent", "REDDY_SKIP=", "XDG_RUNTIME_DIR=" + home, "XDG_STATE_HOME=" + home}, home, os.Getpid(), os.Getppid())
+	if code := executeHook(daemon, batch, hookPostToolBatch); code != exitAllowed {
+		t.Fatalf("post-tool-batch: код %d", code)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for count() != 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := count(); n != 3 {
+		t.Fatalf("post-tool-batch в демоне: запусков %d, want 3", n)
+	}
+}

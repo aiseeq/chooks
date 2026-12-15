@@ -574,6 +574,7 @@ func dispatchHook(ctx context.Context, hookType string, data []byte, config *cor
 		}
 		timer.stage("skills")
 		remindStaleSkills(ctx, eventPostToolBatch, input, config, logger, timer.deadline(optionalBudget), timer, request)
+		prewarmReddySent(ctx, request, logger)
 		return exitAllowed, nil
 	case hookStop, hookStopFailure, hookNotification:
 		capture := shadowCaptureFrom(ctx)

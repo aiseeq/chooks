@@ -74,6 +74,39 @@ func reddySent(ctx context.Context, request hookctx.Context) ([]unsentcheck.Sent
 		func() ([]unsentcheck.SentMessage, error) { return runReddySent(ctx, request, path) })
 }
 
+// prewarmReddySent — в демоне после пакета инструментов: кэш reddy sent
+// обновляется в фоне, если база сменилась (агент прочёл чат через reddy, и
+// следующий Stop с черновиком сверяет его). Запрос не ждёт: работа идёт
+// после ответа, паника — строкой Error в лог демона (goRequest). В CLI кэш
+// живёт один вызов — обновлять незачем. Срок — тот же reddySentBudget, что
+// у Stop: Stop, пришедший во время обновления, ждёт mutex не дольше него.
+// Горутина обновления — для теста; nil — обновление не начиналось
+func prewarmReddySent(ctx context.Context, request hookctx.Context, logger core.Logger) *requestTask {
+	if _, daemon := ctx.Value(daemonCallKey{}).(*daemonCall); !daemon {
+		return nil
+	}
+	path, err := reddyPath(request)
+	if err != nil {
+		logger.Debug("reddy sent prewarm skipped", "error", err)
+		return nil
+	}
+	background := context.WithoutCancel(ctx)
+	task := goRequest(ctx, func() {
+		started := time.Now()
+		ran, err := reddySentCache.prewarm(time.Now,
+			func() (sentKey, error) { return reddySentKey(request, path) },
+			func() ([]unsentcheck.SentMessage, error) { return runReddySent(background, request, path) })
+		switch {
+		case err != nil:
+			logger.Warn("reddy sent prewarm failed", "error", err)
+		case ran:
+			logger.Info("reddy sent prewarmed", "elapsed_ms", time.Since(started).Milliseconds())
+		}
+	})
+	task.leave()
+	return task
+}
+
 // runReddySent — сам вызов reddy sent из кэша Reddy
 func runReddySent(ctx context.Context, request hookctx.Context, path string) ([]unsentcheck.SentMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, reddySentBudget)

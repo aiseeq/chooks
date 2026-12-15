@@ -280,3 +280,123 @@ func TestReddySentKey(t *testing.T) {
 		t.Error("без базы Reddy ключ снят")
 	}
 }
+
+// Прогрев: ключ сменился — один запуск, Stop с тем же ключом берёт готовое;
+// ключ прежний — без запуска (тикет time-norm-job-chooks-unsent-check-1214)
+func TestSentCachePrewarm(t *testing.T) {
+	var c sentCache
+	var calls atomic.Int32
+	k1 := fixedKey(sentKey{db: fileStamp{size: 1, exists: true}})
+	k2 := fixedKey(sentKey{db: fileStamp{size: 2, exists: true}})
+	for i, step := range []struct {
+		key     func() (sentKey, error)
+		ran     bool
+		calls   int32
+		comment string
+	}{
+		{k1, true, 1, "пустой кэш"},
+		{k1, false, 1, "ключ прежний"},
+		{k2, true, 2, "база сменилась"},
+	} {
+		ran, err := c.prewarm(at(cacheNow), step.key, countingFill(&calls, 3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ran != step.ran || calls.Load() != step.calls {
+			t.Fatalf("шаг %d (%s): ran=%v, запусков %d, want %v, %d", i, step.comment, ran, calls.Load(), step.ran, step.calls)
+		}
+	}
+	got, err := c.load(at(cacheNow.Add(time.Minute)), k2, countingFill(&calls, 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || calls.Load() != 2 {
+		t.Fatalf("Stop после прогрева: сообщений %d, запусков %d, want 3, 2", len(got), calls.Load())
+	}
+}
+
+// Stop опередил прогрев (сценарий 1 противника): Stop заполнил кэш, прогрев
+// с тем же ключом — без второго запуска, и пока Stop читает, и после
+func TestSentCachePrewarmAfterStop(t *testing.T) {
+	var c sentCache
+	var calls atomic.Int32
+	key := fixedKey(sentKey{db: fileStamp{size: 1, exists: true}})
+	release, entered := make(chan struct{}), make(chan struct{})
+	stopDone := make(chan error, 1)
+	go func() {
+		_, err := c.load(at(cacheNow), key, func() ([]unsentcheck.SentMessage, error) {
+			close(entered)
+			<-release
+			return countingFill(&calls, 1)()
+		})
+		stopDone <- err
+	}()
+	<-entered
+	prewarmDone := make(chan bool, 1)
+	go func() {
+		ran, err := c.prewarm(at(cacheNow), key, countingFill(&calls, 1))
+		if err != nil {
+			t.Error(err)
+		}
+		prewarmDone <- ran
+	}()
+	close(release)
+	if err := <-stopDone; err != nil {
+		t.Fatal(err)
+	}
+	if ran := <-prewarmDone; ran || calls.Load() != 1 {
+		t.Fatalf("прогрев во время Stop: ran=%v, запусков %d, want false, 1", ran, calls.Load())
+	}
+}
+
+// Второй прогрев во время первого не стартует и не ждёт его
+func TestSentCachePrewarmSingle(t *testing.T) {
+	var c sentCache
+	var calls atomic.Int32
+	key := fixedKey(sentKey{db: fileStamp{size: 1, exists: true}})
+	release, entered := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		_, err := c.prewarm(at(cacheNow), key, func() ([]unsentcheck.SentMessage, error) {
+			close(entered)
+			<-release
+			return countingFill(&calls, 1)()
+		})
+		first <- err
+	}()
+	<-entered
+	second := make(chan error, 1)
+	go func() {
+		ran, err := c.prewarm(at(cacheNow), fixedKey(sentKey{db: fileStamp{size: 2, exists: true}}), countingFill(&calls, 1))
+		if err == nil && ran {
+			err = errors.New("второй прогрев запустил reddy")
+		}
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("второй прогрев ждёт первый")
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("запусков %d, want 1", calls.Load())
+	}
+}
+
+// Ключ не снять — прогрев без запуска, с ошибкой для лога
+func TestSentCachePrewarmKeyError(t *testing.T) {
+	var c sentCache
+	var calls atomic.Int32
+	ran, err := c.prewarm(at(cacheNow), func() (sentKey, error) { return sentKey{}, errors.New("нет базы Reddy") }, countingFill(&calls, 1))
+	if err == nil || ran || calls.Load() != 0 {
+		t.Fatalf("ran=%v err=%v запусков %d", ran, err, calls.Load())
+	}
+}

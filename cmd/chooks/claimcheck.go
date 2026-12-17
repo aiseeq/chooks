@@ -241,12 +241,9 @@ func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger 
 	}
 }
 
-// runClaimSend судит письмо SendMessage; не письмо или пустой текст — без
-// судьи
+// runClaimSend проверяет письмо SendMessage: метки времени — при любом
+// промпте, судья — до v6; не письмо или пустой текст — без проверки
 func runClaimSend(ctx context.Context, input *core.ToolInput, config *core.Config, logger core.Logger) claimcheck.Outcome {
-	if claimcheck.FinalOnly(config.Tools[claimCheckTool].Prompt) {
-		return claimcheck.Outcome{Result: claimcheck.OutcomeSkip}
-	}
 	var call struct {
 		Message string `json:"message"`
 	}

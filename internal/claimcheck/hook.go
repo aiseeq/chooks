@@ -302,25 +302,63 @@ func (h Hook) lateMarks(text string, sent time.Time) []TimeMark {
 
 // lateReason — текст возврата по меткам позже отправки ответа
 func lateReason(late []TimeMark, sent time.Time) string {
+	return fmt.Sprintf("Время в ответе позже его отправки в %s: %s. Если это время проверки, выполни date, перепроверь факт и поставь время из вывода. Если это время будущего события (срок, таймер), ответь одной строкой, что это за время, и итог не повторяй.",
+		sent.Format("15:04:05"), quoteLate(late))
+}
+
+// lateSendReason — текст отказа письму по меткам позже его отправки
+func lateSendReason(late []TimeMark, sent time.Time) string {
+	return fmt.Sprintf("Время в письме позже его отправки в %s: %s. Если это время проверки, выполни date, перепроверь факт и поставь время из вывода. Если это время будущего события (срок, таймер), отправь то же письмо без изменений: повтор пройдёт без этой проверки.",
+		sent.Format("15:04:05"), quoteLate(late))
+}
+
+func quoteLate(late []TimeMark) string {
 	quoted := make([]string, len(late))
 	for i, m := range late {
 		quoted[i] = fmt.Sprintf("«%s» (на %s позже)", m.Text, time.Duration(m.AheadS)*time.Second)
 	}
-	return fmt.Sprintf("Время в ответе позже его отправки в %s: %s. Если это время проверки, выполни date, перепроверь факт и поставь время из вывода. Если это время будущего события (срок, таймер), ответь одной строкой, что это за время, и итог не повторяй.",
-		sent.Format("15:04:05"), strings.Join(quoted, ", "))
+	return strings.Join(quoted, ", ")
+}
+
+// sendMarks — отказ письму с метками позже отправки, без судьи и при любом
+// промпте: с v6 судья письма не смотрит, и метки «на 11:12» в письме,
+// отправленном в 11:05, проходили (тикет send-marks-ahead-1217). Тот же текст
+// после отказа проходит: метка бывает временем события. Пустой Result — меток
+// нет или повтор, письмо идёт дальше
+func (h Hook) sendMarks(entry Entry, text string, started time.Time) Outcome {
+	late := h.lateMarks(text, started)
+	if len(late) == 0 {
+		return Outcome{}
+	}
+	entry.TimeMarks = late
+	repeat, err := h.markSendDenied(entry.SessionID, entry.Key)
+	if err != nil {
+		return h.fail(entry, started, FailState, fmt.Errorf("time marks deny not stored, letter let through: %w", err))
+	}
+	if repeat {
+		entry.Outcome = OutcomeRetrySame
+		h.finish(entry, started)
+		return Outcome{}
+	}
+	entry.Outcome = OutcomeDeny
+	h.finish(entry, started)
+	return Outcome{Block: true, Reason: lateSendReason(late, started), Result: OutcomeDeny}
 }
 
 // Send судит письмо другой сессии. Тот же текст после отказа проходит
 // (retry_same); изменённый судится заново, но отказов за ход сессии не больше
 // sendDenialLimit — дальше пропуск (retry_limit)
 func (h Hook) Send(ctx context.Context, event SendEvent) Outcome {
-	if FinalOnly(h.Prompt) {
-		return Outcome{Result: OutcomeSkip}
-	}
 	started := h.now()
 	entry := Entry{Time: started.Format(time.RFC3339), Session: event.Name, SessionID: event.SessionID,
 		Transcript: event.TranscriptPath, Event: EventSend, Key: textKey(event.Text)}
 	if strings.TrimSpace(event.Text) == "" {
+		return Outcome{Result: OutcomeSkip}
+	}
+	if outcome := h.sendMarks(entry, event.Text, started); outcome.Result != "" {
+		return outcome
+	}
+	if FinalOnly(h.Prompt) {
 		return Outcome{Result: OutcomeSkip}
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.Budget)

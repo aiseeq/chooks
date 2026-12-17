@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -106,6 +107,40 @@ type sendState struct {
 	Turn    string   `json:"turn"`
 	Denials int      `json:"denials"`
 	Keys    []string `json:"keys"`
+}
+
+// sendMarksState — ключи писем, которым отказано по меткам времени: их повтор
+// проходит
+type sendMarksState struct {
+	Keys []string `json:"keys"`
+}
+
+// sendMarksKeep — сколько последних ключей отказов по меткам помнить
+const sendMarksKeep = 32
+
+// markSendDenied записывает отказ письму key по меткам; repeat — этому тексту
+// уже отказывали, запись не меняется
+func (h Hook) markSendDenied(session, key string) (repeat bool, err error) {
+	path, err := h.sendStatePath(session)
+	if err != nil {
+		return false, err
+	}
+	path = strings.TrimSuffix(path, ".json") + ".marks.json"
+	err = withFileLock(path+".lock", func() error {
+		var state sendMarksState
+		if err := readJSON(path, &state); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if repeat = slices.Contains(state.Keys, key); repeat {
+			return nil
+		}
+		state.Keys = append(state.Keys, key)
+		if len(state.Keys) > sendMarksKeep {
+			state.Keys = state.Keys[len(state.Keys)-sendMarksKeep:]
+		}
+		return writeJSON(path, state)
+	})
+	return repeat, err
 }
 
 // sendDenialLimit — сколько отказов письмам claim-check даёт за ход сессии:

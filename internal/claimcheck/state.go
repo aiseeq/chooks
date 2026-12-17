@@ -1,8 +1,6 @@
 package claimcheck
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,73 +16,13 @@ import (
 )
 
 // Состояние хука в каталоге состояния chooks (~/.local/state/chooks):
-// журнал claim-check.jsonl и каталог claim-check/ с метками учёток codex,
-// счётчиком сбоев судьи и отказами писем по сессиям
+// журнал claim-check.jsonl и каталог claim-check/ со счётчиком сбоев судьи и
+// отказами писем по сессиям
 
-// accountRetry — срок метки учётки, которой отказано по кредитам: через час
-// вызов снова пробует её первой (как accountRetry у worker)
-const accountRetry = time.Hour
-
-// accountOutRe — отказ по кредитам учётки; rateRe — темп запросов: он учётку
-// не метит (worker codexaccounts.go, противник замысла worker, сценарий 5)
-var (
-	accountOutRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)out of credits|usage limit|quota`) })
-	rateRe       = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)rate limit|\b429\b|too many requests`) })
-)
-
-// AccountOut — отказ судьи msg значит, что у учётки кончились кредиты
-func AccountOut(msg string) bool {
-	return accountOutRe().MatchString(msg) && !rateRe().MatchString(msg)
-}
-
-// accountMark — учётка без кредитов до Until
-type accountMark struct {
-	Until time.Time `json:"until"`
-	Why   string    `json:"why"`
-	At    time.Time `json:"at"`
-}
+// rateRe — отказ по темпу запросов: класс сбоя limit в журнале
+var rateRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)rate limit|\b429\b|too many requests`) })
 
 func (h Hook) stateDir() string { return filepath.Join(h.StateDir, "claim-check") }
-
-// accountMarkPath — файл метки учётки: имя каталога и хэш полного пути,
-// чтобы ~/.codex и /other/.codex не делили метку
-func (h Hook) accountMarkPath(home string) string {
-	sum := sha256.Sum256([]byte(home))
-	name := strings.TrimPrefix(filepath.Base(home), ".")
-	return filepath.Join(h.stateDir(), "accounts", name+"-"+hex.EncodeToString(sum[:4])+".json")
-}
-
-// accountOutUntil — учётка помечена без кредитов на now: до какого времени
-func (h Hook) accountOutUntil(home string, now time.Time) (time.Time, bool, error) {
-	var mark accountMark
-	err := readJSON(h.accountMarkPath(home), &mark)
-	if errors.Is(err, fs.ErrNotExist) {
-		return time.Time{}, false, nil
-	}
-	if err != nil {
-		return time.Time{}, false, err
-	}
-	return mark.Until, mark.Until.After(now), nil
-}
-
-// workerOutUntil — метка worker у учётки на now. Нет файла или он не
-// разбирается — метки нет: это пропуск метки, а не отказ учётке
-func (h Hook) workerOutUntil(home string, now time.Time) (time.Time, bool) {
-	path := h.WorkerMarks[home]
-	if path == "" {
-		return time.Time{}, false
-	}
-	var mark accountMark
-	if readJSON(path, &mark) != nil {
-		return time.Time{}, false
-	}
-	return mark.Until, mark.Until.After(now)
-}
-
-func (h Hook) markAccountOut(home, why string, now time.Time) error {
-	mark := accountMark{Until: now.Add(accountRetry), Why: excerpt(why, 300), At: now}
-	return writeJSON(h.accountMarkPath(home), mark)
-}
 
 // Сбои судьи подряд: на notifyAfter-м подряд — уведомление на рабочий стол,
 // не чаще раза в notifyEvery (противник замысла, сценарий 6)

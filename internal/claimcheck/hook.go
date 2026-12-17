@@ -74,16 +74,12 @@ type Asker interface {
 type Hook struct {
 	Judge  Asker
 	Prompt string
-	// Accounts — каталоги учёток codex по порядку: учётка без кредитов
-	// метится на час, вызов идёт на следующую. Пусто — один вызов без учётки
-	Accounts []string
+	// Picker — выбор учётки codex на каждый вызов судьи (worker account
+	// pick); nil — один вызов без учётки
+	Picker Picker
 	// StateDir — каталог состояния chooks: журнал claim-check.jsonl и
-	// claim-check/ (метки учёток, счётчик сбоев, отказы писем)
+	// claim-check/ (счётчик сбоев, отказы писем)
 	StateDir string
-	// WorkerMarks — файл метки worker по каталогу учётки
-	// (~/.local/state/worker/accounts/<имя>.json): учётка с until в будущем
-	// пропускается, как по своей метке. Файлы worker хук только читает
-	WorkerMarks map[string]string
 	// SlotDir — места судей на машине ($XDG_RUNTIME_DIR/chooks/claimcheck)
 	SlotDir string
 	// Slots — сколько судей одновременно; 0 — DefaultSlots
@@ -479,43 +475,38 @@ func (h Hook) askInSlot(ctx context.Context, body string, release func()) (strin
 	return h.ask(ctx, body)
 }
 
-// ask проходит учётки по порядку: отказ по кредитам метит учётку на час и
-// отдаёт вызов следующей в том же бюджете
+// ask берёт учётку у Picker. Отказ модели (TurnFailed) уходит ему полным
+// текстом: он решает, метить ли учётку, и выбирает замену; вызов идёт на
+// замену в том же бюджете, пока она не повторится
 func (h Hook) ask(ctx context.Context, body string) (string, questioncheck.Usage, string, error) {
-	if len(h.Accounts) == 0 {
+	if h.Picker == nil {
 		answer, usage, err := h.Judge.Ask(ctx, "", body)
 		return answer, usage, "", err
 	}
-	var total questioncheck.Usage
-	var out []string
-	for _, account := range h.Accounts {
-		now := h.now()
-		until, marked, err := h.accountOutUntil(account, now)
-		if err != nil {
-			h.warn("claim check account mark unreadable, account tried", "account", account, "error", err)
-		}
-		if !marked {
-			until, marked = h.workerOutUntil(account, now)
-		}
-		if marked {
-			out = append(out, fmt.Sprintf("%s до %s", account, until.Format(time.RFC3339)))
-			continue
-		}
-		answer, usage, err := h.Judge.Ask(ctx, account, body)
-		total = total.Add(usage)
-		if err != nil && ctx.Err() == nil && AccountOut(err.Error()) {
-			if markErr := h.markAccountOut(account, err.Error(), h.now()); markErr != nil {
-				h.warn("claim check account mark not stored", "account", account, "error", markErr)
-			}
-			out = append(out, account+": "+excerpt(err.Error(), 200))
-			continue
-		}
-		return answer, total, account, err
+	account, err := h.Picker.Pick(ctx)
+	if err != nil {
+		return "", questioncheck.Usage{}, "", err
 	}
-	return "", total, "", fmt.Errorf("%w: %s", errAccountsOut, strings.Join(out, "; "))
+	var total questioncheck.Usage
+	tried := []string{account.Name}
+	for {
+		answer, usage, err := h.Judge.Ask(ctx, account.Home, body)
+		total = total.Add(usage)
+		var refused *questioncheck.TurnFailed
+		if err == nil || ctx.Err() != nil || !errors.As(err, &refused) {
+			return answer, total, account.Home, err
+		}
+		next, outErr := h.Picker.Out(ctx, account.Name, refused.Message)
+		if outErr != nil {
+			return "", total, account.Home, errors.Join(err, outErr)
+		}
+		if slices.Contains(tried, next.Name) {
+			return "", total, account.Home, err
+		}
+		tried = append(tried, next.Name)
+		account = next
+	}
 }
-
-var errAccountsOut = errors.New("all codex accounts out of credits")
 
 var authRe = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)\b401\b|unauthori[sz]ed|not logged in|log ?in again|authentication|refresh token|codex login`)
@@ -527,7 +518,7 @@ func failReason(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return FailTimeout
-	case errors.Is(err, errAccountsOut), AccountOut(msg), rateRe().MatchString(msg):
+	case errors.Is(err, ErrNoAccount), rateRe().MatchString(msg):
 		return FailLimit
 	case errors.Is(err, exec.ErrNotFound):
 		return FailNoCodex

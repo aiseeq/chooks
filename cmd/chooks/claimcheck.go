@@ -115,39 +115,31 @@ func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, 
 	slotDir := filepath.Join(request.RuntimeDir(), "claimcheck")
 	deps := claimDepsOf(ctx)
 	prompt := config.Tools[claimCheckTool].Prompt
-	accounts, err := claimAccounts(config, request)
-	if err != nil {
-		return claimcheck.Hook{}, err
-	}
+	var picker claimcheck.Picker = workerPicker{For: budget}
 	judge := deps.judge
 	if judge == nil {
 		judge, err = newClaimJudge(request, slotDir, prompt)
 		if err != nil {
-			// учётки тут ни при чём: их метки «нет кредитов» не ставятся
-			judge, accounts = brokenJudge{err}, nil
+			// судья не собрался: учётка ему не нужна, worker не зовётся
+			judge, picker = brokenJudge{err}, nil
 		}
-	}
-	workerMarks, err := workerAccountMarks(request)
-	if err != nil {
-		return claimcheck.Hook{}, err
 	}
 	notify := deps.notify
 	if notify == nil {
 		notify = func(title, message string) error { return claimAlert(request, title, message) }
 	}
 	return claimcheck.Hook{
-		Judge:       judge,
-		Prompt:      prompt,
-		Accounts:    accounts,
-		WorkerMarks: workerMarks,
-		StateDir:    stateDir,
-		SlotDir:     slotDir,
-		Slots:       deps.slots,
-		Budget:      budget,
-		LateMarks:   marks.Late,
-		Now:         func() time.Time { return time.Now().In(request.Location()) },
-		Warn:        logger.Warn,
-		Notify:      notify,
+		Judge:     judge,
+		Prompt:    prompt,
+		Picker:    picker,
+		StateDir:  stateDir,
+		SlotDir:   slotDir,
+		Slots:     deps.slots,
+		Budget:    budget,
+		LateMarks: marks.Late,
+		Now:       func() time.Time { return time.Now().In(request.Location()) },
+		Warn:      logger.Warn,
+		Notify:    notify,
 	}, nil
 }
 
@@ -172,48 +164,6 @@ func writeClaimSchemaVersion(dir, version string) (string, error) {
 		return "", fmt.Errorf("write judge schema: %w", err)
 	}
 	return path, nil
-}
-
-// claimAccounts — каталоги учёток codex из config.yaml или по умолчанию:
-// рабочая ~/.codex, затем личная ~/.codex-personal (пользователь 03.11 12:48,
-// tl 07482c31:314: «Использовать сейчас эти подписки ТОЛЬКО для luna»)
-func claimAccounts(config *core.Config, request hookctx.Context) ([]string, error) {
-	homes := config.Tools[claimCheckTool].CodexHomes
-	if len(homes) == 0 {
-		homes = []string{"~/.codex", "~/.codex-personal"}
-	}
-	home := request.Path(hookctx.EnvHome)
-	out := make([]string, 0, len(homes))
-	for _, dir := range homes {
-		if dir == "~" || strings.HasPrefix(dir, "~/") {
-			if home == "" {
-				return nil, fmt.Errorf("cannot expand %q: $HOME is not defined", dir)
-			}
-			dir = filepath.Join(home, strings.TrimPrefix(dir, "~"))
-		}
-		out = append(out, request.Abs(dir))
-	}
-	return out, nil
-}
-
-// workerAccountMarks — метки учёток worker (llmark worker codexaccounts.go):
-// work — ~/.codex, personal — ~/.codex-personal; корень — $WORKER_STATE или
-// ~/.local/state/worker. Метка worker «нет кредитов» — та же учётка у той же
-// подписки: хук не тратит на неё первый вызов
-func workerAccountMarks(request hookctx.Context) (map[string]string, error) {
-	home := request.Path(hookctx.EnvHome)
-	if home == "" {
-		return nil, fmt.Errorf("cannot resolve worker account marks: $HOME is not defined")
-	}
-	root := request.Getenv("WORKER_STATE")
-	if root == "" {
-		root = filepath.Join(home, ".local", "state", "worker")
-	}
-	root = request.Abs(root)
-	return map[string]string{
-		filepath.Join(home, ".codex"):          filepath.Join(root, "accounts", "work.json"),
-		filepath.Join(home, ".codex-personal"): filepath.Join(root, "accounts", "personal.json"),
-	}, nil
 }
 
 // claimAlert — уведомление на рабочий стол о сбоях судьи подряд, в фоне

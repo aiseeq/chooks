@@ -79,11 +79,7 @@ type ToolConfig struct {
 	// ActivateOnClick переводит фокус на окно терминала по клику на уведомление (KDE)
 	ActivateOnClick bool `yaml:"activate_on_click"`
 
-	// CodexHomes (claim_check) — каталоги учёток codex (CODEX_HOME) по
-	// порядку: учётка без кредитов метится на час, судья идёт на следующую.
-	// Пусто — ~/.codex, затем ~/.codex-personal; ~/ раскрывается по HOME запроса
-	CodexHomes []string `yaml:"codex_homes"`
-	Prompt     string   `yaml:"prompt,omitempty"`
+	Prompt string `yaml:"prompt,omitempty"`
 }
 
 // LoadConfig загружает конфигурацию из файла.

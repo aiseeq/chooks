@@ -69,6 +69,19 @@ cat <<'EOF'
 {"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":0,"output_tokens":10}}
 EOF
 `,
+		// worker account pick: work — ~/.codex; отказ на work (--out work) —
+		// замена personal; FAKE_WORKER_NONE — годной учётки нет (код 1)
+		"worker": `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_PIDS/worker-args"
+if [ -n "$FAKE_WORKER_NONE" ]; then
+	echo '{"account":"","accounts":[{"name":"work","status":"исключена","reason":"нет кредитов до 18:45"}]}'
+	exit 1
+fi
+name=work
+home="$HOME/.codex"
+case " $* " in *" --out work "*) name=personal; home="$HOME/.codex-personal";; esac
+printf '{"account":"%s","codex_home":"%s","marked":false}\n' "$name" "$home"
+`,
 		"claude": `#!/bin/sh
 echo $$ >> "$FAKE_PIDS/claude"
 cat > /dev/null
@@ -509,25 +522,6 @@ func TestClaimStopLateMark(t *testing.T) {
 	}
 }
 
-// Учётки по умолчанию — ~/.codex, затем ~/.codex-personal; config.yaml их
-// заменяет, ~/ — от HOME запроса
-func TestClaimAccounts(t *testing.T) {
-	req := hookctx.New(nil, nil, nil, []string{"HOME=/h"}, "/w", 1, 1)
-	got, err := claimAccounts(&core.Config{Tools: map[string]core.ToolConfig{}}, req)
-	if err != nil || strings.Join(got, ",") != "/h/.codex,/h/.codex-personal" {
-		t.Fatalf("default %v %v", got, err)
-	}
-	config := &core.Config{Tools: map[string]core.ToolConfig{claimCheckTool: {Enabled: true, CodexHomes: []string{"~/.codex-personal", "/abs/c", "rel"}}}}
-	got, err = claimAccounts(config, req)
-	if err != nil || strings.Join(got, ",") != "/h/.codex-personal,/abs/c,/w/rel" {
-		t.Fatalf("config %v %v", got, err)
-	}
-	marks, err := workerAccountMarks(hookctx.New(nil, nil, nil, []string{"HOME=/h", "WORKER_STATE=/ws"}, "/w", 1, 1))
-	if err != nil || marks["/h/.codex"] != "/ws/accounts/work.json" || marks["/h/.codex-personal"] != "/ws/accounts/personal.json" {
-		t.Fatalf("worker marks %v %v", marks, err)
-	}
-}
-
 func writeStopTranscript(t *testing.T, dir, answer string) string {
 	t.Helper()
 	lines := []string{
@@ -541,9 +535,11 @@ func writeStopTranscript(t *testing.T, dir, answer string) string {
 	return path
 }
 
-// codex выходит с ненулевым кодом, а отказ по кредитам — turn.failed в JSON
-// stdout: учётка метится, вызов идёт на вторую (ревью Terra 5ec62fa, п. 4)
-func TestClaimStopFailoverOnCreditsExit(t *testing.T) {
+// Учётку судьи выбирает worker account pick на каждый вызов. codex выходит с
+// ненулевым кодом, а отказ по кредитам — turn.failed в JSON stdout: его полный
+// текст уходит worker (--out --why), вызов идёт на замену (тикет
+// claimcheck-account-single-1216)
+func TestClaimStopFailoverByWorkerPick(t *testing.T) {
 	e := newClaimEnv(t)
 	answer := "Готово: тест прошёл."
 	transcript := writeStopTranscript(t, e.root, answer)
@@ -563,12 +559,41 @@ func TestClaimStopFailoverOnCreditsExit(t *testing.T) {
 	if !strings.Contains(string(args), "CODEX_HOME="+work+" ") || !strings.Contains(string(args), "CODEX_HOME="+personal+" ") {
 		t.Fatalf("codex calls %q", args)
 	}
-	marks, _ := filepath.Glob(filepath.Join(e.root, "state", "chooks", "claim-check", "accounts", "codex-*.json"))
-	if len(marks) != 1 {
-		t.Fatalf("account marks %v", marks)
+	picks, _ := os.ReadFile(filepath.Join(e.pids, "worker-args"))
+	lines := strings.Split(strings.TrimSpace(string(picks)), "\n")
+	full := "--why Your workspace is out of credits. Ask your workspace owner to refill."
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "account pick --json --for ") || !strings.Contains(lines[1], "--out work "+full) {
+		t.Fatalf("worker calls %q", lines)
+	}
+	if marks, _ := filepath.Glob(filepath.Join(e.root, "state", "chooks", "claim-check", "accounts", "*")); len(marks) != 0 {
+		t.Fatalf("own account marks %v", marks)
 	}
 	journal := readJournal(t, claimcheck.JournalPath(filepath.Join(e.root, "state", "chooks")))
 	if journal[0]["account"] != personal || journal[0]["outcome"] != claimcheck.OutcomeBlock {
+		t.Fatalf("journal %v", journal)
+	}
+}
+
+// Годной учётки нет (worker код 1) — codex не зовётся, ход проходит, в
+// журнале сбой limit с причинами worker
+func TestClaimStopNoWorkerAccount(t *testing.T) {
+	e := newClaimEnv(t)
+	answer := "Готово: тест прошёл."
+	transcript := writeStopTranscript(t, e.root, answer)
+	var stdout bytes.Buffer
+	req := e.request(&stdout, "FAKE_CODEX_DELAY=0", "FAKE_WORKER_NONE=1")
+	ctx := context.WithValue(hookctx.WithRequest(context.Background(), req), claimDepsKey{}, claimDeps{notify: func(string, string) error { return nil }})
+	config, logger := silentConfig(t)
+	data, _ := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "hook_event_name": "Stop", "last_assistant_message": answer})
+	runClaimStop(ctx, data, config, logger, &stdout)
+	if stdout.Len() != 0 {
+		t.Fatalf("blocked without judge: %q", stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(e.pids, "codex-args")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("codex called: %v", err)
+	}
+	journal := readJournal(t, claimcheck.JournalPath(filepath.Join(e.root, "state", "chooks")))
+	if len(journal) != 1 || journal[0]["reason"] != claimcheck.FailLimit || !strings.Contains(fmt.Sprint(journal[0]["error"]), "нет кредитов до 18:45") {
 		t.Fatalf("journal %v", journal)
 	}
 }

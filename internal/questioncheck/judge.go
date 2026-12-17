@@ -210,7 +210,7 @@ func (j CLIJudge) askCodex(ctx context.Context, input string) (string, Usage, er
 	scanErr := scanner.Err()
 	if runErr != nil {
 		if failed != "" {
-			return "", usage, fmt.Errorf("codex turn failed: %s: %w", Excerpt(failed, 300), runErr)
+			return "", usage, &TurnFailed{Message: failed, Err: runErr}
 		}
 		return "", usage, runErr
 	}
@@ -218,10 +218,28 @@ func (j CLIJudge) askCodex(ctx context.Context, input string) (string, Usage, er
 		return "", usage, fmt.Errorf("read codex output: %w", scanErr)
 	}
 	if failed != "" && message == "" {
-		return "", usage, fmt.Errorf("codex turn failed: %s", Excerpt(failed, 300))
+		return "", usage, &TurnFailed{Message: failed}
 	}
 	return message, usage, nil
 }
+
+// TurnFailed — отказ модели в ходе codex (turn.failed или error): кредиты,
+// квота, темп, вход. Message — полный текст отказа: его классифицирует выбор
+// учётки (worker account pick --why)
+type TurnFailed struct {
+	Message string
+	// Err — ошибка выхода codex; nil — codex вышел с нулём
+	Err error
+}
+
+func (e *TurnFailed) Error() string {
+	if e.Err != nil {
+		return fmt.Sprintf("codex turn failed: %s: %v", Excerpt(e.Message, 300), e.Err)
+	}
+	return "codex turn failed: " + Excerpt(e.Message, 300)
+}
+
+func (e *TurnFailed) Unwrap() error { return e.Err }
 
 // judgeExecutable — путь CLI судьи по PATH запроса
 func judgeExecutable(ctx context.Context, name string) (string, error) {
@@ -233,6 +251,20 @@ func judgeExecutable(ctx context.Context, name string) (string, error) {
 		return path, nil
 	}
 	return "", fmt.Errorf("hook request is missing")
+}
+
+// RunTool запускает name из PATH запроса с env запроса, как судью: своей
+// группой, которую убивает отмена контекста и SIGTERM хука. stdout
+// возвращается и при ошибке; ошибка несёт хвост stderr и код выхода
+// (*exec.ExitError)
+func RunTool(ctx context.Context, name string, args ...string) ([]byte, error) {
+	path, err := judgeExecutable(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Args[0] = name
+	return runCLIEnv(ctx, cmd, "", "", nil)
 }
 
 // runCLI запускает вызов с текстом на stdin; ошибка несёт хвост stderr

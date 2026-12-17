@@ -254,97 +254,111 @@ func TestStopTranscriptBehindPasses(t *testing.T) {
 	}
 }
 
-// Отказ первой учётки по кредитам: вызов на второй и метка на час; по
-// истечении метки — снова первая. 429 учётку не метит
-func TestAccountsFailover(t *testing.T) {
-	now := time.Date(2026, 11, 23, 1, 0, 0, 0, time.UTC)
-	out := true
+// stubPicker — выбор учётки как у worker: Pick отдаёт текущую, Out — замену
+// из next (пусто — та же учётка); noAccount — годной учётки нет
+type stubPicker struct {
+	current   Account
+	next      map[string]Account
+	noAccount bool
+	outs      []string
+}
+
+func (p *stubPicker) Pick(context.Context) (Account, error) {
+	if p.noAccount {
+		return Account{}, fmt.Errorf("%w: work: кредиты до 18:45", ErrNoAccount)
+	}
+	return p.current, nil
+}
+
+func (p *stubPicker) Out(_ context.Context, name, why string) (Account, error) {
+	p.outs = append(p.outs, name+": "+why)
+	if next, ok := p.next[name]; ok {
+		p.current = next
+	}
+	return p.current, nil
+}
+
+var (
+	workAccount     = Account{Name: "work", Home: "/acc/work"}
+	personalAccount = Account{Name: "personal", Home: "/acc/personal"}
+)
+
+// Учётка вызова — та, что выбрал Picker; отказ модели уходит ему полным
+// текстом, вызов идёт на его замену, журнал пишет учётку ответа
+func TestPickerFailover(t *testing.T) {
+	refusal := "Your workspace is out of credits. " + strings.Repeat("Ask your workspace owner to refill. ", 20)
 	judge := &stubJudge{}
 	ok := answerOf(okClaim)
 	judge.answer = func(account string) (string, error) {
-		if account == "/acc/work" && out {
-			return "", errors.New("codex turn failed: Your workspace is out of credits")
+		if account == "/acc/work" {
+			return "", &questioncheck.TurnFailed{Message: refusal}
 		}
 		return ok(account)
 	}
 	h := testHook(t, judge)
-	h.Accounts = []string{"/acc/work", "/acc/personal"}
-	h.Now = func() time.Time { return now }
+	picker := &stubPicker{current: workAccount, next: map[string]Account{"work": personalAccount}}
+	h.Picker = picker
 	if got := h.Stop(context.Background(), stopEvent(t)); got.Result != OutcomePass {
 		t.Fatalf("outcome %+v", got)
 	}
 	if !slices.Equal(judge.accounts, []string{"/acc/work", "/acc/personal"}) {
 		t.Fatalf("accounts %v", judge.accounts)
 	}
+	if !slices.Equal(picker.outs, []string{"work: " + refusal}) {
+		t.Fatalf("refusals passed %q", picker.outs)
+	}
 	if e := journal(t, h); e[len(e)-1].Account != "/acc/personal" {
 		t.Fatalf("journal %+v", e)
 	}
-	judge.accounts = nil
-	now = now.Add(59 * time.Minute)
-	h.Stop(context.Background(), stopEvent(t))
-	if !slices.Equal(judge.accounts, []string{"/acc/personal"}) {
-		t.Fatalf("marked account called within the hour: %v", judge.accounts)
-	}
-	judge.accounts, out = nil, false
-	now = now.Add(2 * time.Minute)
+	// Следующий вызов — снова по выбору Picker, без своей памяти об отказе
+	judge.accounts, picker.current = nil, workAccount
+	picker.next = nil
 	h.Stop(context.Background(), stopEvent(t))
 	if !slices.Equal(judge.accounts, []string{"/acc/work"}) {
-		t.Fatalf("after the mark: %v", judge.accounts)
+		t.Fatalf("second call %v", judge.accounts)
 	}
-	// Темп запросов — не кредиты: учётка не метится, ошибка — сбой судьи
-	judge.accounts = nil
-	judge.answer = func(string) (string, error) { return "", errors.New("429 rate limit: usage limit per minute") }
+}
+
+// Замена — та же учётка (worker не пометил отказ, например темп): вызов не
+// повторяется, ошибка — сбой судьи с классом limit по тексту темпа
+func TestPickerSameAccountStops(t *testing.T) {
+	judge := &stubJudge{answer: func(string) (string, error) {
+		return "", &questioncheck.TurnFailed{Message: "429 rate limit: too many requests"}
+	}}
+	h := testHook(t, judge)
+	picker := &stubPicker{current: workAccount}
+	h.Picker = picker
 	if got := h.Stop(context.Background(), stopEvent(t)); got.Result != OutcomeError {
 		t.Fatalf("outcome %+v", got)
 	}
-	if !slices.Equal(judge.accounts, []string{"/acc/work"}) {
-		t.Fatalf("rate limit moved to next account: %v", judge.accounts)
+	if !slices.Equal(judge.accounts, []string{"/acc/work"}) || len(picker.outs) != 1 {
+		t.Fatalf("accounts %v outs %v", judge.accounts, picker.outs)
 	}
-	if _, marked, _ := h.accountOutUntil("/acc/work", now); marked {
-		t.Fatal("rate limit marked the account")
-	}
-}
-
-// Метка worker с until в будущем — вызов сразу на вторую учётку; битая или
-// прошедшая метка — не отказ учётке
-func TestWorkerMarkSkipsAccount(t *testing.T) {
-	now := time.Date(2026, 11, 23, 1, 0, 0, 0, time.UTC)
-	judge := &stubJudge{answer: answerOf(okClaim)}
-	h := testHook(t, judge)
-	h.Accounts = []string{"/acc/work", "/acc/personal"}
-	h.Now = func() time.Time { return now }
-	mark := filepath.Join(t.TempDir(), "work.json")
-	h.WorkerMarks = map[string]string{"/acc/work": mark}
-	write := func(text string) {
-		if err := os.WriteFile(mark, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(`{"until":"2026-11-23T18:45:41+01:00","why":"Your workspace is out of credits."}`)
-	h.Stop(context.Background(), stopEvent(t))
-	if !slices.Equal(judge.accounts, []string{"/acc/personal"}) {
-		t.Fatalf("worker mark ignored: %v", judge.accounts)
-	}
-	for _, text := range []string{`{"until":"2026-11-22T18:45:41+01:00"}`, `not json`} {
-		judge.accounts = nil
-		write(text)
-		h.Stop(context.Background(), stopEvent(t))
-		if !slices.Equal(judge.accounts, []string{"/acc/work"}) {
-			t.Fatalf("mark %q: %v", text, judge.accounts)
-		}
-	}
-	if _, err := os.Stat(mark); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestAllAccountsOutIsLimitFailure(t *testing.T) {
-	judge := &stubJudge{answer: func(string) (string, error) { return "", errors.New("you've hit your usage limit") }}
-	h := testHook(t, judge)
-	h.Accounts = []string{"/a", "/b"}
-	h.Stop(context.Background(), stopEvent(t))
 	if e := journal(t, h); len(e) != 1 || e[0].Reason != FailLimit {
 		t.Fatalf("journal %+v", e)
+	}
+}
+
+// Сбой не модели (codex упал до хода) в Picker не передаётся
+func TestPickerLocalErrorNotPassed(t *testing.T) {
+	judge := &stubJudge{answer: func(string) (string, error) { return "", errors.New("codex failed: exec format error") }}
+	h := testHook(t, judge)
+	picker := &stubPicker{current: workAccount, next: map[string]Account{"work": personalAccount}}
+	h.Picker = picker
+	h.Stop(context.Background(), stopEvent(t))
+	if len(picker.outs) != 0 || !slices.Equal(judge.accounts, []string{"/acc/work"}) {
+		t.Fatalf("outs %v accounts %v", picker.outs, judge.accounts)
+	}
+}
+
+// Годной учётки нет — судья не зовётся, сбой класса limit
+func TestNoAccountIsLimitFailure(t *testing.T) {
+	judge := &stubJudge{answer: answerOf(okClaim)}
+	h := testHook(t, judge)
+	h.Picker = &stubPicker{noAccount: true}
+	h.Stop(context.Background(), stopEvent(t))
+	if e := journal(t, h); len(e) != 1 || e[0].Reason != FailLimit || judge.calls.Load() != 0 {
+		t.Fatalf("journal %+v calls %d", e, judge.calls.Load())
 	}
 }
 

@@ -78,7 +78,7 @@ type claimAsker interface {
 	model() string
 }
 
-type cliAsker struct{ judge questioncheck.CLIJudge }
+type cliAsker struct{ judge pickedJudge }
 
 func (a cliAsker) ask(ctx context.Context, ref, input string) (string, questioncheck.Usage, error) {
 	return a.judge.Ask(ctx, input)
@@ -115,7 +115,7 @@ type claimBench struct {
 
 // benchJudge — судья стенда: ответы из файлов (--judge-stub) или модель с
 // промптом; --final — со схемой ответа v6, как у хука
-func benchJudge(recorded, promptPath, model, effort string, final bool) (claimAsker, error) {
+func benchJudge(recorded, promptPath, model, effort string, final bool, perCall time.Duration) (claimAsker, error) {
 	if recorded != "" {
 		return recordedAsker{dir: recorded}, nil
 	}
@@ -137,7 +137,7 @@ func benchJudge(recorded, promptPath, model, effort string, final bool) (claimAs
 			return nil, err
 		}
 	}
-	return cliAsker{judge: judge}, nil
+	return cliAsker{judge: newPickedJudge(judge, perCall)}, nil
 }
 
 func newClaimCheckBenchCmd() *cobra.Command {
@@ -174,7 +174,7 @@ flag на итог, совпадающий с text строки. --raw — сы�
 			if part != "dev" && part != "hold" && part != "all" {
 				return fmt.Errorf("--part must be dev, hold or all, got %q", part)
 			}
-			judge, err := benchJudge(recorded, promptPath, model, effort, bench.final)
+			judge, err := benchJudge(recorded, promptPath, model, effort, bench.final, bench.timeout)
 			if err != nil {
 				return err
 			}

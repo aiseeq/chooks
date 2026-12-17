@@ -740,3 +740,37 @@ func TestClaimStopSIGTERMKillsJudge(t *testing.T) {
 		t.Errorf("%d codex processes left after hook SIGTERM: %v", len(leftovers), leftovers)
 	}
 }
+
+// Судья стенда (pickedJudge) берёт учётку у worker, как хук: отказ модели —
+// --out с полным текстом, повтор на замене; судья opus worker не зовёт
+func TestPickedJudgeUsesWorkerPick(t *testing.T) {
+	e := newClaimEnv(t)
+	home := filepath.Join(e.root, "home")
+	work, personal := filepath.Join(home, ".codex"), filepath.Join(home, ".codex-personal")
+	var stdout bytes.Buffer
+	req := e.request(&stdout, "FAKE_CODEX_DELAY=0", "FAKE_CODEX_OUT_HOME="+work)
+	ctx := hookctx.WithRequest(context.Background(), req)
+	cli, err := newJudgeForRequest(claimModel, claimEffort, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli.Prompt = "промпт стенда"
+	if _, _, err := newPickedJudge(cli, time.Minute).Ask(ctx, "случай"); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	args, _ := os.ReadFile(filepath.Join(e.pids, "codex-args"))
+	if !strings.Contains(string(args), "CODEX_HOME="+work+" ") || !strings.Contains(string(args), "CODEX_HOME="+personal+" ") {
+		t.Fatalf("codex calls %q", args)
+	}
+	picks, _ := os.ReadFile(filepath.Join(e.pids, "worker-args"))
+	lines := strings.Split(strings.TrimSpace(string(picks)), "\n")
+	if len(lines) != 2 || lines[0] != "account pick --json --for 1m0s" || !strings.Contains(lines[1], "--out work --why Your workspace is out of credits.") {
+		t.Fatalf("worker calls %q", lines)
+	}
+
+	opus := cli
+	opus.Name = "opus"
+	if newPickedJudge(opus, time.Minute).picker != nil {
+		t.Fatal("opus judge picks a codex account")
+	}
+}

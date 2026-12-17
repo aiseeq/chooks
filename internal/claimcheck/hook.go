@@ -478,28 +478,34 @@ func (h Hook) askInSlot(ctx context.Context, body string, release func()) (strin
 	return h.ask(ctx, body)
 }
 
-// ask берёт учётку у Picker. Отказ модели (TurnFailed) уходит ему полным
-// текстом: он решает, метить ли учётку, и выбирает замену; вызов идёт на
-// замену в том же бюджете, пока она не повторится
 func (h Hook) ask(ctx context.Context, body string) (string, questioncheck.Usage, string, error) {
-	if h.Picker == nil {
-		answer, usage, err := h.Judge.Ask(ctx, "", body)
+	return AskAccount(ctx, h.Judge, h.Picker, body)
+}
+
+// AskAccount — вызов судьи на учётке от picker: единственный цикл выбора
+// учётки codex у chooks (хук и стенды). Отказ модели (TurnFailed) уходит
+// picker полным текстом: он решает, метить ли учётку, и выбирает замену;
+// вызов идёт на замену в том же бюджете, пока она не повторится. picker nil —
+// вызов без учётки (судья не codex). Возвращает и каталог учётки
+func AskAccount(ctx context.Context, judge Asker, picker Picker, body string) (string, questioncheck.Usage, string, error) {
+	if picker == nil {
+		answer, usage, err := judge.Ask(ctx, "", body)
 		return answer, usage, "", err
 	}
-	account, err := h.Picker.Pick(ctx)
+	account, err := picker.Pick(ctx)
 	if err != nil {
 		return "", questioncheck.Usage{}, "", err
 	}
 	var total questioncheck.Usage
 	tried := []string{account.Name}
 	for {
-		answer, usage, err := h.Judge.Ask(ctx, account.Home, body)
+		answer, usage, err := judge.Ask(ctx, account.Home, body)
 		total = total.Add(usage)
 		var refused *questioncheck.TurnFailed
 		if err == nil || ctx.Err() != nil || !errors.As(err, &refused) {
 			return answer, total, account.Home, err
 		}
-		next, outErr := h.Picker.Out(ctx, account.Name, refused.Message)
+		next, outErr := picker.Out(ctx, account.Name, refused.Message)
 		if outErr != nil {
 			// Причина выбора — первой: журнал режет ошибку по длине
 			return "", total, account.Home, errors.Join(outErr, err)

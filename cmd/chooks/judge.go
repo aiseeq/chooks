@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/aiseeq/chooks/internal/claimcheck"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 	"github.com/aiseeq/chooks/internal/questioncheck"
@@ -41,4 +44,28 @@ func newJudgeForRequest(model, effort string, request hookctx.Context) (question
 type stopBlockOutput struct {
 	Decision string `json:"decision"`
 	Reason   string `json:"reason"`
+}
+
+// pickedJudge — судья стенда с учёткой codex от worker на каждый вызов, как у
+// хука (claimcheck.AskAccount): своего выбора учётки у стендов нет
+type pickedJudge struct {
+	cli    questioncheck.CLIJudge
+	picker claimcheck.Picker
+}
+
+// newPickedJudge — судья cli с учёткой от worker; perCall — предел одного
+// вызова, он же срок учётки (--for). Судья не codex — без учётки
+func newPickedJudge(cli questioncheck.CLIJudge, perCall time.Duration) pickedJudge {
+	judge := pickedJudge{cli: cli}
+	if cli.Codex() {
+		judge.picker = workerPicker{For: perCall}
+	}
+	return judge
+}
+
+func (j pickedJudge) Model() string { return j.cli.Model() }
+
+func (j pickedJudge) Ask(ctx context.Context, input string) (string, questioncheck.Usage, error) {
+	answer, usage, _, err := claimcheck.AskAccount(ctx, codexAsker{judge: j.cli}, j.picker, input)
+	return answer, usage, err
 }

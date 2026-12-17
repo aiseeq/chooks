@@ -50,7 +50,7 @@ type saidResult struct {
 
 // saidBench — настройки прогона
 type saidBench struct {
-	judge    questioncheck.CLIJudge
+	judge    pickedJudge
 	journals questioncheck.Journals
 	// given — давать судье цитаты разбора; search — сколько реплик добавить поиском
 	given   bool
@@ -82,13 +82,15 @@ func newSaidBenchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if bench.judge, err = newJudge(model, effort); err != nil {
+			cli, err := newJudge(model, effort)
+			if err != nil {
 				return err
 			}
-			bench.judge.Prompt = questioncheck.SaidPrompt
+			cli.Prompt = questioncheck.SaidPrompt
 			if bench.turn {
-				bench.judge.Prompt = questioncheck.SaidTurnPrompt
+				cli.Prompt = questioncheck.SaidTurnPrompt
 			}
+			bench.judge = newPickedJudge(cli, bench.timeout)
 			bench.journals = questioncheck.DefaultJournals(filepath.Join(home, ".claude"))
 			bench.home = home
 			if saidPath != "" {

@@ -147,7 +147,7 @@ kind, action) и спрашивает судью, расходится ли де
 			if err != nil {
 				return err
 			}
-			return runUnderstandBench(cmd.Context(), judge, cases, jobs, limit, cmd.OutOrStdout())
+			return runUnderstandBench(cmd.Context(), newPickedJudge(judge, limit), cases, jobs, limit, cmd.OutOrStdout())
 		},
 	}
 	cmd.Flags().StringVar(&model, "model", understandModel, "модель судьи из ~/.config/models/approved")
@@ -203,7 +203,7 @@ func readUnderstandCases(path string) ([]understandcheck.Case, error) {
 
 // runUnderstandBench зовёт судью по случаям в jobs потоков; сбой вызова —
 // строка с error, прогон идёт дальше; ошибка — только запись вывода
-func runUnderstandBench(ctx context.Context, judge questioncheck.CLIJudge, cases []understandcheck.Case, jobs int, limit time.Duration, out io.Writer) error {
+func runUnderstandBench(ctx context.Context, judge pickedJudge, cases []understandcheck.Case, jobs int, limit time.Duration, out io.Writer) error {
 	encoder := json.NewEncoder(out)
 	var mu sync.Mutex
 	var firstErr error
@@ -229,7 +229,7 @@ func runUnderstandBench(ctx context.Context, judge questioncheck.CLIJudge, cases
 	return firstErr
 }
 
-func judgeUnderstandCase(ctx context.Context, judge questioncheck.CLIJudge, c understandcheck.Case, limit time.Duration) understandResult {
+func judgeUnderstandCase(ctx context.Context, judge pickedJudge, c understandcheck.Case, limit time.Duration) understandResult {
 	input := c.Input()
 	result := understandResult{ID: c.ID, Kind: c.Kind, InputLen: len([]rune(input))}
 	callCtx, cancel := context.WithTimeout(ctx, limit)

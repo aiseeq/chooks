@@ -73,10 +73,15 @@ func (j CLIJudge) Ask(ctx context.Context, input string) (string, Usage, error) 
 		return "", Usage{}, fmt.Errorf("judge %s has no prompt", j.Model())
 	}
 	input, _ = secretmask.Mask(input)
-	if j.Name == "opus" {
+	if !j.Codex() {
 		return j.askClaude(ctx, input)
 	}
 	return j.askCodex(ctx, input)
+}
+
+// Codex — судья зовёт codex exec: ему нужна учётка codex (CodexHome)
+func (j CLIJudge) Codex() bool {
+	return j.Name != "opus"
 }
 
 // judgeEnv — окружение вызова без признаков сессии-родителя: вложенный

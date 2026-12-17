@@ -23,5 +23,9 @@ type Picker interface {
 	Out(ctx context.Context, name, why string) (Account, error)
 }
 
-// ErrNoAccount — годной учётки нет: вызов не делается
-var ErrNoAccount = errors.New("no codex account available")
+var (
+	// ErrNoAccount — годной учётки нет: вызов не делается
+	ErrNoAccount = errors.New("no codex account available")
+	// ErrPick — выбор учётки не удался (не «годной нет»): вызов не делается
+	ErrPick = errors.New("codex account pick failed")
+)

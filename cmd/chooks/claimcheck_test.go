@@ -70,9 +70,14 @@ cat <<'EOF'
 EOF
 `,
 		// worker account pick: work — ~/.codex; отказ на work (--out work) —
-		// замена personal; FAKE_WORKER_NONE — годной учётки нет (код 1)
+		// замена personal; FAKE_WORKER_NONE — годной учётки нет (код 1),
+		// FAKE_WORKER_FAIL — ошибка вызова (код 2)
 		"worker": `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_PIDS/worker-args"
+if [ -n "$FAKE_WORKER_FAIL" ]; then
+	echo "worker: неверный вызов" >&2
+	exit 2
+fi
 if [ -n "$FAKE_WORKER_NONE" ]; then
 	echo '{"account":"","accounts":[{"name":"work","status":"исключена","reason":"нет кредитов до 18:45"}]}'
 	exit 1
@@ -130,7 +135,8 @@ func (e claimEnv) assertNoProcesses(t *testing.T) {
 	t.Helper()
 	entries, _ := os.ReadDir(e.pids)
 	for _, entry := range entries {
-		if entry.Name() == "codex-args" {
+		// codex-args и worker-args — аргументы вызовов, не PID
+		if strings.HasSuffix(entry.Name(), "-args") {
 			continue
 		}
 		f, err := os.Open(filepath.Join(e.pids, entry.Name()))
@@ -594,6 +600,30 @@ func TestClaimStopNoWorkerAccount(t *testing.T) {
 	}
 	journal := readJournal(t, claimcheck.JournalPath(filepath.Join(e.root, "state", "chooks")))
 	if len(journal) != 1 || journal[0]["reason"] != claimcheck.FailLimit || !strings.Contains(fmt.Sprint(journal[0]["error"]), "нет кредитов до 18:45") {
+		t.Fatalf("journal %v", journal)
+	}
+}
+
+// Ошибка worker (код 2) — codex не зовётся, ход проходит, сбой класса pick с
+// хвостом stderr worker
+func TestClaimStopWorkerPickError(t *testing.T) {
+	e := newClaimEnv(t)
+	answer := "Готово: тест прошёл."
+	transcript := writeStopTranscript(t, e.root, answer)
+	var stdout bytes.Buffer
+	req := e.request(&stdout, "FAKE_CODEX_DELAY=0", "FAKE_WORKER_FAIL=1")
+	ctx := context.WithValue(hookctx.WithRequest(context.Background(), req), claimDepsKey{}, claimDeps{notify: func(string, string) error { return nil }})
+	config, logger := silentConfig(t)
+	data, _ := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "hook_event_name": "Stop", "last_assistant_message": answer})
+	runClaimStop(ctx, data, config, logger, &stdout)
+	if stdout.Len() != 0 {
+		t.Fatalf("blocked without judge: %q", stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(e.pids, "codex-args")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("codex called: %v", err)
+	}
+	journal := readJournal(t, claimcheck.JournalPath(filepath.Join(e.root, "state", "chooks")))
+	if len(journal) != 1 || journal[0]["reason"] != claimcheck.FailPick || !strings.Contains(fmt.Sprint(journal[0]["error"]), "неверный вызов") {
 		t.Fatalf("journal %v", journal)
 	}
 }

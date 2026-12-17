@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -260,6 +261,8 @@ type stubPicker struct {
 	current   Account
 	next      map[string]Account
 	noAccount bool
+	pickErr   error
+	outErr    error
 	outs      []string
 }
 
@@ -267,11 +270,14 @@ func (p *stubPicker) Pick(context.Context) (Account, error) {
 	if p.noAccount {
 		return Account{}, fmt.Errorf("%w: work: кредиты до 18:45", ErrNoAccount)
 	}
-	return p.current, nil
+	return p.current, p.pickErr
 }
 
 func (p *stubPicker) Out(_ context.Context, name, why string) (Account, error) {
 	p.outs = append(p.outs, name+": "+why)
+	if p.outErr != nil {
+		return Account{}, p.outErr
+	}
 	if next, ok := p.next[name]; ok {
 		p.current = next
 	}
@@ -359,6 +365,29 @@ func TestNoAccountIsLimitFailure(t *testing.T) {
 	h.Stop(context.Background(), stopEvent(t))
 	if e := journal(t, h); len(e) != 1 || e[0].Reason != FailLimit || judge.calls.Load() != 0 {
 		t.Fatalf("journal %+v calls %d", e, judge.calls.Load())
+	}
+}
+
+// Сбой выбора учётки (worker нет, код 2) — свой класс pick, а не no_codex
+// или limit по тексту отказа модели; причина выбора в журнале первой
+func TestPickFailureClass(t *testing.T) {
+	judge := &stubJudge{answer: answerOf(okClaim)}
+	h := testHook(t, judge)
+	h.Picker = &stubPicker{pickErr: fmt.Errorf("%w: worker: %w", ErrPick, exec.ErrNotFound)}
+	h.Stop(context.Background(), stopEvent(t))
+	if e := journal(t, h); len(e) != 1 || e[0].Reason != FailPick || judge.calls.Load() != 0 {
+		t.Fatalf("journal %+v calls %d", e, judge.calls.Load())
+	}
+
+	refused := &stubJudge{answer: func(string) (string, error) {
+		return "", &questioncheck.TurnFailed{Message: "429 rate limit " + strings.Repeat("x", 900)}
+	}}
+	h = testHook(t, refused)
+	h.Picker = &stubPicker{current: workAccount, outErr: fmt.Errorf("%w: worker exit status 2", ErrPick)}
+	h.Stop(context.Background(), stopEvent(t))
+	e := journal(t, h)
+	if len(e) != 1 || e[0].Reason != FailPick || !strings.Contains(e[0].Error, "worker exit status 2") {
+		t.Fatalf("journal %+v", e)
 	}
 }
 

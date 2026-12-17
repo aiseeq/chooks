@@ -52,10 +52,13 @@ const (
 	FailNoCodex = "no_codex"
 	FailAuth    = "auth"
 	FailLimit   = "limit"
-	FailParse   = "parse"
-	FailJudge   = "judge"
-	FailInput   = "input"
-	FailState   = "state"
+	// FailPick — сбой выбора учётки (worker account pick: нет в PATH, код 2,
+	// неразборчивый вывод)
+	FailPick  = "pick"
+	FailParse = "parse"
+	FailJudge = "judge"
+	FailInput = "input"
+	FailState = "state"
 )
 
 // События хука
@@ -498,7 +501,8 @@ func (h Hook) ask(ctx context.Context, body string) (string, questioncheck.Usage
 		}
 		next, outErr := h.Picker.Out(ctx, account.Name, refused.Message)
 		if outErr != nil {
-			return "", total, account.Home, errors.Join(err, outErr)
+			// Причина выбора — первой: журнал режет ошибку по длине
+			return "", total, account.Home, errors.Join(outErr, err)
 		}
 		if slices.Contains(tried, next.Name) {
 			return "", total, account.Home, err
@@ -518,7 +522,11 @@ func failReason(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return FailTimeout
-	case errors.Is(err, ErrNoAccount), rateRe().MatchString(msg):
+	case errors.Is(err, ErrNoAccount):
+		return FailLimit
+	case errors.Is(err, ErrPick):
+		return FailPick
+	case rateRe().MatchString(msg):
 		return FailLimit
 	case errors.Is(err, exec.ErrNotFound):
 		return FailNoCodex

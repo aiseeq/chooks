@@ -38,6 +38,39 @@ func TestModelGuardRequestApproved(t *testing.T) {
 	}
 }
 
+// От файла списка до решения: маршрут в id списка не теряется при чтении, тот
+// же id под другим маршрутом отклоняется
+func TestModelGuardApprovedFileRoute(t *testing.T) {
+	guard, err := NewModelGuardTool(core.ToolConfig{Enabled: true}, testLogger(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "approved")
+	if err := os.WriteFile(path, []byte("# шапка\n\nprobe gate/vendor/probe-id-1  # заметка\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, model string
+		valid       bool
+	}{
+		{"имя", "probe", true},
+		{"тот же маршрут", "gate/vendor/probe-id-1", true},
+		{"id без маршрута", "probe-id-1", true},
+		{"другой маршрут", "other/vendor/probe-id-1", false},
+		{"короткий маршрут", "vendor/probe-id-1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &core.ToolInput{ToolName: "Agent", ToolInput: fmt.Appendf(nil, `{"model":%q}`, tc.model), CWD: root}
+			req := hookctx.New(nil, nil, nil, []string{"HOME=" + root, "MODELS_APPROVED=" + path}, root, 1, 2)
+			result, err := guard.ValidateTool(hookctx.WithRequest(context.Background(), req), input)
+			if err != nil || result.IsValid != tc.valid {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+		})
+	}
+}
+
 func TestModelGuardParallel(t *testing.T) {
 	const count = 50
 	root := t.TempDir()

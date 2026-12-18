@@ -17,8 +17,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/aiseeq/akit/v2/models"
 	"github.com/aiseeq/akit/v2/shellcmd"
-	"github.com/aiseeq/chooks/internal/approved"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 	"golang.org/x/text/unicode/norm"
@@ -3175,23 +3175,23 @@ func (t *ModelGuardTool) approvedPath(ctx context.Context) string {
 }
 
 func readApprovedModels(path string) ([]approvedModel, string) {
-	list, err := approved.Read(path)
+	list, err := models.ReadApproved(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return nil, fmt.Sprintf("список одобренных моделей %s не найден", path)
-	case errors.Is(err, approved.ErrEmpty):
+	case errors.Is(err, models.ErrEmpty):
 		return nil, fmt.Sprintf("список одобренных моделей %s пуст", path)
 	case err != nil:
 		return nil, fmt.Sprintf("список одобренных моделей не читается: %v", err)
 	}
-	models := make([]approvedModel, 0, len(list))
+	approved := make([]approvedModel, 0, len(list))
 	for _, m := range list {
 		if normalizeModel(m.ID) == "" {
 			return nil, fmt.Sprintf("список одобренных моделей %s, строка %d: id без имени модели", path, m.Line)
 		}
-		models = append(models, approvedModel{m.Name, m.ID})
+		approved = append(approved, approvedModel{m.Name, m.ID})
 	}
-	return models, ""
+	return approved, ""
 }
 
 func isApproved(candidate string, models []approvedModel) bool {

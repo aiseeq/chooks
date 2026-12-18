@@ -3,13 +3,13 @@ package questioncheck
 import (
 	"fmt"
 
-	"github.com/aiseeq/chooks/internal/approved"
+	"github.com/aiseeq/akit/v2/models"
 )
 
 // NewCLIJudge собирает судью по имени модели, сверяя его со списком одобренных
-// (approved.Path: MODELS_APPROVED или ~/.config/models/approved)
+// (models.ApprovedPath: MODELS_APPROVED или ~/.config/models/approved)
 func NewCLIJudge(name, effort, dir string) (CLIJudge, error) {
-	path, err := approved.Path()
+	path, err := models.ApprovedPath()
 	if err != nil {
 		return CLIJudge{}, err
 	}
@@ -18,12 +18,12 @@ func NewCLIJudge(name, effort, dir string) (CLIJudge, error) {
 
 // NewCLIJudgeFromPath reads the approved models list belonging to a request.
 func NewCLIJudgeFromPath(name, effort, dir, path string) (CLIJudge, error) {
-	models, err := approved.Read(path)
+	list, err := models.ReadApproved(path)
 	if err != nil {
-		return CLIJudge{}, fmt.Errorf("approved models: %w", err)
+		return CLIJudge{}, err
 	}
 	id := ""
-	for _, m := range models {
+	for _, m := range list {
 		if m.Name == name {
 			id = m.ID
 		}

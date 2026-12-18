@@ -46,7 +46,10 @@ func TestLongBudgetHooksOutliveRequestTimeout(t *testing.T) {
 				home + "/.config/chooks/config.yaml": "logger:\n  level: info\n  output: stderr\ntools:\n  webfetch_fallback: {enabled: true}\n  notifier: {enabled: false}\n  skill_reload: {enabled: false}\n",
 				home + "/.config/models/approved":    "opus claude-opus-5-5\n",
 				home + "/bin/" + c.stub:              c.body,
-				work + "/t.jsonl":                    `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"напиши Пете, что встреча в пятницу"},"uuid":"u1","timestamp":"2026-11-22T16:00:00Z","origin":{"kind":"human"},"sessionId":"s1"}` + "\n",
+				work + "/t.jsonl": `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"напиши Пете, что встреча в пятницу"},"uuid":"u1","timestamp":"2026-11-22T16:00:00Z","origin":{"kind":"human"},"sessionId":"s1"}` + "\n" +
+					// Вызов письма уже в транскрипте, как в живой сессии: без него
+					// claim-send ждёт его все transcriptWait
+					`{"parentUuid":"u1","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"SendMessage","input":{"to":"peter","message":"встреча в субботу"}}]},"uuid":"a1","timestamp":"2026-11-22T16:00:05Z","sessionId":"s1"}` + "\n",
 			}
 			for path, body := range files {
 				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 // CorpusSweepVerdict — результат проверки команды на поиск по корпусу.

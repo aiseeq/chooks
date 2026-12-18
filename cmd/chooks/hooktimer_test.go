@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiseeq/akit/proc"
+	"github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 	"github.com/aiseeq/chooks/internal/skillreload"

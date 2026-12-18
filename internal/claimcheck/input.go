@@ -20,7 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/aiseeq/akit/secretmask"
+	"github.com/aiseeq/akit/v2/secretmask"
 )
 
 type Input struct {

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/aiseeq/akit/secretmask"
+	"github.com/aiseeq/akit/v2/secretmask"
 
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/questioncheck"

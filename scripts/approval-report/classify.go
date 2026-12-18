@@ -2,7 +2,7 @@ package main
 
 // Классификатор действий «по да» (тикет subagent-approval-actions-report).
 //
-// Команды оболочки разбирает github.com/aiseeq/akit/shellcmd (mvdan.cc/sh): он снимает обёртки
+// Команды оболочки разбирает github.com/aiseeq/akit/v2/shellcmd (mvdan.cc/sh): он снимает обёртки
 // (`bash -c`, `graft exec --`, `timeout`, `sudo`), подставляет переменные на место имени программы
 // (`G="git --git-dir=…"; $G commit`) и отдаёт перенаправления с телами heredoc. Переменные в
 // аргументах и целях перенаправлений подставляет vars.go: литеральные значения присваиваний
@@ -39,7 +39,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 // Event — один вызов инструмента агента.

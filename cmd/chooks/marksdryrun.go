@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aiseeq/akit/timearg"
-	"github.com/aiseeq/akit/transcript"
-	"github.com/aiseeq/akit/transcriptdb"
+	"github.com/aiseeq/akit/v2/timearg"
+	"github.com/aiseeq/akit/v2/transcript"
+	"github.com/aiseeq/akit/v2/transcriptdb"
 	"github.com/spf13/cobra"
 
 	"github.com/aiseeq/chooks/internal/marks"

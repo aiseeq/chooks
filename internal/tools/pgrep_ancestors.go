@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 // pgrepAncestorsFlag исключает из ответа pgrep его предков (здесь procps-ng 4.0.6)

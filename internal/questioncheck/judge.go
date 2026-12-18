@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/aiseeq/akit/proc"
-	"github.com/aiseeq/akit/secretmask"
+	"github.com/aiseeq/akit/v2/proc"
+	"github.com/aiseeq/akit/v2/secretmask"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
 

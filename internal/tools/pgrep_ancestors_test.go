@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 func TestRewritePgrepAncestors(t *testing.T) {

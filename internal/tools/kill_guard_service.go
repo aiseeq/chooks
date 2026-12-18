@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 // Временная служба systemd-run (без --scope) исполняет не только свою

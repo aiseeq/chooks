@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
 	"mvdan.cc/sh/v3/syntax"
 )

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aiseeq/akit/secretmask"
+	"github.com/aiseeq/akit/v2/secretmask"
 )
 
 // defaultMaxLogSizeMB размер лога, после которого выполняется ротация.

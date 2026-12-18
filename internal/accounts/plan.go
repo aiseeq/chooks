@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/aiseeq/akit/rates"
+	"github.com/aiseeq/akit/v2/rates"
 )
 
 // UnitPlanUSD — цена подписки, в % недели которой показывается расход

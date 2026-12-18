@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 const depthHint = "Запусти напрямую. PID найди через pgrep -a '[x]yz'; своего потомка останови pstop PID, осиротевшего своего из прошлого вызова попробуй pstop --own-unit PID; отказал — сигнал не шли. Чужой юнит проверь: systemctl --user status имя.service"

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 // Остаток приёмки kill-guard-gaps-5 (тикет kill-guard-gaps-6): несколько

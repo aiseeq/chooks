@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aiseeq/akit/transcript"
+	"github.com/aiseeq/akit/v2/transcript"
 	"github.com/aiseeq/chooks/internal/core"
 )
 

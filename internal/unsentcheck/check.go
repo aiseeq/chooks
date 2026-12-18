@@ -18,8 +18,8 @@ import (
 
 	"github.com/aiseeq/chooks/internal/tailscan"
 
-	"github.com/aiseeq/akit/shellcmd"
-	"github.com/aiseeq/akit/transcript"
+	"github.com/aiseeq/akit/v2/shellcmd"
+	"github.com/aiseeq/akit/v2/transcript"
 )
 
 // claim — фраза о неотправленном тексте без существительного: «ещё не

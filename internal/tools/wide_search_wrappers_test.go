@@ -3,7 +3,7 @@ package tools
 import (
 	"testing"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 func TestWideSearchWrappedCommandsDoNotPanic(t *testing.T) {

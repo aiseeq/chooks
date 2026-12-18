@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 // Ядро (agent-signal-guard) не даёт агенту послать сигнал чужому процессу,

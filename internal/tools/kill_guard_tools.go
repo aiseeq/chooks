@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aiseeq/akit/shellcmd"
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 // sessionToolWordRe names session-ending tools without a `kill` word;

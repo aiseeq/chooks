@@ -33,7 +33,6 @@ const modelGuardHint = `Правило ~/.claude/CLAUDE.md, раздел «Чт�
 // ModelGuardTool пропускает только модели, явно перечисленные пользователем.
 type ModelGuardTool struct {
 	*BaseTool
-	path string
 	// modelsOnly — судится только модель: опции и окружение клиента
 	// (clientOption) не судятся
 	modelsOnly bool
@@ -3157,9 +3156,6 @@ func codexConfigCandidate(config word) (modelCandidate, bool) {
 
 func (t *ModelGuardTool) approvedPath(ctx context.Context) string {
 	if request, ok := hookctx.Request(ctx); ok {
-		if t.path != "" && request.Path(hookctx.EnvModelsApproved) == "" {
-			return request.Abs(t.path)
-		}
 		path, err := request.ApprovedModelsPath()
 		if err != nil {
 			t.Logger().Warn("не удалось определить домашний каталог для списка моделей", "error", err)

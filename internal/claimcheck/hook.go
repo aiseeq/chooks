@@ -475,10 +475,6 @@ func (h Hook) verdict(ctx context.Context, entry *Entry, input *Input, started t
 // (ревью Terra 5ec62fa, п. 2)
 func (h Hook) askInSlot(ctx context.Context, body string, release func()) (string, questioncheck.Usage, string, error) {
 	defer release()
-	return h.ask(ctx, body)
-}
-
-func (h Hook) ask(ctx context.Context, body string) (string, questioncheck.Usage, string, error) {
 	return AskAccount(ctx, h.Judge, h.Picker, body)
 }
 

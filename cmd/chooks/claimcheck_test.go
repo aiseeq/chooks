@@ -750,14 +750,23 @@ func TestPickedJudgeUsesWorkerPick(t *testing.T) {
 	var stdout bytes.Buffer
 	req := e.request(&stdout, "FAKE_CODEX_DELAY=0", "FAKE_CODEX_OUT_HOME="+work)
 	ctx := hookctx.WithRequest(context.Background(), req)
-	cli, err := newJudgeForRequest(claimModel, claimEffort, req)
+	// Судья — как его собирает claim-check-bench: env процесса, не запроса
+	for _, kv := range e.env {
+		name, value, _ := strings.Cut(kv, "=")
+		t.Setenv(name, value)
+	}
+	prompt := filepath.Join(e.root, "prompt.txt")
+	if err := os.WriteFile(prompt, []byte("промпт стенда"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asker, err := benchJudge("", prompt, claimModel, claimEffort, false, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cli.Prompt = "промпт стенда"
-	if _, _, err := newPickedJudge(cli, time.Minute).Ask(ctx, "случай"); err != nil {
+	if _, _, err := asker.ask(ctx, "ref", "случай"); err != nil {
 		t.Fatalf("ask: %v", err)
 	}
+	cli := asker.(cliAsker).judge.cli
 	args, _ := os.ReadFile(filepath.Join(e.pids, "codex-args"))
 	if !strings.Contains(string(args), "CODEX_HOME="+work+" ") || !strings.Contains(string(args), "CODEX_HOME="+personal+" ") {
 		t.Fatalf("codex calls %q", args)

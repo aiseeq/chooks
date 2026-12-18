@@ -545,7 +545,7 @@ func parseTailRows(ctx context.Context, buf []byte, base int64) ([]row, error) {
 		if err != nil {
 			return nil, fmt.Errorf("decode transcript line %d: %w", line, err)
 		}
-		blocks, err := parseBlocks(e.Message.Content)
+		blocks, err := transcript.ParseBlocks(e.Message.Content)
 		if err != nil {
 			return nil, fmt.Errorf("parse transcript line %d content: %w", line, err)
 		}
@@ -686,8 +686,6 @@ func inputJSONSize(input *Input) (int, error) {
 	}
 	return utf8.RuneCount(encoded), nil
 }
-
-func parseBlocks(content json.RawMessage) ([]block, error) { return transcript.ParseBlocks(content) }
 
 func decision(rows []row, line, start int) (string, string, *row, error) {
 	var target *row
@@ -1633,7 +1631,7 @@ func attachments(r *row) ([]string, error) {
 	if r.E.Type == "user" && (r.E.Origin.Kind == "" || r.E.Origin.Kind == "human") {
 		blocks = r.Blocks
 	} else if r.E.Type == "attachment" && r.E.Attachment.Type == "queued_command" && r.E.Attachment.Origin.Kind == "human" {
-		parsed, err := parseBlocks(r.E.Attachment.Prompt)
+		parsed, err := transcript.ParseBlocks(r.E.Attachment.Prompt)
 		if err != nil {
 			return nil, err
 		}
@@ -1848,9 +1846,9 @@ func plain(raw json.RawMessage) (string, error) {
 		return s, nil
 	}
 	if raw[0] == '[' {
-		var bs []block
-		if err := json.Unmarshal(raw, &bs); err != nil {
-			return "", fmt.Errorf("decode content blocks: %w", err)
+		bs, err := transcript.ParseBlocks(raw)
+		if err != nil {
+			return "", fmt.Errorf("decode text blocks: %w", err)
 		}
 		var a []string
 		for i := range bs {

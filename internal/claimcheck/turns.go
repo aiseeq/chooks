@@ -32,7 +32,7 @@ func ClassifyTurnLine(raw []byte) (TurnBoundary, error) {
 	if e.Type == "system" && e.Subtype == "turn_duration" {
 		return TurnEnds, nil
 	}
-	blocks, err := parseBlocks(e.Message.Content)
+	blocks, err := transcript.ParseBlocks(e.Message.Content)
 	if err != nil {
 		return TurnInside, err
 	}

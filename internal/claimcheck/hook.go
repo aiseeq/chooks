@@ -752,7 +752,7 @@ func scanTranscriptAppends(f *os.File, size int64, cursor *transcriptCursor, fn 
 		if err != nil || e.Type != "assistant" {
 			continue
 		}
-		if blocks, err := parseBlocks(e.Message.Content); err == nil {
+		if blocks, err := transcript.ParseBlocks(e.Message.Content); err == nil {
 			fn(&row{Line: cursor.line, Offset: lineOffset, E: e, Blocks: blocks})
 		}
 	}
@@ -837,7 +837,7 @@ func scanTailLines(buf []byte, start int64, cursor *transcriptCursor, fn func(*r
 			start += int64(i + 1)
 			continue
 		}
-		blocks, err := parseBlocks(e.Message.Content)
+		blocks, err := transcript.ParseBlocks(e.Message.Content)
 		if err == nil {
 			fn(&row{Line: cursor.line, Offset: lineOffset, E: e, Blocks: blocks})
 		}
@@ -880,7 +880,7 @@ func scanTranscript(path string, needle []byte, fn func(int, *row)) error {
 		}
 		// Строку с нечитаемыми блоками пропускаем: строку решения потом
 		// разбирает BuildInput и вернёт её ошибку сам
-		if blocks, err := parseBlocks(e.Message.Content); err == nil {
+		if blocks, err := transcript.ParseBlocks(e.Message.Content); err == nil {
 			fn(n, &row{Line: n, E: e, Blocks: blocks})
 		}
 	}

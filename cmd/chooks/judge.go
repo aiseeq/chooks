@@ -28,13 +28,9 @@ func newJudgeForRequest(model, effort string, request hookctx.Context) (question
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return questioncheck.CLIJudge{}, fmt.Errorf("create judge dir: %w", err)
 	}
-	path := request.Path(hookctx.EnvModelsApproved)
-	if path == "" {
-		home := request.Path(hookctx.EnvHome)
-		if home == "" {
-			return questioncheck.CLIJudge{}, fmt.Errorf("cannot resolve home dir for the approved models list: $HOME is not defined")
-		}
-		path = filepath.Join(home, ".config", "models", "approved")
+	path, err := request.ApprovedModelsPath()
+	if err != nil {
+		return questioncheck.CLIJudge{}, fmt.Errorf("judge %s: %w", model, err)
 	}
 	return questioncheck.NewCLIJudgeFromPath(model, effort, dir, path)
 }

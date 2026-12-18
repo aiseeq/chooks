@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aiseeq/akit/v2/models"
 	"github.com/aiseeq/chooks/internal/core"
 )
 
@@ -344,9 +345,9 @@ func TestModelGuardScan(t *testing.T) {
 
 // Строка списка с id через шлюз: id содержит «/», кандидат нормализуется.
 func TestModelGuardApprovedIDWithSlash(t *testing.T) {
-	models := []approvedModel{
-		{"opus", "claude-opus-5-5"},
-		{"deepseek", "waibee/deepseek/deepseek-v4.1-flash-1017"},
+	approved := []models.Model{
+		{Name: "opus", ID: "claude-opus-5-5"},
+		{Name: "deepseek", ID: "waibee/deepseek/deepseek-v4.1-flash-1017"},
 	}
 	cases := []struct {
 		candidate string
@@ -371,7 +372,7 @@ func TestModelGuardApprovedIDWithSlash(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.candidate, func(t *testing.T) {
-			if got := isApproved(tc.candidate, models); got != tc.want {
+			if got := isApproved(tc.candidate, approved); got != tc.want {
 				t.Fatalf("isApproved(%q) = %v, want %v", tc.candidate, got, tc.want)
 			}
 		})
@@ -379,13 +380,13 @@ func TestModelGuardApprovedIDWithSlash(t *testing.T) {
 }
 
 func TestModelGuardApprovedIDWithVariant(t *testing.T) {
-	models := []approvedModel{{"opus", "anthropic/claude-opus-5-5[1m]"}}
+	approved := []models.Model{{Name: "opus", ID: "anthropic/claude-opus-5-5[1m]"}}
 	for _, candidate := range []string{"anthropic/claude-opus-5-5[1m]", "anthropic/claude-opus-5-5", "claude-opus-5-5[1m]", "claude-opus-5-5"} {
-		if !isApproved(candidate, models) {
+		if !isApproved(candidate, approved) {
 			t.Errorf("isApproved(%q) = false, want true", candidate)
 		}
 	}
-	if isApproved("other/claude-opus-5-5[1m]", models) {
+	if isApproved("other/claude-opus-5-5[1m]", approved) {
 		t.Error("другой префикс при id с вариантом пропущен")
 	}
 }

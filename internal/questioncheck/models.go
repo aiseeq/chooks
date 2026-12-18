@@ -11,7 +11,7 @@ import (
 func NewCLIJudge(name, effort, dir string) (CLIJudge, error) {
 	path, err := models.ApprovedPath()
 	if err != nil {
-		return CLIJudge{}, err
+		return CLIJudge{}, fmt.Errorf("judge %s: %w", name, err)
 	}
 	return NewCLIJudgeFromPath(name, effort, dir, path)
 }
@@ -20,7 +20,7 @@ func NewCLIJudge(name, effort, dir string) (CLIJudge, error) {
 func NewCLIJudgeFromPath(name, effort, dir, path string) (CLIJudge, error) {
 	list, err := models.ReadApproved(path)
 	if err != nil {
-		return CLIJudge{}, err
+		return CLIJudge{}, fmt.Errorf("judge %s: %w", name, err)
 	}
 	id := ""
 	for _, m := range list {

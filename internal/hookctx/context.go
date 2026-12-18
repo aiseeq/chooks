@@ -140,6 +140,20 @@ func (c Context) ConfigDir() (string, error) {
 	return dir, nil
 }
 
+// ApprovedModelsPath — список одобренных моделей запроса: $MODELS_APPROVED,
+// без него $HOME/.config/models/approved. models.ApprovedPath из akit читает
+// окружение процесса, а у демона оно чужое
+func (c Context) ApprovedModelsPath() (string, error) {
+	if path := c.Path(EnvModelsApproved); path != "" {
+		return path, nil
+	}
+	home := c.Path(EnvHome)
+	if home == "" {
+		return "", fmt.Errorf("cannot resolve home dir for the approved models list: $HOME is not defined")
+	}
+	return filepath.Join(home, ".config", "models", "approved"), nil
+}
+
 // Context contains the state of the hook process, not that of the executor.
 // Env is copied by New, so later changes to the caller's slice do not affect it.
 type Context struct {

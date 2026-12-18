@@ -30,8 +30,6 @@ const defaultApprovedModelsPath = "~/.config/models/approved"
 
 const modelGuardHint = `Правило ~/.claude/CLAUDE.md, раздел «Что разрешает «да»»: «Модели бери только из ~/.config/models/approved» (кому какая — в шапке файла); бойцы GPT — через worker; новая модель — только через бенчмарк llmark и одобрение пользователя`
 
-type approvedModel struct{ name, id string }
-
 // ModelGuardTool пропускает только модели, явно перечисленные пользователем.
 type ModelGuardTool struct {
 	*BaseTool
@@ -76,7 +74,7 @@ func (t *ModelGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput
 		return &core.ValidationResult{IsValid: true}, nil
 	}
 	path := t.approvedPath(ctx)
-	models, reason := readApprovedModels(path)
+	approved, reason := readApprovedModels(path)
 	if reason != "" {
 		return t.reject(reason, nil), nil
 	}
@@ -94,14 +92,14 @@ func (t *ModelGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput
 		}
 		if c.dynamic {
 			reasons = append(reasons, "модель задана переменной, назови её литералом")
-		} else if !isApproved(c.value, models) {
+		} else if !isApproved(c.value, approved) {
 			reasons = append(reasons, fmt.Sprintf("модель %q не одобрена", c.value))
 		}
 	}
 	if len(reasons) == 0 {
 		return &core.ValidationResult{IsValid: true}, nil
 	}
-	return t.reject(strings.Join(reasons, "; "), models), nil
+	return t.reject(strings.Join(reasons, "; "), approved), nil
 }
 
 func (t *ModelGuardTool) validateShellPrefix(input *core.ToolInput) *core.ValidationResult {
@@ -3159,22 +3157,20 @@ func codexConfigCandidate(config word) (modelCandidate, bool) {
 
 func (t *ModelGuardTool) approvedPath(ctx context.Context) string {
 	if request, ok := hookctx.Request(ctx); ok {
-		if path := request.Path(hookctx.EnvModelsApproved); path != "" {
-			return path
-		}
-		if t.path != "" {
+		if t.path != "" && request.Path(hookctx.EnvModelsApproved) == "" {
 			return request.Abs(t.path)
 		}
-		if home := request.Path(hookctx.EnvHome); home != "" {
-			return filepath.Join(home, ".config", "models", "approved")
+		path, err := request.ApprovedModelsPath()
+		if err != nil {
+			t.Logger().Warn("не удалось определить домашний каталог для списка моделей", "error", err)
+			return request.Abs(defaultApprovedModelsPath)
 		}
-		t.Logger().Warn("не удалось определить домашний каталог для списка моделей", "error", errors.New("$HOME is not defined"))
-		return request.Abs(defaultApprovedModelsPath)
+		return path
 	}
 	return ""
 }
 
-func readApprovedModels(path string) ([]approvedModel, string) {
+func readApprovedModels(path string) ([]models.Model, string) {
 	list, err := models.ReadApproved(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -3184,19 +3180,17 @@ func readApprovedModels(path string) ([]approvedModel, string) {
 	case err != nil:
 		return nil, fmt.Sprintf("список одобренных моделей не читается: %v", err)
 	}
-	approved := make([]approvedModel, 0, len(list))
 	for _, m := range list {
 		if normalizeModel(m.ID) == "" {
 			return nil, fmt.Sprintf("список одобренных моделей %s, строка %d: id без имени модели", path, m.Line)
 		}
-		approved = append(approved, approvedModel{m.Name, m.ID})
 	}
-	return approved, ""
+	return list, ""
 }
 
-func isApproved(candidate string, models []approvedModel) bool {
-	for _, m := range models {
-		if strings.EqualFold(normalizeModel(candidate), m.name) || matchesModelID(candidate, m.id) {
+func isApproved(candidate string, approved []models.Model) bool {
+	for _, m := range approved {
+		if strings.EqualFold(normalizeModel(candidate), m.Name) || matchesModelID(candidate, m.ID) {
 			return true
 		}
 	}
@@ -3215,10 +3209,7 @@ func matchesModelID(candidate, id string) bool {
 }
 
 func normalizeModel(model string) string {
-	if i := strings.LastIndex(model, "/"); i >= 0 {
-		model = model[i+1:]
-	}
-	return withoutModelVariant(model)
+	return withoutModelVariant(models.Normalize(model))
 }
 
 func withoutModelVariant(model string) string {
@@ -3228,10 +3219,10 @@ func withoutModelVariant(model string) string {
 	return model
 }
 
-func (t *ModelGuardTool) reject(reason string, models []approvedModel) *core.ValidationResult {
+func (t *ModelGuardTool) reject(reason string, approved []models.Model) *core.ValidationResult {
 	var list []string
-	for _, m := range models {
-		list = append(list, fmt.Sprintf("%s (%s)", m.name, m.id))
+	for _, m := range approved {
+		list = append(list, fmt.Sprintf("%s (%s)", m.Name, m.ID))
 	}
 	message := reason
 	if len(list) > 0 {

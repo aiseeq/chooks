@@ -166,3 +166,24 @@ func TestChildDirDeletedCwd(t *testing.T) {
 		t.Errorf("CLI: %q, want %q as given", got, cwd)
 	}
 }
+
+func TestApprovedModelsPath(t *testing.T) {
+	cwd := t.TempDir()
+	t.Setenv("HOME", "/process")
+	t.Setenv("MODELS_APPROVED", "/process/approved")
+	for _, tc := range []struct {
+		env  []string
+		want string
+	}{
+		{[]string{"MODELS_APPROVED=/list", "HOME=/h"}, "/list"},
+		{[]string{"MODELS_APPROVED=list", "HOME=/h"}, filepath.Join(cwd, "list")},
+		{[]string{"MODELS_APPROVED=", "HOME=/h"}, "/h/.config/models/approved"},
+		{[]string{"HOME=/h"}, "/h/.config/models/approved"},
+		{nil, ""},
+	} {
+		got, err := New(nil, nil, nil, tc.env, cwd, 1, 2).ApprovedModelsPath()
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("env %q: %q, %v, want %q", tc.env, got, err, tc.want)
+		}
+	}
+}

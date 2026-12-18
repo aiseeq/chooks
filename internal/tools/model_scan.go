@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aiseeq/akit/v2/models"
 	"github.com/aiseeq/akit/v2/transcript"
 	"github.com/aiseeq/chooks/internal/core"
 )
@@ -165,16 +166,16 @@ func reportedModel(ctx context.Context, input *core.ToolInput, validator *ModelG
 	}
 	return "<ошибка списка>"
 }
-func mustReadModels(path string) []approvedModel { m, _ := readApprovedModels(path); return m }
+func mustReadModels(path string) []models.Model { m, _ := readApprovedModels(path); return m }
 func unguardedModelMentions(command, path string) []string {
-	models, errText := readApprovedModels(path)
+	approved, errText := readApprovedModels(path)
 	if errText != "" {
 		return nil
 	}
 	var out []string
 	for _, pattern := range []*regexp.Regexp{longModelMentionPattern(), shortModelMentionPattern()} {
 		for _, match := range pattern.FindAllStringSubmatch(command, -1) {
-			if !isApproved(match[1], models) {
+			if !isApproved(match[1], approved) {
 				out = append(out, normalizeModel(match[1]))
 			}
 		}

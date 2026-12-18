@@ -1,8 +1,9 @@
 package claimcheck
 
 import (
-	"encoding/json"
 	"fmt"
+
+	"github.com/aiseeq/akit/v2/transcript"
 )
 
 // TurnBoundary — роль строки транскрипта в нарезке на ходы ответа, как её
@@ -24,8 +25,8 @@ const (
 // ClassifyTurnLine — роль одной строки jsonl в нарезке на ходы. Ошибка —
 // строка не JSON (запись дописывается) или кривое содержимое
 func ClassifyTurnLine(raw []byte) (TurnBoundary, error) {
-	var e event
-	if err := json.Unmarshal(raw, &e); err != nil {
+	e, err := transcript.ParseRecord(raw)
+	if err != nil {
 		return TurnInside, fmt.Errorf("decode transcript line: %w", err)
 	}
 	if e.Type == "system" && e.Subtype == "turn_duration" {

@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aiseeq/akit/v2/secretmask"
+	"github.com/aiseeq/akit/v2/transcript"
 )
 
 type Input struct {
@@ -178,43 +179,13 @@ const (
 	contextWindowLines = 2000
 )
 
-type event struct {
-	Type             string `json:"type"`
-	Subtype          string `json:"subtype"`
-	IsCompactSummary bool   `json:"isCompactSummary"`
-	IsMeta           bool   `json:"isMeta"`
-	Timestamp        string `json:"timestamp"`
-	Message          struct {
-		Role    string          `json:"role"`
-		Content json.RawMessage `json:"content"`
-	} `json:"message"`
-	Origin struct {
-		Kind string `json:"kind"`
-	} `json:"origin"`
-	Attachment struct {
-		Type        string `json:"type"`
-		CommandMode string `json:"commandMode"`
-		Origin      struct {
-			Kind string `json:"kind"`
-		} `json:"origin"`
-		Prompt json.RawMessage `json:"prompt"`
-	} `json:"attachment"`
-	ToolUseResult json.RawMessage `json:"toolUseResult"`
-	IsError       bool            `json:"is_error"`
-}
-type block struct {
-	Type      string          `json:"type"`
-	Text      string          `json:"text"`
-	ID        string          `json:"id"`
-	ToolUseID string          `json:"tool_use_id"`
-	Name      string          `json:"name"`
-	Path      string          `json:"path"`
-	FilePath  string          `json:"file_path"`
-	Filename  string          `json:"filename"`
-	Input     json.RawMessage `json:"input"`
-	Content   json.RawMessage `json:"content"`
-	IsError   bool            `json:"is_error"`
-}
+// event и block — запись транскрипта и блок её содержимого в разборе akit:
+// claimcheck своего разбора записи не держит
+type (
+	event = transcript.Record
+	block = transcript.Block
+)
+
 type row struct {
 	Line   int
 	Offset int64
@@ -570,8 +541,8 @@ func parseTailRows(ctx context.Context, buf []byte, base int64) ([]row, error) {
 			record, advance = buf[:i], i+1
 		}
 		offset := base
-		var e event
-		if err := json.Unmarshal(record, &e); err != nil {
+		e, err := transcript.ParseRecord(record)
+		if err != nil {
 			return nil, fmt.Errorf("decode transcript line %d: %w", line, err)
 		}
 		blocks, err := parseBlocks(e.Message.Content)
@@ -716,16 +687,7 @@ func inputJSONSize(input *Input) (int, error) {
 	return utf8.RuneCount(encoded), nil
 }
 
-func parseBlocks(content json.RawMessage) ([]block, error) {
-	if len(content) == 0 || content[0] != '[' {
-		return nil, nil
-	}
-	var blocks []block
-	if err := json.Unmarshal(content, &blocks); err != nil {
-		return nil, fmt.Errorf("decode content blocks: %w", err)
-	}
-	return blocks, nil
-}
+func parseBlocks(content json.RawMessage) ([]block, error) { return transcript.ParseBlocks(content) }
 
 func decision(rows []row, line, start int) (string, string, *row, error) {
 	var target *row

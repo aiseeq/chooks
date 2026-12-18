@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aiseeq/akit/v2/transcript"
 	"github.com/aiseeq/chooks/internal/questioncheck"
 	"github.com/aiseeq/chooks/internal/tailscan"
 )
@@ -747,8 +748,8 @@ func scanTranscriptAppends(f *os.File, size int64, cursor *transcriptCursor, fn 
 		if tooLong || !bytes.Contains(data, []byte(`"assistant"`)) {
 			continue
 		}
-		var e event
-		if json.Unmarshal(data, &e) != nil || e.Type != "assistant" {
+		e, err := transcript.ParseRecord(data)
+		if err != nil || e.Type != "assistant" {
 			continue
 		}
 		if blocks, err := parseBlocks(e.Message.Content); err == nil {
@@ -830,8 +831,8 @@ func scanTailLines(buf []byte, start int64, cursor *transcriptCursor, fn func(*r
 			start += int64(i + 1)
 			continue
 		}
-		var e event
-		if json.Unmarshal(data, &e) != nil || e.Type != "assistant" {
+		e, err := transcript.ParseRecord(data)
+		if err != nil || e.Type != "assistant" {
 			buf = buf[i+1:]
 			start += int64(i + 1)
 			continue
@@ -872,9 +873,9 @@ func scanTranscript(path string, needle []byte, fn func(int, *row)) error {
 		if !bytes.Contains(data, needle) || !bytes.Contains(data, []byte(`"assistant"`)) {
 			continue
 		}
-		var e event
 		// Недописанная последняя строка не читается: её ждёт waitLine
-		if json.Unmarshal(data, &e) != nil || e.Type != "assistant" {
+		e, err := transcript.ParseRecord(data)
+		if err != nil || e.Type != "assistant" {
 			continue
 		}
 		// Строку с нечитаемыми блоками пропускаем: строку решения потом

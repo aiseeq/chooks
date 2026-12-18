@@ -34,7 +34,7 @@ func ClassifyTurnLine(raw []byte) (TurnBoundary, error) {
 	}
 	blocks, err := transcript.ParseBlocks(e.Message.Content)
 	if err != nil {
-		return TurnInside, err
+		return TurnInside, fmt.Errorf("parse transcript line content: %w", err)
 	}
 	begins, err := beginsAnswerTurn(&row{E: e, Blocks: blocks})
 	if err != nil || !begins {

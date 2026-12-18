@@ -1633,7 +1633,7 @@ func attachments(r *row) ([]string, error) {
 	} else if r.E.Type == "attachment" && r.E.Attachment.Type == "queued_command" && r.E.Attachment.Origin.Kind == "human" {
 		parsed, err := transcript.ParseBlocks(r.E.Attachment.Prompt)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("parse queued prompt of line %d: %w", r.Line, err)
 		}
 		blocks = parsed
 	} else {

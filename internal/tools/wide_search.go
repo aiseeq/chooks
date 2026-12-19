@@ -28,7 +28,7 @@ const WideSearchHintText = "дерево большое: код — `git grep` �
 // не широкая
 var wideRoots = sync.OnceValue(func() []string {
 	return []string{"", ".cache", ".cache/claude-tmp", ".cache/claude-tmp/claude-1000", "git", "work",
-		".local/state", ".local/state/worker", transcriptsRoot, ".claude/improve/runs", "sc2", "sc2/demu",
+		".local/state", ".local/state/worker", transcriptsRoot, codexSessionsRoot, codexPersonalSessionsRoot, ".claude/improve/runs", "sc2", "sc2/demu",
 		".config", ".local/share", ".var/app"}
 })
 
@@ -37,13 +37,21 @@ var wideRoots = sync.OnceValue(func() []string {
 // проектов меняется. Глубже (папка сессии, subagents) и файл сессии — нет
 const transcriptsRoot = ".claude/projects"
 
+// codexSessionsRoot, codexPersonalSessionsRoot — транскрипты codex двух
+// учёток (тикет wide-search-python-glob)
+const (
+	codexSessionsRoot         = ".codex/sessions"
+	codexPersonalSessionsRoot = ".codex-personal/sessions"
+)
+
 // shallowSearchMaxDepth — глубина find и rg, до которой обход не считается
 // широким (тикеты wide-search-shallow-find, wide-search-depth-flags)
 const shallowSearchMaxDepth = 3
 
 // WideSearch — первый в команде рекурсивный обход большого дерева: grep -r,
 // rg, find, du, ls -R по пути из wideRoots, его предку или папке транскриптов
-// одного проекта. Относительный
+// одного проекта, а также glob по транскриптам во встроенном скрипте Python
+// (pythonWideGlob). Относительный
 // путь и вызов без пути — от cwd (cd и pushd с известным путём, cd без
 // пути — домой, меняют его для следующих вызовов в порядке shellcmd.Calls;
 // cd в подоболочке тоже, cd - и cd -P путь не меняют — для подсказки это
@@ -59,6 +67,9 @@ func WideSearch(command, cwd, home string) (string, error) {
 		if c.Name == "cd" || c.Name == "pushd" {
 			cwd = changeDir(c, cwd, home)
 			continue
+		}
+		if root := pythonWideGlob(calls, i, home); root != "" {
+			return c.Name + " glob " + filepath.Join(home, root), nil
 		}
 		if shallowTraversal(c) {
 			if !hasUnknownRecursivePath(calls, home) {

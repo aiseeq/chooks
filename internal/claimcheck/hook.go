@@ -130,8 +130,9 @@ type Entry struct {
 	Claims     int   `json:"claims"`
 	Flags      int   `json:"flags"`
 	Unknown    int   `json:"unknown,omitempty"`
-	// TimeMarks — метки позже отправки ответа: есть только у строки возврата
-	// (block), в том числе возврата вместе с замечанием судьи
+	// TimeMarks — метки позже отправки: у Stop — только в строке возврата
+	// (block), в том числе вместе с замечанием судьи; у письма — в строках
+	// deny, retry_same и error по меткам (sendMarks)
 	TimeMarks []TimeMark `json:"time_marks,omitempty"`
 	// Flagged — утверждения с флагом: по ним меряют реакцию агента
 	Flagged       []Claim        `json:"flagged,omitempty"`
@@ -345,7 +346,9 @@ func (h Hook) sendMarks(entry Entry, text string, started time.Time) Outcome {
 	return Outcome{Block: true, Reason: lateSendReason(late, started), Result: OutcomeDeny}
 }
 
-// Send судит письмо другой сессии. Тот же текст после отказа проходит
+// Send проверяет письмо другой сессии: сначала метки позже отправки, без
+// судьи и при любом промпте (sendMarks); затем, если промпт смотрит не только
+// итог (не FinalOnly), — судья. Тот же текст после отказа проходит
 // (retry_same); изменённый судится заново, но отказов за ход сессии не больше
 // sendDenialLimit — дальше пропуск (retry_limit)
 func (h Hook) Send(ctx context.Context, event SendEvent) Outcome {

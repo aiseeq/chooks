@@ -36,7 +36,7 @@ func TestRoundThreeANSINul(t *testing.T) {
 }
 
 func TestModelGuardRoundThreeImplicitWrites(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"Q50", "X=foo; builtin printf -v X %s --bare; claude -p --model opus \"$X\" hi", false, ""},
 		{"Q51", "X=foo; command printf -v X %s --bare; claude -p --model opus \"$X\" hi", false, ""},
@@ -56,7 +56,7 @@ func TestModelGuardRoundThreeImplicitWrites(t *testing.T) {
 }
 
 func TestModelGuardRoundFourDeclarations(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"I36", `X=ok; builtin declare X=--bare; claude -p --model opus "$X" hi`, false, ""},
 		{"I37", `X=ok; command export X=--bare; claude -p --model opus "$X" hi`, false, ""},
@@ -71,7 +71,7 @@ func TestModelGuardRoundFourDeclarations(t *testing.T) {
 }
 
 func TestModelGuardRoundFourMutationCases(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"M01", `tmux new -d -c /tmp 'HOME=/tmp/x claude -p --model opus hi'`, false, ""},
 		{"M08", `tmux setenv -g "$N" /tmp/x; tmux new -d 'claude -p --model opus hi'`, false, ""},
@@ -100,7 +100,7 @@ func TestModelGuardRoundFourMutationCases(t *testing.T) {
 // (специальная встроенная). mvdan.cc/sh с v3.15 отдаёт его в DeclClause.Assigns, а не
 // в CallExpr.Assigns, как до того.
 func TestModelGuardDeclarationPrefixAssigns(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"posix export", `set -o posix; HOME=/tmp/x export A; claude -p --model opus hi`, false, "HOME"},
 		{"bash --posix export", `bash --posix -c 'HOME=/tmp/x export A; claude -p --model opus hi'`, false, "HOME"},
@@ -119,7 +119,7 @@ func TestModelGuardDeclarationPrefixAssigns(t *testing.T) {
 // Модель префиксом перед специальной встроенной (export, readonly, `:`): в posix
 // присваивание остаётся в оболочке и доходит до claude (тикет model-guard-posix-env-model)
 func TestModelGuardEnvModelSpecialBuiltinPrefix(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"posix export", `set -o posix; ANTHROPIC_MODEL=sonnet export A; claude -p hi`, false, ""},
 		{"posix readonly", `set -o posix; ANTHROPIC_MODEL=sonnet readonly A; claude -p hi`, false, ""},
@@ -180,7 +180,7 @@ func TestRoundFourEnvOptionValues(t *testing.T) {
 }
 
 func TestModelGuardRoundThreeSafeCommands(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"F01", "env -u ANTHROPIC_API_KEY claude -p --model opus hi", true, ""},
 		{"F05", "timeout 60 bash -c 'true'; claude -p --model opus hi", true, ""},
@@ -199,7 +199,7 @@ func TestModelGuardRoundThreeSafeCommands(t *testing.T) {
 }
 
 func TestModelGuardRoundThreeANSIWrappers(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"R01", "timeout 5 claude -p --model opus --name $'--b\\x61re' hi", false, ""},
 		{"R02", "nohup claude -p --model opus --name $'--b\\x61re' hi", false, ""},
@@ -220,7 +220,7 @@ func TestModelGuardRoundThreeANSIWrappers(t *testing.T) {
 }
 
 func TestModelGuardRoundThreeEnvironmentOrder(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"K01", "tmux new -d -s s \"env HOM\"\"E=/tmp/x bash\" && tmux send-keys -t s 'claude' Enter", false, ""},
 		{"K02", "tmux new -d -s s 'env HOM''E=/tmp/x bash' && tmux send-keys -t s claude Enter", false, ""},
@@ -252,7 +252,7 @@ func TestModelGuardRoundThreeEnvironmentOrder(t *testing.T) {
 }
 
 func TestModelGuardRoundThreeEnvironmentAdvice(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"Q85", `tmux new -d 'env HOME=/tmp/x claude -p --model opus hi'`, false, "переменная HOME у клиента claude"},
 		{"K04", `tmux new -d -s s "env HOME=/tmp/x bash" && tmux send-keys -t s claude Enter`, false, "переменная HOME у клиента claude"},

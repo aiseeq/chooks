@@ -150,7 +150,7 @@ func TestLaunchSettingsPaths(t *testing.T) {
 }
 
 func TestModelGuardLaunchSettings(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	f := newLaunchFixture(t)
 	work := filepath.Join(filepath.Dir(f.parent), "work")
 	if err := os.MkdirAll(filepath.Join(work, ".claude"), 0o755); err != nil {
@@ -191,7 +191,7 @@ func TestModelGuardConfigDirSettingsRemoveHooks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "settings.json"), []byte(`{"disableAllHooks":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	result, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{
 		ToolName: "Bash",
 		Command:  "CLAUDE_CONFIG_DIR=" + configDir + " claude -p --model opus hi",
@@ -259,7 +259,7 @@ func TestAssignedArguments(t *testing.T) {
 }
 
 func TestModelGuardRunnerEnvironment(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"backticks", "ANTHROPIC_MODEL=claude-haiku-4-5 `which claude` -p hi", false, "claude-haiku-4-5"},
 		{"type -P", "ANTHROPIC_MODEL=claude-haiku-4-5 $(type -P claude) -p hi", false, "claude-haiku-4-5"},
@@ -284,7 +284,7 @@ func TestModelGuardRunnerEnvironment(t *testing.T) {
 }
 
 func TestModelGuardVariableWriters(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"printf -v", `printf -v C %s "$(command -v claude)"; "$C" --bare -p hi`, false, "--bare"},
 		{"read process substitution", "read -r C < <(command -v claude); $C --bare -p hi", false, "--bare"},
@@ -324,7 +324,7 @@ func TestVariableClientDepth(t *testing.T) {
 }
 
 func TestModelGuardAgentWriteClientNames(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"bunx", `bunx @anthropic-ai/claude-code -p --model opus "review /home/x/.claude/agents/x.md"`, true, ""},
 		{"version binary", `/home/x/.local/share/claude/versions/2.1.332 -p --model opus "review /home/x/.claude/agents/x.md"`, true, ""},
@@ -366,7 +366,7 @@ func TestAgentWriteScanClientNames(t *testing.T) {
 }
 
 func TestModelGuardLaunchSettingsUnreadableRoot(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("garbage"), 0o600); err != nil {
 		t.Fatal(err)

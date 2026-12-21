@@ -55,7 +55,7 @@ func runTiming(argv []string) (code int, retErr error) {
 	wrapper := filepath.Join(bin.work, "cli-fallback.sh")
 	files := map[string]string{
 		home + "/.config/chooks/config.yaml": "logger:\n  level: info\n  output: file\n  file: ~/.claude/logs/chooks.log\n",
-		home + "/.config/models/approved":    "opus claude-opus-5-5\n",
+		home + "/.config/models/approved":    "opus claude-opus-9-1\n",
 		transcript:                           "",
 		fallbackLog:                          "",
 		wrapper:                              "#!/bin/sh\nprintf '%s\\n' \"$CHOOKS_FALLBACK\" >> " + strconv.Quote(fallbackLog) + "\nexec " + strconv.Quote(bin.cli) + " \"$@\"\n",

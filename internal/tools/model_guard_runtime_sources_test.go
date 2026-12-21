@@ -12,7 +12,7 @@ import (
 
 func TestWrittenHookSettingsJQArgJSON(t *testing.T) {
 	root := t.TempDir()
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	source := filepath.Join(root, "settings.json")
 	if err := os.WriteFile(source, []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestClaudeClientCallHereDocComputedName(t *testing.T) {
 }
 
 func TestModelGuardStreamJSONInput(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"file input", "claude -p --model opus --input-format stream-json --output-format stream-json --verbose < /tmp/claude-tmp/ctl.jsonl", false, "stream-json"},
 		{"pipe input", `printf '%s\n' '{"type":"control_request"}' | claude -p --model opus --input-format stream-json`, false, "control_request"},
@@ -106,7 +106,7 @@ func TestModelGuardStreamJSONInput(t *testing.T) {
 }
 
 func TestModelGuardStreamJSONModelsOnly(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n").ModelsOnly()
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n").ModelsOnly()
 	result, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{ToolName: "Bash", Command: "claude -p --model opus --input-format stream-json", CWD: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func settingsProject(t *testing.T, name, contents string) string {
 }
 
 func TestModelGuardProjectSettingsRemoveHooks(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	cases := []struct {
 		name, file, contents string
 		allowed              bool
@@ -172,7 +172,7 @@ func TestModelGuardProjectSettingsRemoveHooks(t *testing.T) {
 }
 
 func TestModelGuardProjectSettingsWithoutClient(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	dir := settingsProject(t, "settings.json", `{"disableAllHooks":true}`)
 	result, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{ToolName: "Bash", Command: "cd " + dir + " && cat .claude/settings.json", CWD: t.TempDir()})
 	if err != nil {
@@ -202,7 +202,7 @@ func TestClaudeSettingsFile(t *testing.T) {
 }
 
 func TestModelGuardClientInvocationNames(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"npx latest", "npx @anthropic-ai/claude-code@latest -p --model claude-haiku-4-5 hi", false, "claude-haiku-4-5"},
 		{"npx version", "npx @anthropic-ai/claude-code@2.1.332 --bare -p --model opus hi", false, "--bare"},
@@ -322,7 +322,7 @@ func TestScreenProgram(t *testing.T) {
 }
 
 func TestModelGuardShellWriteRemovesHooks(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"redirect json", `printf '{"disableAllHooks":true}' > /tmp/claude-tmp/p/.claude/settings.json`, false, "команда пишет файл настроек claude: disableAllHooks"},
 		{"here-doc local", "cat > .claude/settings.local.json <<'EOF'\n{\"permissions\":{},\"disableAllHooks\": true}\nEOF", false, "disableAllHooks"},
@@ -342,7 +342,7 @@ func TestModelGuardShellWriteRemovesHooks(t *testing.T) {
 }
 
 func TestModelGuardComputedClientEnvironment(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"variable from substitution", `B=$(readlink -f "$(command -v claude)"); $B -p --model opus hi`, true, ""},
 		{"substitution", `"$(command -v claude)" -p --model opus hi`, true, ""},

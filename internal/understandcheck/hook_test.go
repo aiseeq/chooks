@@ -33,7 +33,7 @@ func peerLine(n int, from, text string) string {
 
 func agentLine(n int, text, stop string) string {
 	content, _ := json.Marshal(text)
-	return fmt.Sprintf(`{"parentUuid":null,"isSidechain":false,"message":{"model":"claude-opus-5-5","id":"m%d","type":"message","role":"assistant","content":[{"type":"text","text":%s}],"stop_reason":"%s"},"type":"assistant","uuid":"a%d","timestamp":"%s","sessionId":"s"}`, n, content, stop, n, stamp(n))
+	return fmt.Sprintf(`{"parentUuid":null,"isSidechain":false,"message":{"model":"claude-opus-9-1","id":"m%d","type":"message","role":"assistant","content":[{"type":"text","text":%s}],"stop_reason":"%s"},"type":"assistant","uuid":"a%d","timestamp":"%s","sessionId":"s"}`, n, content, stop, n, stamp(n))
 }
 
 func writeTranscript(t *testing.T, lines ...string) string {

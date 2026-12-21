@@ -92,9 +92,9 @@ func newShadowSandbox(work string) (shadowSandbox, error) {
 	for path, body := range map[string]string{
 		s.off + "/chooks/config.yaml":       shadowConfig(false),
 		s.on + "/chooks/config.yaml":        shadowConfig(true),
-		s.off + "/models/approved":          "opus claude-opus-5-5\n",
-		s.on + "/models/approved":           "opus claude-opus-5-5\n",
-		s.home + "/.config/models/approved": "opus claude-opus-5-5\n",
+		s.off + "/models/approved":          "opus claude-opus-9-1\n",
+		s.on + "/models/approved":           "opus claude-opus-9-1\n",
+		s.home + "/.config/models/approved": "opus claude-opus-9-1\n",
 		s.transcript:                        "",
 	} {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {

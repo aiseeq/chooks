@@ -24,7 +24,7 @@ func modelGuardTmuxVerdict(t *testing.T, tool *ModelGuardTool, command, cwd stri
 // TestModelGuardTmuxShellText — текст, который tmux отдаст оболочке,
 // судится как команда Bash (ревью mgwv круга 3, пункты 1–2)
 func TestModelGuardTmuxShellText(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	project := filepath.Join(t.TempDir(), "a b")
 	if err := os.MkdirAll(filepath.Join(project, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestModelGuardTmuxShellText(t *testing.T) {
 // TestModelGuardTmuxReasons — отказ называет tmux; префикс хуков судится и в
 // тексте tmux
 func TestModelGuardTmuxReasons(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	cases := []struct{ command, want string }{
 		{`tmux send-keys -t s 'claude --bare -p hi' Enter`, "tmux отдаст оболочке текст, где опция --bare"},
 		{`tmux send-keys -t s 'claude "x --bare' Enter`, "текст, который tmux отдаст оболочке, не разобран"},
@@ -212,7 +212,7 @@ func TestModelGuardTmuxNesting(t *testing.T) {
 			t.Fatalf("levels %d: last %+v", levels, last)
 		}
 	}
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	if result := modelGuardTmuxVerdict(t, tool, nested(tmuxNestingLimit, "claude -p --model opus hi"), t.TempDir()); !result.IsValid {
 		t.Fatalf("approved launch %d levels deep refused: %v", tmuxNestingLimit, result.Violations)
 	}
@@ -230,7 +230,7 @@ func TestModelGuardTmuxNesting(t *testing.T) {
 // TestModelGuardTmuxMatchesDirect — текст сессии tmux судится так же, как
 // тот же текст прямой командой
 func TestModelGuardTmuxMatchesDirect(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	for _, text := range []string{
 		`bash -c 'env HOME=/tmp/x claude -p --model opus hi'`,
 		`echo | bash -s; claude -p --model opus hi`,
@@ -254,7 +254,7 @@ func TestModelGuardTmuxMatchesDirect(t *testing.T) {
 // TestModelGuardTmuxHomeValue — HOME через tmux пропускается только словом
 // -e HOME=<домашний каталог> у claude -p (как в 97817a1), прочее — отказ
 func TestModelGuardTmuxHomeValue(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)

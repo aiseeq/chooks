@@ -44,7 +44,7 @@ func TestLongBudgetHooksOutliveRequestTimeout(t *testing.T) {
 			home, work := filepath.Join(root, "home"), filepath.Join(root, "work")
 			files := map[string]string{
 				home + "/.config/chooks/config.yaml": "logger:\n  level: info\n  output: stderr\ntools:\n  webfetch_fallback: {enabled: true}\n  notifier: {enabled: false}\n  skill_reload: {enabled: false}\n",
-				home + "/.config/models/approved":    "opus claude-opus-5-5\n",
+				home + "/.config/models/approved":    "opus claude-opus-9-1\n",
 				home + "/bin/" + c.stub:              c.body,
 				work + "/t.jsonl": `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"напиши Пете, что встреча в пятницу"},"uuid":"u1","timestamp":"2026-11-22T16:00:00Z","origin":{"kind":"human"},"sessionId":"s1"}` + "\n" +
 					// Вызов письма уже в транскрипте, как в живой сессии: без него

@@ -31,7 +31,7 @@ func TestModelGuardUsesRequestState(t *testing.T) {
 
 	home := t.TempDir()
 	approved := filepath.Join(home, "approved")
-	write(approved, "opus claude-opus-5-5\n")
+	write(approved, "opus claude-opus-9-1\n")
 	project := filepath.Join(home, "project")
 	write(filepath.Join(project, ".git", "HEAD"), "ref: refs/heads/main\n")
 	write(filepath.Join(project, ".claude", "settings.json"), `{"model":"haiku"}`)

@@ -98,7 +98,7 @@ func configuredWindow(model string, settings compactSettings, getenv func(string
 		return min(max(tokens, compactWindowMin), compactWindowMax), true
 	}
 	// Ключ modelSettings — каноническое имя модели; id во входе бывает с
-	// суффиксом окна: claude-opus-5-5[1m]
+	// суффиксом окна: claude-opus-<версия>[1m]
 	if open := strings.IndexByte(model, '['); open > 0 {
 		model = model[:open]
 	}

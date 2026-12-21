@@ -32,7 +32,7 @@ func TestModelGuardReviewCases(t *testing.T) {
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("нет списков ревью: %v", err)
 	}
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {

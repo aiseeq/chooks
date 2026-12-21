@@ -261,7 +261,7 @@ func TestProxyLostDaemonHooks(t *testing.T) {
 			}
 			writeFiles(t, home, map[string]string{
 				".config/chooks/config.yaml": config,
-				".config/models/approved":    "opus claude-opus-5-5\nsonnet claude-sonnet-5-5\n",
+				".config/models/approved":    "opus claude-opus-9-1\nsonnet claude-sonnet-9-1\n",
 			})
 			if tt.nightHint {
 				configPath := filepath.Join(home, ".config/chooks/config.yaml")
@@ -316,7 +316,7 @@ func TestProxyLostDaemonHooks(t *testing.T) {
 				baseHome := t.TempDir()
 				writeFiles(t, baseHome, map[string]string{
 					".config/chooks/config.yaml": serveConfig,
-					".config/models/approved":    "opus claude-opus-5-5\nsonnet claude-sonnet-5-5\n",
+					".config/models/approved":    "opus claude-opus-9-1\nsonnet claude-sonnet-9-1\n",
 				})
 				if tt.nightHint {
 					configPath := filepath.Join(baseHome, ".config/chooks/config.yaml")

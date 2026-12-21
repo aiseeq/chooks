@@ -15,7 +15,7 @@ import (
 // всё прочее, что пишет или может писать в агента, — не проверить.
 func TestModelGuardAgentWriteWhitelist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "approved")
-	if err := os.WriteFile(path, []byte("opus claude-opus-5-5\nluna gpt-6-luna\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("opus claude-opus-9-1\nluna gpt-6-luna\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MODELS_APPROVED", path)
@@ -241,7 +241,7 @@ func TestModelGuardAgentWriteFunctionNames(t *testing.T) {
 // HIGH-2, MED-1, MED-2) отказываются хуком целиком; чтение после перехода в
 // .claude и клиент за обёрткой с опциями по-прежнему проходят
 func TestModelGuardReviewRoundOneForms(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	const (
 		agent = ".claude/agents/x.md"
 		fable = "---\\nname: x\\nmodel: fable\\n---\\n"
@@ -365,7 +365,7 @@ func TestModelGuardReviewRoundOneForms(t *testing.T) {
 // TestModelGuardUnknownWriteReasonExcerpt — причина отказа — слово с путём,
 // а не целая команда или тело bash -c, и не длиннее reasonLimit рун
 func TestModelGuardUnknownWriteReasonExcerpt(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	script := "tar -x -f /tmp/e.tar -C.claude agents/x.md"
 	result, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{ToolName: "Bash", Command: "bash -c '" + script + "'; claude -p hi"})
 	if err != nil {
@@ -391,7 +391,7 @@ func TestModelGuardUnknownWriteReasonExcerpt(t *testing.T) {
 // HIGH-1…3, MED-1…3) отказываются хуком целиком; соседние чтения и клиенты
 // проходят
 func TestModelGuardReviewRoundTwoForms(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	settingsFile := filepath.Join(t.TempDir(), "s.json")
 	if err := os.WriteFile(settingsFile, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
@@ -508,7 +508,7 @@ func TestModelGuardReviewRoundTwoForms(t *testing.T) {
 }
 
 func TestModelGuardReviewRoundThreeForms(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	const (
 		set = "cp /tmp/e.json settings.json"
 		run = "claude"
@@ -570,7 +570,7 @@ func TestModelGuardReviewRoundThreeForms(t *testing.T) {
 }
 
 func TestModelGuardReviewRoundFourForms(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	const (
 		run = "claude"
 		x   = "$'a[\\x24(cp /tmp/e.json settings.json)]'"
@@ -649,7 +649,7 @@ func TestModelGuardReviewRoundFourForms(t *testing.T) {
 }
 
 func TestModelGuardReviewRoundFiveForms(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	const (
 		run = "claude"
 		tar = "tar -xf /tmp/e.tar "
@@ -699,7 +699,7 @@ func TestModelGuardReviewRoundFiveForms(t *testing.T) {
 }
 
 func TestModelGuardReviewRoundSixForms(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	const (
 		cd  = "cd ~/.claude && "
 		run = " && claude"
@@ -752,7 +752,7 @@ func TestModelGuardReviewRoundSixForms(t *testing.T) {
 }
 
 func TestModelGuardClientStdinAfterClaudeCD(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	deny := []string{
 		"cd ~/.claude && echo hi | claude",
 		"cd ~/.claude && cat x | cl",
@@ -798,7 +798,7 @@ func TestModelGuardClientStdinAfterClaudeCD(t *testing.T) {
 }
 
 func TestModelGuardReviewRoundSevenForms(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	const (
 		cd  = "cd ~/.claude && "
 		run = "claude -p hi"
@@ -874,7 +874,7 @@ func TestModelGuardReviewRoundSevenForms(t *testing.T) {
 }
 
 func TestModelGuardReviewRoundEightForms(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	const cd = "cd ~/.claude && "
 	deny := []struct{ name, command string }{
 		// HIGH-1: кластер `-p-x=v` claude раскрывает в `-p --x=v`
@@ -950,7 +950,7 @@ func TestModelGuardReviewRoundEightForms(t *testing.T) {
 }
 
 func TestModelGuardShortFlagCluster(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	cases := []struct {
 		name, command string
 		allowed       bool

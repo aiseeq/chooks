@@ -77,7 +77,7 @@ func shadowHome(t *testing.T, shadow bool) string {
 	tasks := fmt.Sprintf(`{"tasks":[{"id":"t1","type":"shell","description":"old","since":%q}],"crons":0}`, shadowAt.Add(-3*time.Hour).Format(time.RFC3339Nano))
 	writeFiles(t, home, map[string]string{
 		".config/chooks/config.yaml":   fmt.Sprintf(shadowTestConfig, shadow),
-		".config/models/approved":      "opus claude-opus-5-5\n",
+		".config/models/approved":      "opus claude-opus-9-1\n",
 		"run/chooks/sessions/s6":       "working",
 		"run/chooks/sessions/s6.tasks": tasks,
 		"work/.keep":                   "",

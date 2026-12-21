@@ -81,7 +81,7 @@ func TestRunUserPromptSubmit_RuntimeGuardUsesRequest(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	home := t.TempDir()
 	approved := filepath.Join(home, "approved")
-	write(approved, "opus claude-opus-5-5\n")
+	write(approved, "opus claude-opus-9-1\n")
 	request := runtimeGuardRequest(t, home, "MODELS_APPROVED="+approved)
 
 	logger, _ := fileLogger(t)

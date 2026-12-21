@@ -3,7 +3,7 @@ package tools
 import "testing"
 
 func TestModelGuardDynamicEnvironmentReview(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"W01", "env -i -S 'CLAUDE_CODE_SIMPLE=1 claude -p --model opus hi'", false, ""},
 		{"W02", "env --split-string='CLAUDE_CODE_SIMPLE=1 claude -p --model opus hi'", false, ""},

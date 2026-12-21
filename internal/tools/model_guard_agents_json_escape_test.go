@@ -8,7 +8,7 @@ import (
 )
 
 func TestModelGuardAgentsJSONEscapedValues(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	cases := []struct {
 		name, command string
 		allowed       bool
@@ -35,7 +35,7 @@ func TestModelGuardAgentsJSONEscapedValues(t *testing.T) {
 }
 
 func TestModelGuardAgentsInvalidJSONRefused(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	cases := []struct {
 		name, command string
 	}{
@@ -66,7 +66,7 @@ func TestModelGuardAgentsInvalidJSONRefused(t *testing.T) {
 }
 
 func TestModelGuardAgentsExactModelKey(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	for _, tc := range []struct{ name, command string }{
 		{"Model cannot override model", `claude -p --model opus --agents '{"x":{"description":"d","prompt":"p","model":"haiku","Model":"opus"}}' hi`},
 		{"MODEL cannot override model", `claude -p --model opus --agents '{"x":{"description":"d","prompt":"p","model":"haiku","MODEL":"opus"}}' --agent x hi`},
@@ -84,7 +84,7 @@ func TestModelGuardAgentsExactModelKey(t *testing.T) {
 }
 
 func TestModelGuardAgentsInvalidJSONModelsOnly(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n").ModelsOnly()
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n").ModelsOnly()
 	for _, tc := range []struct{ name, command string }{
 		{"raw newline JSON rejected", "claude -p --model opus --agents '{\"x\":{\"prompt\":\"a\nb\",\"model\":\"opus\"}}' hi"},
 		{"null top-level rejected", `claude -p --model opus --agents 'null' hi`},

@@ -1560,7 +1560,7 @@ func TestSystemdSocketUnit(t *testing.T) {
 func TestSystemdCrashRestart(t *testing.T) {
 	env := systemdUser(t)
 	home := t.TempDir()
-	writeFiles(t, home, map[string]string{".config/chooks/config.yaml": serveConfig, "approved": "opus claude-opus-5-5\n"})
+	writeFiles(t, home, map[string]string{".config/chooks/config.yaml": serveConfig, "approved": "opus claude-opus-9-1\n"})
 	exe := filepath.Join(home, "bin", "chooks")
 	installVersion(t, exe, "v1")
 	socket := filepath.Join(socketDir(t), "chooks.sock")

@@ -23,8 +23,8 @@ func TestModelGuardRequestApproved(t *testing.T) {
 		name, contents string
 		valid          bool
 	}{
-		{"allowed", "sonnet claude-sonnet-5-5\n", true},
-		{"denied", "opus claude-opus-5-5\n", false},
+		{"allowed", "sonnet claude-sonnet-9-1\n", true},
+		{"denied", "opus claude-opus-9-1\n", false},
 	} {
 		path := filepath.Join(root, tc.name)
 		if err := os.WriteFile(path, []byte(tc.contents), 0600); err != nil {
@@ -80,9 +80,9 @@ func TestModelGuardParallel(t *testing.T) {
 	}
 	input := &core.ToolInput{ToolName: "Agent", ToolInput: []byte(`{"model":"sonnet"}`), CWD: root}
 	for i := range count {
-		contents := "opus claude-opus-5-5\n"
+		contents := "opus claude-opus-9-1\n"
 		if i%2 == 0 {
-			contents = "sonnet claude-sonnet-5-5\n"
+			contents = "sonnet claude-sonnet-9-1\n"
 		}
 		if err := os.WriteFile(filepath.Join(root, fmt.Sprint(i)), []byte(contents), 0600); err != nil {
 			t.Fatal(err)

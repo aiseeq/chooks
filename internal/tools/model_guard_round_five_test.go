@@ -3,7 +3,7 @@ package tools
 import "testing"
 
 func TestModelGuardRoundFiveLaterClients(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"n03", "claude -p --model opus hi; export CLAUDE_CODE_SIMPLE=1; npx @anthropic-ai/claude-code -p --model opus hi", false, ""},
 		{"n05", "claude -p --model opus hi; read HOME; npx @anthropic-ai/claude-code -p --model opus hi", false, ""},
@@ -25,7 +25,7 @@ func TestModelGuardRoundFiveLaterClients(t *testing.T) {
 }
 
 func TestModelGuardRoundFiveReviewMutations(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"t02a", "claude -p --model opus hi; N=HOME; declare -x \"$N=/tmp/x\"; npx @anthropic-ai/claude-code -p --model opus hi", false, ""},
 		{"t02b", "claude -p --model opus hi; env --unset=HOME npx @anthropic-ai/claude-code -p --model opus hi", false, ""},

@@ -58,7 +58,7 @@ func poisonSandbox(t *testing.T, root string) (home, work string) {
 		}
 	}
 	write(home+"/.config/chooks/config.yaml", poisonConfig, 0o600)
-	write(home+"/.config/models/approved", "opus claude-opus-5-5\nsonnet claude-sonnet-5-5\n", 0o600)
+	write(home+"/.config/models/approved", "opus claude-opus-9-1\nsonnet claude-sonnet-9-1\n", 0o600)
 	write(home+"/.claude/CLAUDE.md", "# rules\n", 0o600)
 	write(home+"/.claude/settings.json", `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"$HOME/bin/chooks pre-tool-use","timeout":15}]}]}}`, 0o600)
 	write(home+"/.claude/projects/-work/s1.jsonl",
@@ -133,7 +133,7 @@ func TestReviewPoisonedProcess(t *testing.T) {
 		{hookNoPrompt, `{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"}}`},
 		{hookWebFetchFallback, `{"session_id":"s1","cwd":"` + w + `","hook_event_name":"PostToolUse","tool_name":"WebFetch","tool_input":{"url":"https://example.org/"},"tool_response":{"code":403,"result":"Forbidden","url":"https://example.org/"}}`},
 		{hookWebFetchFallback, `{"session_id":"s1","cwd":"` + w + `","hook_event_name":"PostToolUseFailure","tool_name":"WebFetch","tool_input":{"url":"https://example.org/"},"error":"Request failed with status code 403"}`},
-		{"statusline", `{"session_id":"s1","transcript_path":"` + tp + `","model":{"id":"claude-opus-5-5"},"workspace":{"current_dir":"` + w + `"},"rate_limits":{"seven_day":{"used_percentage":37,"resets_at":1795000000}}}`},
+		{"statusline", `{"session_id":"s1","transcript_path":"` + tp + `","model":{"id":"claude-opus-9-1"},"workspace":{"current_dir":"` + w + `"},"rate_limits":{"seven_day":{"used_percentage":37,"resets_at":1795000000}}}`},
 		{"statusline", `{"session_id":"s1"}`},
 	}
 	env := func() []string {

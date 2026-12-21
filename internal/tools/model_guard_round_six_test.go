@@ -3,7 +3,7 @@ package tools
 import "testing"
 
 func TestModelGuardRoundSixWholeCommand(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"p01", "claude -p --model opus hi; export CLAUDE_CODE_SIMPLE=1; tmux new -d -s s 'npx @anthropic-ai/claude-code -p --model opus hi'", false, ""},
 		{"p02", "claude -p --model opus hi; export CLAUDE_CODE_SIMPLE=1; tmux new -d -s s 'bunx @anthropic-ai/claude-code -p --model opus hi'", false, ""},
@@ -60,7 +60,7 @@ func TestRoundSixEnvironmentControlParseError(t *testing.T) {
 
 func TestRoundSixTmuxClientWithExpandedArguments(t *testing.T) {
 	command := `tmux new-session -d "env HOME=$H CLAUDE_CONFIG_DIR=$H/.claude bash" && tmux send-keys "$R/cl -p hi" Enter`
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	if result := modelGuardTmuxVerdict(t, tool, command, t.TempDir()); result.IsValid {
 		t.Fatal("tmux session environment from variables allowed")
 	}

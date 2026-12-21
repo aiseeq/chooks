@@ -332,7 +332,7 @@ func prepare(root, suite string) (sandbox, error) {
 	files := map[string]string{
 		s.home + "/.config/chooks/config.yaml":      config,
 		s.home + "/relcfg.yaml":                     strings.Replace(config, "level: debug", "level: info", 1),
-		s.home + "/.config/models/approved":         "opus claude-opus-5-5\nsonnet claude-sonnet-5-5\n",
+		s.home + "/.config/models/approved":         "opus claude-opus-9-1\nsonnet claude-sonnet-9-1\n",
 		s.home + "/.claude/CLAUDE.md":               "# rules\n",
 		s.home + "/.claude/rules/git.md":            "a\n",
 		s.home + "/.claude/settings.json":           settings,

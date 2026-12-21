@@ -918,12 +918,12 @@ func newFixture(t *testing.T, kind string) fixture {
 			t.Fatal("no zoneinfo:", err)
 		}
 		files["home/.config/chooks/config.yaml"] = fixtureAConfig
-		files["home/approved"] = "opus claude-opus-5-5\n"
+		files["home/approved"] = "opus claude-opus-9-1\n"
 		files["zones/Test/Zone"] = string(zone)
 		env = append(env, "TZ=Test/Zone", "ZONEINFO="+filepath.Join(root, "zones"))
 	case "B":
 		files["home/.config/chooks/config.yaml"] = fixtureBConfig
-		files["home/approved"] = "opus claude-opus-5-5\nsonnet claude-sonnet-5-5\n"
+		files["home/approved"] = "opus claude-opus-9-1\nsonnet claude-sonnet-9-1\n"
 		files["work/body.json"] = `{"body":"готово"}`
 		env = append(env, "TZ=America/New_York")
 	}
@@ -1271,7 +1271,7 @@ func TestDaemonUserPromptSubmitBlocksFromRequestProcReader(t *testing.T) {
 	config, _ := silentConfig(t)
 	home := t.TempDir()
 	approved := filepath.Join(home, "approved")
-	if err := os.WriteFile(approved, []byte("opus claude-opus-5-5\n"), 0o600); err != nil {
+	if err := os.WriteFile(approved, []byte("opus claude-opus-9-1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	request := runtimeGuardRequest(t, home, "MODELS_APPROVED="+approved)

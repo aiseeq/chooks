@@ -109,7 +109,7 @@ func (f *fakeProcess) nonDumpable(pid int) {
 func testGuard(t *testing.T, proc ProcessReader) (*Guard, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "approved")
-	if err := os.WriteFile(path, []byte("opus claude-opus-5-5\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("opus claude-opus-9-1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MODELS_APPROVED", path)
@@ -428,7 +428,7 @@ func TestRuntimeModelGuardPromptTextIsData(t *testing.T) {
 		"append system prompt=":      {"claude", "-p", "--model", "opus", "--append-system-prompt=$(which claude) --model haiku", "x"},
 		"system prompt flag-like":    {"claude", "-p", "--model", "opus", "--system-prompt", "--model=haiku", "x"},
 		"after dashdash":             {"claude", "-p", "--model", "opus", "--", "--model", "haiku"},
-		"tricky prompt":              {"claude", "-p", "--model", "claude-opus-5-5", "--settings", `{"skillOverrides":{"stop-3":"off"}}`, "--append-system-prompt", tricky, tricky},
+		"tricky prompt":              {"claude", "-p", "--model", "claude-opus-9-1", "--settings", `{"skillOverrides":{"stop-3":"off"}}`, "--append-system-prompt", tricky, tricky},
 		"heredoc text":               {"claude", "-p", "--model", "opus", "cat <<EOF\nclaude --model haiku\nEOF"},
 		"tools empty and stream":     {"claude", "-p", "--tools", "", "--system-prompt", tricky, "--model", "opus", "--output-format", "stream-json", "x"},
 		"disallowed tools variadic":  {"claude", "-p", "--model", "opus", "--disallowedTools", "Bash(git commit:*)", "Agent", "x"},
@@ -496,8 +496,8 @@ func TestRuntimeModelGuardModelOverrides(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			bad := `{"modelOverrides":{"claude-opus-5-5":"fable"}}`
-			good := `{"modelOverrides":{"claude-opus-5-5":"opus"}}`
+			bad := `{"modelOverrides":{"claude-opus-9-1":"fable"}}`
+			good := `{"modelOverrides":{"claude-opus-9-1":"opus"}}`
 			switch source {
 			case "inline":
 				f.argv[90] = []string{"claude", "--settings", bad, "--model", "opus"}

@@ -105,7 +105,7 @@ tools:
 `
 
 func relativeEnvCases() []relativeEnvCase {
-	defaultConfig := map[string]string{"home/.config/chooks/config.yaml": relativeEnvConfig, "home/.config/models/approved": "opus claude-opus-5-5\n"}
+	defaultConfig := map[string]string{"home/.config/chooks/config.yaml": relativeEnvConfig, "home/.config/models/approved": "opus claude-opus-9-1\n"}
 	with := func(base map[string]string, extra map[string]string) map[string]string {
 		out := map[string]string{}
 		maps.Copy(out, base)
@@ -161,7 +161,7 @@ func relativeEnvCases() []relativeEnvCase {
 			files: with(defaultConfig, map[string]string{"cc/settings.json": `{"model":"sonnet"}`}), decoy: map[string]string{"cc/settings.json": `{"model":"opus"}`},
 			input: `{"session_id":"s1","cwd":"@CWD@","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"claude -p hi"}}`, wantCode: exitBlocked, wantStderr: "sonnet"},
 		{name: "MODELS_APPROVED", hook: hookPreToolUse, env: map[string]string{"MODELS_APPROVED": "ap"},
-			files: with(defaultConfig, map[string]string{"ap": "opus claude-opus-5-5\n"}), decoy: map[string]string{"ap": "sonnet claude-sonnet-5-5\n"},
+			files: with(defaultConfig, map[string]string{"ap": "opus claude-opus-9-1\n"}), decoy: map[string]string{"ap": "sonnet claude-sonnet-9-1\n"},
 			input: `{"session_id":"s1","cwd":"@CWD@","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"model":"sonnet","prompt":"x"}}`, wantCode: exitBlocked, wantStderr: "sonnet"},
 		// Пустой и относительный элементы PATH: webtext найден в tools, но
 		// exec.ErrDot — путь из $HOME/bin
@@ -432,7 +432,7 @@ func TestNightHintClockInRequestLocation(t *testing.T) {
 func TestUnderstandClockInRequestLocation(t *testing.T) {
 	dir := t.TempDir()
 	approved := filepath.Join(dir, "approved")
-	if err := os.WriteFile(approved, []byte("opus claude-opus-5-5\n"), 0o600); err != nil {
+	if err := os.WriteFile(approved, []byte("opus claude-opus-9-1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	request := hookctx.New(nil, nil, nil, []string{"HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "XDG_STATE_HOME=" + dir, "MODELS_APPROVED=" + approved, "TZ=Asia/Kathmandu"}, dir, 1, 2)

@@ -104,7 +104,7 @@ EOF
 		}
 	}
 	approved := filepath.Join(root, "approved")
-	if err := os.WriteFile(approved, []byte("opus claude-opus-5-5\nluna gpt-6-luna\n"), 0o600); err != nil {
+	if err := os.WriteFile(approved, []byte("opus claude-opus-9-1\nluna gpt-6-luna\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	e.env = []string{"HOME=" + filepath.Join(root, "home"), "PATH=" + e.bin + ":/usr/bin:/bin", "MODELS_APPROVED=" + approved,

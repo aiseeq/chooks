@@ -65,7 +65,7 @@ func TestAgentsRefusalLabelsInlineUnparseableJSON(t *testing.T) {
 }
 
 func TestModelGuardClientWordValuesReview(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"printf", `X=foo; printf -v X %s --bare; claude -p --model opus "$X" hi`, false, "--bare"},
 		{"read", `X=foo; read -r X <<< --bare; claude -p --model opus "$X" hi`, false, "--bare"},
@@ -105,7 +105,7 @@ func TestModelGuardClientWordValuesReview(t *testing.T) {
 }
 
 func TestModelGuardWordValuesSecondReview(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"ansi independent path", `claude -p --model opus --debug-file '/tmp/x\0/../../srv/hook' --name $'/tmp/x\0/../../srv/hook' hi`, false, "NUL"},
 		{"ansi no collision", `claude -p --model opus --debug-file '/tmp/x\x2f../../srv/hook' --name $'/tmp/x\x2f../../srv/hook' hi`, true, ""},
@@ -268,7 +268,7 @@ func TestLiteralWrapperClientWithoutUnwrappedCall(t *testing.T) {
 		t.Fatalf("env -S: hazard=%v err=%v", hazard, err)
 	}
 	// окружение сессии tmux судит текст, который tmux отдаст оболочке
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	if result := modelGuardTmuxVerdict(t, tool, `tmux new-session -e HOME=/tmp 'cl -p hi'`, t.TempDir()); result.IsValid {
 		t.Fatal("tmux session with HOME=/tmp allowed")
 	}
@@ -277,7 +277,7 @@ func TestLiteralWrapperClientWithoutUnwrappedCall(t *testing.T) {
 // Пункты 1–7 ревью f9e6d56: снятие хуков и подмена настроек — отказ, в том
 // числе без -p и за обёртками
 func TestModelGuardClientOptionsRefused(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"safe mode", "claude --safe-mode hi", false, "--safe-mode"},
 		{"safe mode in cluster", "claude -p-safe-mode hi", false, "--safe-mode"},
@@ -415,7 +415,7 @@ func TestModelGuardClientOptionsRefused(t *testing.T) {
 
 // Пункт 8 ревью f9e6d56 и разбор слов по правилам commander: пропуск
 func TestModelGuardClientOptionsAllowed(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"approved model", "claude -p --model opus hi", true, ""},
 		{"no print", "claude --model opus hi", true, ""},
@@ -508,7 +508,7 @@ func TestModelGuardClientOptionsAllowed(t *testing.T) {
 // Ревью eb4fda4, п. 6: агент в --agents со своими MCP-серверами или хуками —
 // отказ, строкой и из файла
 func TestModelGuardClientAgentDefinitions(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	dir := t.TempDir()
 	withServers := filepath.Join(dir, "servers.json")
 	plain := filepath.Join(dir, "plain.json")
@@ -536,7 +536,7 @@ func TestModelGuardClientAgentDefinitions(t *testing.T) {
 // один отказ: с формами --opt=… и промпта после --, без второго текста о
 // подстановке в месте опции
 func TestModelGuardHookWordRefusedOnce(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	result, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{ToolName: "Bash", Command: `claude -p --model opus "$CHOOKS_TEST_UNSET"`, CWD: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -553,7 +553,7 @@ func TestModelGuardHookWordRefusedOnce(t *testing.T) {
 // Проверка запуска (modellaunch) судит только модель: опции и окружение
 // клиента — дело PreToolUse, а --settings ставит и cl пользователя
 func TestModelGuardModelsOnlySkipsClientOptions(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n").ModelsOnly()
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n").ModelsOnly()
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"bare", "claude --bare --model opus -p hi", true, ""},
 		{"simple env", "CLAUDE_CODE_SIMPLE=1 claude -p --model opus hi", true, ""},
@@ -568,7 +568,7 @@ func TestModelGuardModelsOnlySkipsClientOptions(t *testing.T) {
 }
 
 func TestModelGuardCandidateModelsSkipClientOptions(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	got := tool.CandidateModels(gitGuardTestContext(t), &core.ToolInput{ToolName: "Bash", Command: "claude --bare --model opus -p hi", CWD: t.TempDir()})
 	if !slices.Contains(got, "opus") || slices.ContainsFunc(got, func(value string) bool { return strings.Contains(value, "--bare") }) {
 		t.Fatalf("CandidateModels = %q, want opus without the --bare refusal", got)

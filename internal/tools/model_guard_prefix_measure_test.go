@@ -13,7 +13,7 @@ import (
 )
 
 func TestMeasureShellPrefix(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	exe := filepath.Join(home, "bin", "prefix")

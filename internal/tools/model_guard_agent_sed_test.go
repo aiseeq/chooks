@@ -10,7 +10,7 @@ import (
 // определение агента; правка на месте, запись из скрипта и слова, по которым
 // этого не установить, — отказ
 func TestModelGuardAgentSedReads(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	cases := []struct {
 		command string
 		valid   bool

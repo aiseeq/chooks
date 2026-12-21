@@ -32,14 +32,14 @@ func modelGuardForTest(t *testing.T, contents string) *ModelGuardTool {
 }
 
 func TestModelGuard(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\nsol gpt-6.1-sol\nluna gpt-6-luna\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\nsol gpt-6.1-sol\nluna gpt-6-luna\n")
 	cases := []struct {
 		name, tool, raw, command string
 		reject                   bool
 	}{
 		{"Agent без модели", "Agent", `{}`, "", false},
 		{"Agent имя", "Agent", `{"model":"opus"}`, "", false},
-		{"Agent id", "Agent", `{"model":"claude-opus-5-5"}`, "", false},
+		{"Agent id", "Agent", `{"model":"claude-opus-9-1"}`, "", false},
 		{"Agent sonnet", "Agent", `{"model":"sonnet"}`, "", true},
 		{"Agent haiku", "Agent", `{"model":"haiku"}`, "", true},
 		{"claude sonnet", "Bash", "", "claude -p --model sonnet \"x\"", true},
@@ -63,7 +63,7 @@ func TestModelGuard(t *testing.T) {
 		{"if claude", "Bash", "", "if claude -p --model sonnet x; then echo; fi", true},
 		// Ревизия хуков 11.11 п.3: модель без --model
 		{"переменная окружения", "Bash", "", "ANTHROPIC_MODEL=sonnet claude -p hi", true},
-		{"export переменной", "Bash", "", "export ANTHROPIC_MODEL='claude-sonnet-5-5'; claude -p hi", true},
+		{"export переменной", "Bash", "", "export ANTHROPIC_MODEL='claude-sonnet-9-1'; claude -p hi", true},
 		{"переменная одобренной", "Bash", "", "ANTHROPIC_MODEL=opus claude -p hi", false},
 		{"переменная субагентов", "Bash", "", "CLAUDE_CODE_SUBAGENT_MODEL=haiku claude -p hi", true},
 		{"переменная из переменной", "Bash", "", `ANTHROPIC_MODEL="$M" claude -p hi`, true},
@@ -212,7 +212,7 @@ func TestModelGuard(t *testing.T) {
 }
 
 func TestModelGuardShellPrefix(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	executable := filepath.Join(t.TempDir(), "prefix")
 	if err := os.WriteFile(executable, []byte("#!/bin/sh\n"), 0700); err != nil {
 		t.Fatal(err)
@@ -253,7 +253,7 @@ func TestModelGuardShellPrefix(t *testing.T) {
 // за снятой обёрткой (sudo bash) с теми же перенаправлениями — один раз;
 // у одинаковых вызовов — по разу на вызов
 func TestModelGuardEnvReasons(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	for _, tc := range []struct {
 		command, want string
 		count         int
@@ -293,7 +293,7 @@ func TestSystemdRunOptionArity(t *testing.T) {
 }
 
 func TestModelGuardApprovedListErrors(t *testing.T) {
-	for _, tc := range []struct{ name, contents, want string }{{"missing", "\x00", "не найден"}, {"empty", "# models\n", "пуст"}, {"bad line", "opus claude-opus-5-5 extra\n", "approved:1: "}, {"id на слэш", "x waibee/\n", "строка 1: id без имени модели"}, {"id только вариант", "x [1m]\n", "строка 1: id без имени модели"}, {"id на слэш с вариантом", "x waibee/[1m]\n", "строка 1: id без имени модели"}} {
+	for _, tc := range []struct{ name, contents, want string }{{"missing", "\x00", "не найден"}, {"empty", "# models\n", "пуст"}, {"bad line", "opus claude-opus-9-1 extra\n", "approved:1: "}, {"id на слэш", "x waibee/\n", "строка 1: id без имени модели"}, {"id только вариант", "x [1m]\n", "строка 1: id без имени модели"}, {"id на слэш с вариантом", "x waibee/[1m]\n", "строка 1: id без имени модели"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool := modelGuardForTest(t, tc.contents)
 			got, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{ToolName: "Bash", Command: "claude --model sonnet"})
@@ -310,7 +310,7 @@ func TestModelGuardApprovedListErrors(t *testing.T) {
 func TestModelGuardScan(t *testing.T) {
 	dir := t.TempDir()
 	approved := filepath.Join(dir, "approved")
-	if err := os.WriteFile(approved, []byte("opus claude-opus-5-5\n"), 0600); err != nil {
+	if err := os.WriteFile(approved, []byte("opus claude-opus-9-1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MODELS_APPROVED", approved)
@@ -346,7 +346,7 @@ func TestModelGuardScan(t *testing.T) {
 // Строка списка с id через шлюз: id содержит «/», кандидат нормализуется.
 func TestModelGuardApprovedIDWithSlash(t *testing.T) {
 	approved := []models.Model{
-		{Name: "opus", ID: "claude-opus-5-5"},
+		{Name: "opus", ID: "claude-opus-9-1"},
 		{Name: "deepseek", ID: "waibee/deepseek/deepseek-v4.1-flash-1017"},
 	}
 	cases := []struct {
@@ -357,7 +357,7 @@ func TestModelGuardApprovedIDWithSlash(t *testing.T) {
 		{"WAIBEE/deepseek/DeepSeek-v4.1-flash-1017", true},
 		{"deepseek-v4.1-flash-1017", true},
 		{"deepseek", true},
-		{"anthropic/claude-opus-5-5", true},
+		{"anthropic/claude-opus-9-1", true},
 		{"waibee/deepseek/deepseek-v4.1-flash-1017[1m]", true},
 		{"openai/opus", true},
 		{"waibee/openai/gpt-x", false},
@@ -380,13 +380,13 @@ func TestModelGuardApprovedIDWithSlash(t *testing.T) {
 }
 
 func TestModelGuardApprovedIDWithVariant(t *testing.T) {
-	approved := []models.Model{{Name: "opus", ID: "anthropic/claude-opus-5-5[1m]"}}
-	for _, candidate := range []string{"anthropic/claude-opus-5-5[1m]", "anthropic/claude-opus-5-5", "claude-opus-5-5[1m]", "claude-opus-5-5"} {
+	approved := []models.Model{{Name: "opus", ID: "anthropic/claude-opus-9-1[1m]"}}
+	for _, candidate := range []string{"anthropic/claude-opus-9-1[1m]", "anthropic/claude-opus-9-1", "claude-opus-9-1[1m]", "claude-opus-9-1"} {
 		if !isApproved(candidate, approved) {
 			t.Errorf("isApproved(%q) = false, want true", candidate)
 		}
 	}
-	if isApproved("other/claude-opus-5-5[1m]", approved) {
+	if isApproved("other/claude-opus-9-1[1m]", approved) {
 		t.Error("другой префикс при id с вариантом пропущен")
 	}
 }
@@ -415,7 +415,7 @@ func TestUnguardedMentionsKeepRoute(t *testing.T) {
 
 // --settings файлом: модель из файла настроек
 func TestModelGuardSettingsFile(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	dir := t.TempDir()
 	settings := filepath.Join(dir, "s.json")
 	if err := os.WriteFile(settings, []byte(`{"model":"sonnet"}`), 0o600); err != nil {
@@ -442,7 +442,7 @@ func TestModelGuardSettingsFile(t *testing.T) {
 }
 
 func TestModelGuardSettingsTildeForms(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	cwd, home := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	write := func(path, model string) {
@@ -487,7 +487,7 @@ const wantModelGuardHint = `Правило ~/.claude/CLAUDE.md, раздел «�
 // TestModelGuardApprovedModels проверяет явный выбор моделей по списку одобренных.
 func TestModelGuardApprovedModels(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "approved")
-	if err := os.WriteFile(path, []byte("opus claude-opus-5-5\nluna gpt-6-luna\nhaiku claude-haiku-5-5\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("opus claude-opus-9-1\nluna gpt-6-luna\nhaiku claude-haiku-5-5\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MODELS_APPROVED", path)
@@ -526,7 +526,7 @@ func TestModelGuardApprovedModels(t *testing.T) {
 		{"DEFAULT_FABLE_MODEL", "Bash", "", "env ANTHROPIC_DEFAULT_FABLE_MODEL=fable claude -p hi", true},
 		{"HAIKU fable", "Bash", "", "ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-fable-5-2 claude -p hi", true},
 		{"SMALL_FAST fable", "Bash", "", "ANTHROPIC_SMALL_FAST_MODEL=fable claude -p hi", true},
-		{"SMALL_FAST opus", "Bash", "", "ANTHROPIC_SMALL_FAST_MODEL=claude-opus-5-5 claude -p hi", false},
+		{"SMALL_FAST opus", "Bash", "", "ANTHROPIC_SMALL_FAST_MODEL=claude-opus-9-1 claude -p hi", false},
 		{"HAIKU вне списка", "Bash", "", "ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-4-5 claude -p hi", true},
 		{"SMALL_FAST вне списка", "Bash", "", "ANTHROPIC_SMALL_FAST_MODEL=gpt-4o claude -p hi", true},
 		{"AUTO_MODE вне списка", "Bash", "", "CLAUDE_CODE_AUTO_MODE_MODEL=sonnet claude -p hi", true},
@@ -650,7 +650,7 @@ func TestModelGuardRoundTwo(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	approved := filepath.Join(t.TempDir(), "approved")
-	if err := os.WriteFile(approved, []byte("opus claude-opus-5-5\n"), 0600); err != nil {
+	if err := os.WriteFile(approved, []byte("opus claude-opus-9-1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MODELS_APPROVED", approved)
@@ -796,7 +796,7 @@ func TestModelGuardRoundThree(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	approved := filepath.Join(t.TempDir(), "approved")
-	if err := os.WriteFile(approved, []byte("opus claude-opus-5-5\n"), 0600); err != nil {
+	if err := os.WriteFile(approved, []byte("opus claude-opus-9-1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("MODELS_APPROVED", approved)
@@ -881,7 +881,7 @@ func TestModelGuardAgentDefinition(t *testing.T) {
 	t.Setenv("HOME", home)
 	approvedPath := filepath.Join(home, "approved")
 	files := map[string]string{
-		approvedPath: "opus claude-opus-5-5\n",
+		approvedPath: "opus claude-opus-9-1\n",
 		filepath.Join(home, ".claude/agents/fx.md"):                                        "---\nname: fx\nmodel: fable\n---\nтело\n",
 		filepath.Join(home, ".claude/agents/sub/fy.md"):                                    "---\nname: other-name\nmodel: \"claude-fable-5-2\"\n---\n",
 		filepath.Join(home, ".claude/agents/ok.md"):                                        "---\nname: ok\nmodel: opus\n---\nmodel: fable\n",
@@ -1088,7 +1088,7 @@ func TestModelGuardRoundTenPaths(t *testing.T) {
 	decoyHome := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	oldManaged := managedSettingsPath
 	managedSettingsPath = filepath.Join(t.TempDir(), "managed-settings.json")
 	t.Cleanup(func() { managedSettingsPath = oldManaged })
@@ -1152,7 +1152,7 @@ func TestModelGuardFIFOCandidate(t *testing.T) {
 	cwd := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	fifo := filepath.Join(cwd, "p")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)

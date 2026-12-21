@@ -23,7 +23,7 @@ func TestPreToolUseModelOverrides(t *testing.T) {
 		}
 	}
 	approved := filepath.Join(root, "approved")
-	if err := os.WriteFile(approved, []byte("opus claude-opus-5-5\n"), 0600); err != nil {
+	if err := os.WriteFile(approved, []byte("opus claude-opus-9-1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	env := []string{"HOME=" + home, "MODELS_APPROVED=" + approved, "CLAUDE_CONFIG_DIR="}
@@ -34,18 +34,18 @@ func TestPreToolUseModelOverrides(t *testing.T) {
 		blocked     bool
 		wantMessage string
 	}{
-		{"override number", `claude --settings '{"modelOverrides":{"claude-opus-5-5":1}}' --model opus`, true, "modelOverrides в строке --settings не разобран"},
-		{"override object", `claude --settings '{"modelOverrides":{"claude-opus-5-5":{}}}' --model opus`, true, "modelOverrides в строке --settings не разобран"},
+		{"override number", `claude --settings '{"modelOverrides":{"claude-opus-9-1":1}}' --model opus`, true, "modelOverrides в строке --settings не разобран"},
+		{"override object", `claude --settings '{"modelOverrides":{"claude-opus-9-1":{}}}' --model opus`, true, "modelOverrides в строке --settings не разобран"},
 		{"project overrides array", `claude --model opus`, true, "modelOverrides в " + filepath.Join(cwd, ".claude", "settings.json") + " не разобран"},
-		{"heredoc brace in key", "cat > .claude/settings.json <<'EOF'\n{\"modelOverrides\":{\"ignore}\":\"opus\",\"claude-opus-5-5\":\"fable\"}}\nEOF\nclaude --model opus", true, "не одобрена"},
-		{"heredoc nested object", "cat > .claude/settings.json <<'EOF'\n{\"modelOverrides\":{\"other\":{\"nested\":{}},\"claude-opus-5-5\":\"fable\"}}\nEOF\nclaude --model opus", true, "не одобрена"},
-		{"heredoc multiple values", "cat > .claude/settings.json <<'EOF'\n{\"modelOverrides\":{\"a\":\"opus\",\"claude-opus-5-5\":\"fable\"}}\nEOF\nclaude --model opus", true, "не одобрена"},
+		{"heredoc brace in key", "cat > .claude/settings.json <<'EOF'\n{\"modelOverrides\":{\"ignore}\":\"opus\",\"claude-opus-9-1\":\"fable\"}}\nEOF\nclaude --model opus", true, "не одобрена"},
+		{"heredoc nested object", "cat > .claude/settings.json <<'EOF'\n{\"modelOverrides\":{\"other\":{\"nested\":{}},\"claude-opus-9-1\":\"fable\"}}\nEOF\nclaude --model opus", true, "не одобрена"},
+		{"heredoc multiple values", "cat > .claude/settings.json <<'EOF'\n{\"modelOverrides\":{\"a\":\"opus\",\"claude-opus-9-1\":\"fable\"}}\nEOF\nclaude --model opus", true, "не одобрена"},
 		// запись без запуска claude не судится: имя settings.json носят и чужие файлы
 		{"foreign settings write", "cat > app/settings.json <<'EOF'\n{\"model\":\"gpt-4o\"}\nEOF", false, ""},
 		{"overrides not object", `claude --settings '{"modelOverrides":"claude-haiku-5-5"}' --model opus`, true, "modelOverrides в строке --settings не разобран"},
 		// --settings у агента — отказ по опции; одобренную замену модели
 		// в --settings судит проверка запуска (TestRuntimeModelGuardModelOverrides)
-		{"approved override", `claude --settings '{"modelOverrides":{"claude-opus-5-5":"opus"}}' --model opus`, true, "опция --settings"},
+		{"approved override", `claude --settings '{"modelOverrides":{"claude-opus-9-1":"opus"}}' --model opus`, true, "опция --settings"},
 		{"without overrides", `claude --settings '{"model":"opus"}' --model opus`, true, "опция --settings"},
 	}
 	// .claude/settings.json каталога на время случая

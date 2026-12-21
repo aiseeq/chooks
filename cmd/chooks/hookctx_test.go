@@ -204,7 +204,7 @@ func TestUnderstandRequestPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		approved := filepath.Join(dir, "approved")
-		if err := os.WriteFile(approved, []byte("opus claude-opus-5-5\n"), 0600); err != nil {
+		if err := os.WriteFile(approved, []byte("opus claude-opus-9-1\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		req := hookctx.New(nil, nil, nil, []string{"HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "XDG_STATE_HOME=" + dir, "MODELS_APPROVED=" + approved}, dir, 100+i, 50+i)
@@ -394,9 +394,9 @@ func TestPreToolCommandsParallel(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(configText), 0600); err != nil {
 			t.Fatal(err)
 		}
-		model := "opus claude-opus-5-5\n"
+		model := "opus claude-opus-9-1\n"
 		if i%2 == 0 {
-			model = "sonnet claude-sonnet-5-5\n"
+			model = "sonnet claude-sonnet-9-1\n"
 		}
 		if err := os.WriteFile(filepath.Join(dir, "approved"), []byte(model), 0600); err != nil {
 			t.Fatal(err)

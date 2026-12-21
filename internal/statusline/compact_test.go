@@ -37,8 +37,8 @@ func TestCompactThreshold(t *testing.T) {
 		{name: "auto — полное окно", settings: `{"autoCompactWindow":"auto"}`, want: 967000},
 		{name: "вне пределов — не задано", settings: `{"autoCompactWindow":50000}`, want: 967000},
 		{
-			name: "окно модели важнее общего", model: "claude-opus-5-5[1m]",
-			settings: `{"autoCompactWindow":300000,"modelSettings":{"claude-opus-5-5":{"autoCompactWindow":500000}}}`,
+			name: "окно модели важнее общего", model: "claude-opus-9-1[1m]",
+			settings: `{"autoCompactWindow":300000,"modelSettings":{"claude-opus-9-1":{"autoCompactWindow":500000}}}`,
 			want:     467000,
 		},
 		{
@@ -105,7 +105,7 @@ func TestRenderContextBarUntilCompaction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	input := fmt.Sprintf(`{"session_id":"s1","cwd":%q,"model":{"id":"claude-opus-5-5[1m]","display_name":"Opus 5 (1M context)"},`+
+	input := fmt.Sprintf(`{"session_id":"s1","cwd":%q,"model":{"id":"claude-opus-9-1[1m]","display_name":"Opus 5 (1M context)"},`+
 		`"context_window":{"used_percentage":26,"context_window_size":1000000,`+
 		`"current_usage":{"input_tokens":2000,"cache_creation_input_tokens":8000,"cache_read_input_tokens":250000}}}`, t.TempDir())
 	line, err := Render(statusRequestContext(t), strings.NewReader(input), testLogger(t))

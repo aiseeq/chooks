@@ -10,7 +10,7 @@ import (
 // Формы проверены bash 5.3.9 с подставным claude: каждая запускает claude
 // с этой моделью или этим окружением (тикет model-guard-wrapper-stdin-holes)
 func TestModelGuardFunctionWrapper(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"function wrapper model", `f() { "$@"; }; f claude -p --model sonnet hi`, false, ""},
 		{"function wrapper keyword", `function f { "$@"; }; f claude -p --model sonnet hi`, false, ""},
@@ -88,7 +88,7 @@ func TestModelGuardFunctionWrapper(t *testing.T) {
 }
 
 func TestModelGuardShellScriptOnStdin(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"heredoc home", "bash <<EOF\nHOME=/tmp/x claude -p --model opus hi\nEOF", false, ""},
 		{"heredoc model", "bash <<EOF\nclaude -p --model sonnet hi\nEOF", false, ""},
@@ -141,7 +141,7 @@ func TestModelGuardShellScriptOnStdin(t *testing.T) {
 }
 
 func TestModelGuardComputedSpecialBuiltinPrefix(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"posix computed colon", `c=:; set -o posix; ANTHROPIC_MODEL=sonnet $c; claude -p hi`, false, ""},
 		{"posix computed export", `c=export; set -o posix; ANTHROPIC_MODEL=sonnet "$c" A; claude -p hi`, false, ""},
@@ -153,7 +153,7 @@ func TestModelGuardComputedSpecialBuiltinPrefix(t *testing.T) {
 // причина отказа не повторяется (ревью 2, «модель "sonnet" не одобрена;
 // модель "sonnet" не одобрена»)
 func TestModelGuardShellScriptOnStdinReasonOnce(t *testing.T) {
-	tool := modelGuardForTest(t, "opus claude-opus-5-5\n")
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	for _, command := range []string{
 		"bash <<'EOF'\nclaude -p --model sonnet hi\nEOF",
 		"bash -euo pipefail <<'EOF'\nHOME=/tmp/x claude -p --model sonnet hi\nEOF",

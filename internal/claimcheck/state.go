@@ -7,10 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aiseeq/chooks/internal/atomicfile"
@@ -19,9 +17,6 @@ import (
 // Состояние хука в каталоге состояния chooks (~/.local/state/chooks):
 // журнал claim-check.jsonl и каталог claim-check/ со счётчиком сбоев судьи и
 // отказами писем по сессиям
-
-// rateRe — отказ по темпу запросов: класс сбоя limit в журнале
-var rateRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)rate limit|\b429\b|too many requests`) })
 
 func (h Hook) stateDir() string { return filepath.Join(h.StateDir, "claim-check") }
 

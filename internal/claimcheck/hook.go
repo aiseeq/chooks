@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aiseeq/akit/v2/limitrefusal"
 	"github.com/aiseeq/akit/v2/transcript"
 	"github.com/aiseeq/chooks/internal/questioncheck"
 	"github.com/aiseeq/chooks/internal/tailscan"
@@ -570,7 +571,7 @@ func failReason(ctx context.Context, err error) string {
 		return FailLimit
 	case errors.Is(err, ErrPick):
 		return FailPick
-	case rateRe().MatchString(msg):
+	case limitrefusal.Classify(msg).Tempo:
 		return FailLimit
 	case errors.Is(err, exec.ErrNotFound):
 		return FailNoCodex

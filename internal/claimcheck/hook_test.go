@@ -781,3 +781,18 @@ func TestWaitLineNonPositiveWaitReturnsDeadlineError(t *testing.T) {
 		t.Fatalf("waitLine error = %v, want deadline exceeded", err)
 	}
 }
+
+// Класс limit — только отказ по темпу: исчерпанная квота учётки и баланс шлюза
+// в журнале остаются сбоем судьи, как до перехода на limitrefusal
+func TestFailReasonTempoOnly(t *testing.T) {
+	ctx := context.Background()
+	for msg, want := range map[string]string{
+		"429 rate limit: too many requests":           FailLimit,
+		"You've hit your usage limit, quota exceeded": FailJudge,
+		"402 insufficient_funds":                      FailJudge,
+	} {
+		if got := failReason(ctx, errors.New(msg)); got != want {
+			t.Errorf("failReason(%q) = %s, want %s", msg, got, want)
+		}
+	}
+}

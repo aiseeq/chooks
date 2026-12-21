@@ -3,6 +3,7 @@ package questioncheck
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +40,18 @@ func TestNewCLIJudgeKeepsRoute(t *testing.T) {
 	}
 	judge, err := NewCLIJudgeFromPath("probe", "high", t.TempDir(), path)
 	if err != nil || judge.ID != "gate/vendor/probe-id-1" {
+		t.Fatalf("judge = %+v, err = %v", judge, err)
+	}
+}
+
+// Имя дважды в списке — ошибка с номерами строк, а не молчаливый выбор последней строки
+func TestNewCLIJudgeRefusesRepeatedName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "approved")
+	if err := os.WriteFile(path, []byte("probe probe-id-1\nother other-id\nprobe probe-id-2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	judge, err := NewCLIJudgeFromPath("probe", "high", t.TempDir(), path)
+	if err == nil || !strings.Contains(err.Error(), "lines 1 and 3") {
 		t.Fatalf("judge = %+v, err = %v", judge, err)
 	}
 }

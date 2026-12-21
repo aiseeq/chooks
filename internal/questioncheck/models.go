@@ -22,13 +22,11 @@ func NewCLIJudgeFromPath(name, effort, dir, path string) (CLIJudge, error) {
 	if err != nil {
 		return CLIJudge{}, fmt.Errorf("judge %s: %w", name, err)
 	}
-	id := ""
-	for _, m := range list {
-		if m.Name == name {
-			id = m.ID
-		}
+	model, ok, err := models.FindApprovedByName(path, list, name)
+	if err != nil {
+		return CLIJudge{}, fmt.Errorf("judge %s: %w", name, err)
 	}
-	if id == "" {
+	if !ok {
 		return CLIJudge{}, fmt.Errorf("model %q is not in %s", name, path)
 	}
 	switch effort {
@@ -38,5 +36,5 @@ func NewCLIJudgeFromPath(name, effort, dir, path string) (CLIJudge, error) {
 	default:
 		return CLIJudge{}, fmt.Errorf("effort %q: allowed high, xhigh", effort)
 	}
-	return CLIJudge{Name: name, ID: id, Effort: effort, Dir: dir}, nil
+	return CLIJudge{Name: name, ID: model.ID, Effort: effort, Dir: dir}, nil
 }

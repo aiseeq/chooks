@@ -200,9 +200,11 @@ type shadowRecord struct {
 	// Effects — эффекты уведомления CLI по порядку (shadowCapture.effects)
 	Effects []string `json:"effects,omitempty"`
 	// Входы, которые демон берёт из записи
-	Proc   []procfs.Read `json:"proc,omitempty"`
-	Night  *nightAnswers `json:"night,omitempty"`
-	Before []shadowFile  `json:"before,omitempty"`
+	Proc  []procfs.Read `json:"proc,omitempty"`
+	Night *nightAnswers `json:"night,omitempty"`
+	// MasterCap — ответ worker cap-check у CLI (checkMasterCap)
+	MasterCap *masterCap   `json:"master_cap,omitempty"`
+	Before    []shadowFile `json:"before,omitempty"`
 	// After — файлы состояния после CLI
 	After []shadowFile `json:"after,omitempty"`
 	// Incomparable — CLI знает, что сравнения не будет, и почему
@@ -222,6 +224,9 @@ type shadowCapture struct {
 	replay  *nightAnswers
 	used    [3]int
 	missing []string
+	// masterCap — ответ worker cap-check: у CLI записанный, у демона — из
+	// записи CLI
+	masterCap *masterCap
 	// effects — эффекты уведомления по порядку (заголовок Konsole,
 	// оповещение); dry — демон: только запись, без исполнения
 	effects []string
@@ -459,6 +464,7 @@ func (s *shadowSession) frame(code int, err error) ([]byte, error) {
 	if night := s.capture.night; len(night.Locked)+len(night.LidClosed)+len(night.Skill) > 0 {
 		rec.Night = &night
 	}
+	rec.MasterCap = s.capture.masterCap
 	s.capture.mu.Unlock()
 	rec.Verdict = verdictOf(s.hookType, code, rec.Stdout, s.capture)
 	rec.Proc = s.proc.Reads()
@@ -707,6 +713,7 @@ func executeShadow(wire hookwire.Request, rec shadowRecord, logger core.Logger) 
 	if rec.Night != nil {
 		capture.replay = rec.Night
 	}
+	capture.masterCap = rec.MasterCap
 	result := make(chan struct{})
 	go func() {
 		defer close(result)

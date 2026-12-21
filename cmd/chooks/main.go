@@ -718,6 +718,16 @@ func runPreToolUse(ctx context.Context, data []byte, config *core.Config, logger
 		logger.Error("hook processing failed", "hook_type", hookPreToolUse, "error", err)
 		return exitError, err
 	}
+	// Место в пределе мастера бронируется только для вызова, который
+	// остальные проверки пропустили: отказанный Agent брони не занимает
+	var capWarn string
+	if response.Action == core.HookActionAllow {
+		limit := checkMasterCap(ctx, input, config, logger)
+		capWarn = limit.Warn
+		if limit.Deny != "" {
+			response.Action, response.Level, response.Message = core.HookActionBlock, core.LevelCritical, limit.Deny
+		}
+	}
 	if capture := shadowCaptureFrom(ctx); capture != nil {
 		capture.action, capture.message = string(response.Action), response.Message
 	}
@@ -725,7 +735,7 @@ func runPreToolUse(ctx context.Context, data []byte, config *core.Config, logger
 	printResponse(logger, input, response, request.Stderr, request.Verbose)
 
 	if response.Action == core.HookActionAllow {
-		writeAllowedOutputContext(ctx, input, config, logger, request.Stdout)
+		writeAllowedOutputContext(ctx, input, config, logger, request.Stdout, capWarn)
 		return exitAllowed, nil
 	}
 	// Warn и Block одинаково возвращают 2: только этот код доносит сообщение до модели

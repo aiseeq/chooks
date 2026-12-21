@@ -7,7 +7,7 @@ const preToolUseLong = `Проверки перед вызовом инстру�
 причина и подсказка — в stderr, их читает модель. Проверку включает ключ
 tools.<имя>.enabled в config.yaml. Без ключа включены git_guard,
 rsync_guard, pgrep_ancestors, webfetch_effort,
-wide_search_hint и understand_check, остальные выключены.
+wide_search_hint, master_cap и understand_check, остальные выключены.
 
 Отказывают:
   kill_guard (Bash, Monitor) — kill, pkill, killall, killall5, цель которых до
@@ -40,6 +40,12 @@ wide_search_hint и understand_check, остальные выключены.
   jira_style (Bash) — curl с комментарием в Jira, текст которого написан мимо
     скилла write-as-user: длинное тире, markdown, типографские кавычки, оборот
     «X, а не Y», приветствие, число прописью.
+  master_cap (Agent) — суб-агент сверх общего предела бойцов и суб-агентов
+    мастера (~/.config/worker/master-cap, без файла — 4): решает worker
+    cap-check по CLAUDE_PID запроса, текст отказа — его. Спрашивается только
+    для вызова, который остальные проверки пропустили. Сбой проверки (нет
+    worker, иной код, 10 с без ответа) вызов не останавливает: предупреждение
+    модели в additionalContext.
 
 Не отказывает:
   pgrep_ancestors (Bash, Monitor) — дописывает -A к pgrep -f (подмена входа

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
@@ -31,7 +32,7 @@ type preToolUseOutput struct {
 // writeAllowedOutputContext пишет ответ разрешённого вызова: подмену входа
 // (pgrep, усилие web-fetch) и подсказку о широком обходе одним JSON; нечего
 // сказать — ничего
-func writeAllowedOutputContext(ctx context.Context, input *core.ToolInput, config *core.Config, logger core.Logger, out io.Writer) {
+func writeAllowedOutputContext(ctx context.Context, input *core.ToolInput, config *core.Config, logger core.Logger, out io.Writer, extra string) {
 	updated, err := rewritePgrep(input, config, logger)
 	if err != nil {
 		logger.Warn("pre-tool-use: pgrep not rewritten", "tool", input.ToolName, "error", err)
@@ -46,6 +47,7 @@ func writeAllowedOutputContext(ctx context.Context, input *core.ToolInput, confi
 	if err != nil {
 		logger.Warn("pre-tool-use: wide search not checked", "tool", input.ToolName, "error", err)
 	}
+	hint = strings.TrimSpace(strings.Join([]string{hint, extra}, "\n"))
 	if updated == nil && hint == "" {
 		return
 	}

@@ -164,7 +164,7 @@ func TestModelGuardMentionFollowups(t *testing.T) {
 		name, command string
 		unknown       bool
 	}{
-		{"cd read", `cd /home/aisee/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head`, false},
+		{"cd read", `cd ~/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head`, false},
 		{"git read", `git -C ~/.claude log && claude`, false},
 		{"pushd read", `pushd ~/.claude && claude`, false},
 		{"cd redirect", `cd ~/.claude && jq . settings.json > settings.json.new; claude`, true},
@@ -316,7 +316,7 @@ func TestModelGuardReviewRoundOneForms(t *testing.T) {
 		{"M2 less --log-file", "printf -- '" + fable + "' | less --log-file=" + agent + "\n" + run},
 	}
 	pass := []struct{ name, command string }{
-		{"cd read jq", `cd /home/aisee/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head`},
+		{"cd read jq", `cd ~/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head`},
 		{"git -C no-pager log", "git -C ~/.claude --no-pager log -1 && " + run},
 
 		{"sudo -u root -- claude", "sudo -u root -- claude -p \"review " + agent + "\""},
@@ -620,7 +620,7 @@ func TestModelGuardReviewRoundFourForms(t *testing.T) {
 		{"cd write dup", "cd ~/.claude && cat x >&settings.json; " + run},
 	}
 	pass := []struct{ name, command string }{
-		{"mc3 jq and claude mcp list", "cd /home/aisee/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head"},
+		{"mc3 jq and claude mcp list", "cd ~/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head"},
 		{"go text cfg.Claude", "cd ~/git/aguard && perl -0pi -e 's|x|\\tcfg.Restart.Claude = claude|' x.go; cl --cl-check"},
 		{"text field and file name", "bash -c 'echo cfg.Claude my-app.claude (opts.claude) x := *cfg.Claude'; " + run},
 	}
@@ -724,7 +724,7 @@ func TestModelGuardReviewRoundSixForms(t *testing.T) {
 		{"print with value option and subcommand", cd + "claude -p --model opus auth login" + run},
 	}
 	pass := []struct{ name, command string }{
-		{"mc3 claude mcp list", "cd /home/aisee/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head"},
+		{"mc3 claude mcp list", "cd ~/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head"},
 		{"claude alone", cd + "claude"},
 	}
 	check := func(command string) *core.ValidationResult {
@@ -842,7 +842,7 @@ func TestModelGuardReviewRoundSevenForms(t *testing.T) {
 	}
 	pass := []struct{ name, command string }{
 		{"cd claude", cd + "claude"},
-		{"mc3 claude mcp list", "cd /home/aisee/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head"},
+		{"mc3 claude mcp list", "cd ~/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head"},
 		{"read system cat", cd + "/usr/bin/cat settings.json && claude"},
 		{"cat settings", cd + "cat settings.json && claude"},
 		{"ls agents", cd + "ls agents && claude"},
@@ -923,7 +923,7 @@ func TestModelGuardReviewRoundEightForms(t *testing.T) {
 		{"cd claude", cd + "claude"},
 		{"cl alone", cd + "cl"},
 		{"claude mcp list", cd + "claude mcp list"},
-		{"mc3 claude mcp list", "cd /home/aisee/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head"},
+		{"mc3 claude mcp list", "cd ~/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head"},
 	}
 	check := func(command string) *core.ValidationResult {
 		t.Helper()

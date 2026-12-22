@@ -452,7 +452,7 @@ func readsOnly(call *syntax.CallExpr, commands, gitSubcommands []string) bool {
 	}
 	for _, arg := range args {
 		value := wordOwnText(arg)
-		if (name == "sort" || name == "uniq") && !literalWord(arg) {
+		if (name == "sort" || name == "uniq") && (!literalWord(arg) || strings.HasPrefix(value, "~")) {
 			// на месте слова bash подставит другое: опцию записи или операнд
 			return false
 		}

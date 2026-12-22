@@ -56,6 +56,9 @@ func TestModelGuardAgentFilters(t *testing.T) {
 		{`cd ~/.claude && cat /tmp/x | uniq -- - -b.md && claude`, false},
 		{`uniq -- -a -d/../.claude/agents/x.md; claude -p hi`, false},
 		{`(HOME=-o; sort ~ .claude/agents/x.md /tmp/x); claude -p hi`, false},
+		// тильда — значение HOME, а его можно задать и массивом
+		{`HOME=(-o); sort ~ .claude/agents/x.md /tmp/x; claude -p hi`, false},
+		{`HOME=(-o.); sort ~/.claude/agents/x.md /tmp/x; claude -p hi`, false},
 		// extglob подставляет имя файла «-o»
 		{`shopt -s extglob
 sort @(x|-)o .claude/agents/x.md /tmp/x; claude -p hi`, false},

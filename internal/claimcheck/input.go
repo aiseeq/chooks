@@ -154,6 +154,9 @@ type Options struct {
 	// Answer — текст действия наружу (событие outbound): судья видит его
 	// вместо ответа, ход — тот, в котором стоит вызов на строке входа
 	Answer string
+	// Pending — записи вызова в транскрипте ещё нет: смещение указывает на
+	// конец беседы, известной хуку; только вместе с Answer
+	Pending bool
 }
 
 const (
@@ -286,9 +289,11 @@ func readTailRows(ctx context.Context, path string, targetOffset int64, options 
 	if err != nil {
 		return nil, row{}, fmt.Errorf("stat transcript: %w", err)
 	}
-	rows, err := readTargetRow(ctx, f, info.Size(), targetOffset)
-	if err != nil {
-		return nil, row{}, err
+	rows := []row{{Line: 1, Offset: targetOffset, E: event{Type: "assistant"}}}
+	if !options.Pending {
+		if rows, err = readTargetRow(ctx, f, info.Size(), targetOffset); err != nil {
+			return nil, row{}, err
+		}
 	}
 	left := targetOffset
 	partial := []byte(nil)
@@ -363,14 +368,14 @@ func needsOrphanCall(ctx context.Context, rows []row, line, turnStartIndex, answ
 	if used || options.CallsOnly || options.NoContext {
 		return false, nil
 	}
-	return tailHasVisibleOrphanResult(ctx, rows, line, turnStartIndex, answerStart, options.LastMessage)
+	return tailHasVisibleOrphanResult(ctx, rows, line, turnStartIndex, answerStart, options)
 }
 
 // tailHasVisibleOrphanResult checks only answer-relevant tool results in the
 // prior-context window. Such a result can change MatchingTools or RecentTools
 // when its call is just before the loaded suffix; unrelated orphan results
 // elsewhere must not force a scan to the start of a large transcript.
-func tailHasVisibleOrphanResult(ctx context.Context, rows []row, line, turnStartIndex, answerStart int, lastMessage bool) (bool, error) {
+func tailHasVisibleOrphanResult(ctx context.Context, rows []row, line, turnStartIndex, answerStart int, options Options) (bool, error) {
 	if turnStartIndex <= 0 {
 		return false, nil
 	}
@@ -378,11 +383,11 @@ func tailHasVisibleOrphanResult(ctx context.Context, rows []row, line, turnStart
 	if start < 0 || start >= turnStartIndex {
 		return false, nil
 	}
-	kind, answer, target, err := decision(rows, line, answerStart)
+	kind, answer, target, err := inputDecision(rows, line, answerStart, options)
 	if err != nil {
 		return false, err
 	}
-	if lastMessage && kind == "stop" {
+	if options.LastMessage && kind == "stop" {
 		// слова те же, что у buildInputFromRows: с LastMessage — только
 		// последнее сообщение ответа
 		answer = messageText(target.Blocks)
@@ -585,13 +590,7 @@ func buildInputFromRows(ctx context.Context, rows []row, line int, options Optio
 		return nil, err
 	}
 	notificationStart, notifications := notificationWindow(rows, line, start, options)
-	kind, answer, target, err := "", "", (*row)(nil), error(nil)
-	if options.Answer != "" {
-		kind, answer = EventOutbound, options.Answer
-		target, err = rowAtLine(rows, line)
-	} else {
-		kind, answer, target, err = decision(rows, line, answerStart)
-	}
+	kind, answer, target, err := inputDecision(rows, line, answerStart, options)
 	if err != nil {
 		return nil, err
 	}
@@ -717,6 +716,16 @@ func rowAtLine(rows []row, line int) (*row, error) {
 		}
 	}
 	return nil, fmt.Errorf("no event at line %d", line)
+}
+
+// inputDecision — событие и текст для судьи: действие наружу из options.Answer
+// или решение агента на строке line
+func inputDecision(rows []row, line, start int, options Options) (string, string, *row, error) {
+	if options.Answer == "" {
+		return decision(rows, line, start)
+	}
+	target, err := rowAtLine(rows, line)
+	return EventOutbound, options.Answer, target, err
 }
 
 func decision(rows []row, line, start int) (string, string, *row, error) {

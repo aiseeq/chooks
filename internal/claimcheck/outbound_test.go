@@ -164,3 +164,57 @@ func TestSourceBeside(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code пишет запись вызова в транскрипт то до хука, то только после
+// него. Записи нет — судья всё равно получает текст и ход до конца файла
+func TestOutboundJudgesCallMissingFromTranscript(t *testing.T) {
+	judge := &outboundJudge{reply: func(string) string {
+		return `{"final":"PROJ-2628 ждёт ответа Олега","sourced":false,"marked":false,"evidence":"переписка с Олегом"}`
+	}}
+	h := testHook(t, judge)
+	h.Prompt = PromptOutbound
+	path := outboundTranscript(t, "curl -X POST $J/rest/api/3/issue/PROJ-2628/comment -d @/tmp/c.json")
+	started := time.Now()
+	got := h.Outbound(context.Background(), OutboundEvent{SessionID: "s1", TranscriptPath: path, ToolUseID: "not-written-yet", Channel: "jira", Text: "PROJ-2628 ждёт ответа Олега"})
+	if !got.Block || got.Result != OutcomeDeny {
+		t.Fatalf("got %+v", got)
+	}
+	if spent := time.Since(started); spent > outboundWait+3*time.Second {
+		t.Errorf("hook waited %s", spent)
+	}
+	for _, want := range []string{"отпиши в PROJ-2628", "rest/api/3/issue/PROJ-2628", "In Progress", "пришли две премии"} {
+		if !strings.Contains(judge.body, want) {
+			t.Errorf("judge does not see %q: %s", want, judge.body)
+		}
+	}
+}
+
+// Окно хвоста длинной беседы ищет вызовы по словам текста отправки, а не
+// ответа хода: ход, где агент ничего не написал, судится как любой другой
+func TestOutboundLongTranscriptWithoutAgentText(t *testing.T) {
+	use := func(id, command string) map[string]any {
+		return ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": command}}})
+	}
+	result := func(id, content string) map[string]any {
+		return map[string]any{"type": "user", "timestamp": "2026-01-01T00:00:02Z", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": content}}}}
+	}
+	events := []any{ev("user", "2026-01-01T00:00:00Z", "первый вопрос")}
+	// окно контекста — 2000 строк: беседа длиннее него и больше первого окна чтения
+	for i := range 1600 {
+		id := fmt.Sprintf("old%d", i)
+		events = append(events, ev("user", "2026-01-01T00:00:00Z", "ещё вопрос"), use(id, "ls"), result(id, strings.Repeat("вывод ", 80)),
+			ev("assistant", "2026-01-01T00:00:02Z", []any{map[string]any{"type": "text", "text": "готово"}}),
+			map[string]any{"type": "system", "subtype": "turn_duration", "timestamp": "2026-01-01T00:00:02Z"})
+	}
+	events = append(events, ev("user", "2026-01-01T00:00:03Z", "отпиши в PROJ-2628"), use("out1", "curl -X POST"))
+	path := fixture(t, events...)
+	for _, id := range []string{"out1", "not-written-yet"} {
+		judge := &outboundJudge{reply: func(string) string { return `{"final":"","sourced":false,"marked":false,"evidence":""}` }}
+		h := testHook(t, judge)
+		h.Prompt = PromptOutbound
+		got := h.Outbound(context.Background(), OutboundEvent{SessionID: "s-" + id, TranscriptPath: path, ToolUseID: id, Channel: "jira", Text: "Подпись поля изменена"})
+		if got.Result != OutcomePass || judge.calls != 1 {
+			t.Errorf("%s: %+v, judge calls %d", id, got, judge.calls)
+		}
+	}
+}

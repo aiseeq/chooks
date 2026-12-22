@@ -216,6 +216,11 @@ const (
 // последний ответ или вызов письма ещё могут быть не дописаны
 const transcriptWait = 15 * time.Second
 
+// outboundWait — сколько ждать запись вызова отправки. Claude Code бывает
+// пишет её только после хука; тогда вход строится без неё, по беседе до
+// конца файла
+const outboundWait = 2 * time.Second
+
 // Stop судит ответ в конце хода. Второй ответ после блока (stop_hook_active)
 // судье не идёт: один круг на ход, факт второго ответа — в журнал
 func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
@@ -770,6 +775,9 @@ func (h Hook) waitLine(ctx context.Context, path, answer string, latest bool, fi
 		return nil, errors.New("no transcript path in hook input")
 	}
 	wait := transcriptWait
+	if answer != "" {
+		wait = outboundWait
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		if third := time.Until(deadline) / 3; third < wait {
 			wait = third
@@ -812,9 +820,12 @@ func (h Hook) waitLine(ctx context.Context, path, answer string, latest bool, fi
 			continue
 		}
 		if found >= 0 {
-			return h.buildAt(ctx, path, found, answer)
+			return h.buildAt(ctx, path, found, answer, false)
 		}
 		if time.Now().After(deadline) {
+			if answer != "" && !cursor.lineStartUnknown {
+				return h.buildAt(ctx, path, cursor.offset, answer, true)
+			}
 			return nil, fmt.Errorf("transcript %s has no matching event yet (last candidate line %d)", path, lastLine)
 		}
 		select {
@@ -825,9 +836,10 @@ func (h Hook) waitLine(ctx context.Context, path, answer string, latest bool, fi
 	}
 }
 
-// buildAt строит вход судьи на записи по смещению offset; отмена ctx
-// возвращает сразу, не дожидаясь разбора транскрипта
-func (h Hook) buildAt(ctx context.Context, path string, offset int64, answer string) (*Input, error) {
+// buildAt строит вход судьи на записи по смещению offset (pending — записи
+// ещё нет, беседа берётся до offset); отмена ctx возвращает сразу, не
+// дожидаясь разбора транскрипта
+func (h Hook) buildAt(ctx context.Context, path string, offset int64, answer string, pending bool) (*Input, error) {
 	build := h.Build
 	if build == nil {
 		build = BuildInputAtOffset
@@ -838,7 +850,7 @@ func (h Hook) buildAt(ctx context.Context, path string, offset int64, answer str
 	}
 	done := make(chan result, 1)
 	go func() {
-		input, err := build(ctx, path, offset, Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt), NoContext: NoContext(h.Prompt), Answer: answer})
+		input, err := build(ctx, path, offset, Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt), NoContext: NoContext(h.Prompt), Answer: answer, Pending: pending})
 		done <- result{input, err}
 	}()
 	select {

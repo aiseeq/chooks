@@ -1156,6 +1156,13 @@ func TestDaemonOutsideShadowHooksMatchCLI(t *testing.T) {
 			if tc.command == hookUnderstandCheck {
 				writeFiles(t, cliFixture.root, map[string]string{"home/bin/claude": judgeStub})
 				writeFiles(t, proxyFixture.root, map[string]string{"home/bin/claude": judgeStub})
+				// Судья кладёт файлы вызова в TMPDIR своего процесса: у CLI это
+				// home/tmp, у демона — tmp; у живых сессий и демона папка есть
+				for _, dir := range []string{filepath.Join("home", "tmp"), "tmp"} {
+					if err := os.MkdirAll(filepath.Join(cliFixture.root, dir), 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			transcript := func(f fixture) string { return filepath.Join(f.work, "transcript.jsonl") }
 			instructionPath := filepath.Join(cliFixture.root, "home", ".claude", "CLAUDE.md")

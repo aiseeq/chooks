@@ -9,7 +9,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "SendMessage|Edit|Write|Bash",
+        "matcher": "SendMessage|Edit|Write|Bash|mcp__claude-artifacts__publish_files",
         "hooks": [{ "type": "command", "command": "$HOME/bin/chooks understand-check", "timeout": 90 }]
       }
     ],

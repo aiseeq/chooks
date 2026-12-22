@@ -21,6 +21,12 @@ type launchFixture struct {
 func newLaunchFixture(t *testing.T) launchFixture {
 	t.Helper()
 	root := t.TempDir()
+	// Каталог parent/child в тестах — вне репозитория, а TMPDIR у сессий общий
+	for dir := root; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			t.Fatalf("чужой %s выше каталога теста: убери его или задай другой TMPDIR", filepath.Join(dir, ".git"))
+		}
+	}
 	f := launchFixture{
 		repo:     filepath.Join(root, "repo"),
 		worktree: filepath.Join(root, "wt"),

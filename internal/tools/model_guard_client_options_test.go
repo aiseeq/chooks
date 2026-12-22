@@ -575,6 +575,19 @@ func TestModelGuardCandidateModelsSkipClientOptions(t *testing.T) {
 	}
 }
 
+// Порядок моделей из env файла настроек постоянный: по нему сверяют записи лога
+func TestModelGuardCandidateModelsOrder(t *testing.T) {
+	tool := modelGuardForTest(t, "opus claude-opus-9-1\n").ModelsOnly()
+	settings := `{"env":{"ANTHROPIC_SMALL_FAST_MODEL":"d","ANTHROPIC_MODEL":"c","ANTHROPIC_DEFAULT_SONNET_MODEL":"b","ANTHROPIC_DEFAULT_OPUS_MODEL":"a"}}`
+	input := &core.ToolInput{ToolName: "Bash", Command: "claude --settings '" + settings + "' -p hi", CWD: t.TempDir()}
+	for range 20 {
+		got := tool.CandidateModels(gitGuardTestContext(t), input)
+		if joined := strings.Join(got, ","); !strings.Contains(joined, "a,b,c,d") {
+			t.Fatalf("CandidateModels = %q, want a, b, c, d in this order", got)
+		}
+	}
+}
+
 // settingsModelJudge — модель в --settings и --plugin-dir судит и проверка
 // запуска (ModelsOnly): cl пользователя ставит --settings сам. В PreToolUse
 // сами опции — отказ (TestModelGuardClientOptionsRefused), и прежние случаи о

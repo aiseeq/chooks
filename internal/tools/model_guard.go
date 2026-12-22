@@ -3133,9 +3133,10 @@ func (found jsonModels) settings(raw []byte) []modelCandidate {
 	}
 	var env map[string]json.RawMessage
 	if json.Unmarshal(settings["env"], &env) == nil {
-		for name, raw := range env {
+		// Порядок постоянный: он виден в отказе и в логе решений
+		for _, name := range slices.Sorted(maps.Keys(env)) {
 			var value string
-			if json.Unmarshal(raw, &value) == nil {
+			if json.Unmarshal(env[name], &value) == nil {
 				found.addField(name, value)
 			}
 		}

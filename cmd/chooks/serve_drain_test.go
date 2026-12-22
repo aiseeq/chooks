@@ -249,13 +249,17 @@ func TestProxyLostDaemonHooks(t *testing.T) {
 		{name: "night-hint repeats", hook: hookNightHint, input: `{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"проверь подсказку"}`, wantStdout: "additionalContext", compareCLI: true, retry: true, telemetry: true, nightLocked: true, nightHint: true},
 		{name: "statusline is not repeated", hook: hookStatusLine, input: `{}`, code: exitError, lostMessage: "после «принято», хук не повторён"},
 	}
+	// Отдельный процесс CLI поднялся бы по /proc до живого claude, из которого
+	// запущен тест, и судил бы его модель. Проверку модели самого claude
+	// держат TestProxyRuntimeGuardFollowsProxyParent и runtime_guard_request_test
+	lostConfig := strings.Replace(serveConfig, "model_guard: {enabled: true}", "model_guard: {enabled: true, runtime_launch_guard: false}", 1)
 	covered := make(map[string]bool)
 	for _, tt := range tests {
 		covered[tt.hook] = true
 		t.Run(tt.name, func(t *testing.T) {
 			nightTZ := nightTestTZ()
 			home := t.TempDir()
-			config := serveConfig
+			config := lostConfig
 			if tt.config != "" {
 				config = tt.config
 			}
@@ -315,7 +319,7 @@ func TestProxyLostDaemonHooks(t *testing.T) {
 			if tt.compareCLI {
 				baseHome := t.TempDir()
 				writeFiles(t, baseHome, map[string]string{
-					".config/chooks/config.yaml": serveConfig,
+					".config/chooks/config.yaml": lostConfig,
 					".config/models/approved":    "opus claude-opus-9-1\nsonnet claude-sonnet-9-1\n",
 				})
 				if tt.nightHint {

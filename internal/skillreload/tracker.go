@@ -85,11 +85,7 @@ func (t tracker) loadSkill(ev transcriptEvent) error {
 		// Урезанная сжатием копия — тот же вызов: дочитать его Claude Code
 		// предлагает агенту сам
 		w.Base = w.LoadBase
-		// Запись прежней версии хука времени вызова не хранит: LoadedAt
-		// остаётся прежним до следующего вызова скилла
-		if !w.LoadBaseAt.IsZero() {
-			w.LoadedAt = w.LoadBaseAt
-		}
+		w.LoadedAt = w.LoadBaseAt
 		return nil
 	}
 	if ev.Kind == evSkillReinject && truncatedCopy(ev.Text) {

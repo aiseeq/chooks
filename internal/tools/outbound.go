@@ -19,7 +19,7 @@ import (
 // Outbound — текст, который команда Bash отправит людям от имени
 // пользователя (тикет outbound-claim-check-1221): запись в Jira и Bitbucket,
 // в Google Docs и Drive через workspace-cli и gdoc-import, черновик письма
-// himalaya, задача Jira из тикета (tk transfer). Unreadable — файлы тела,
+// himalaya, задача Jira из тикета (tk transfer) и через jira-new. Unreadable — файлы тела,
 // которые не прочитать до запуска: их текста в Text нет
 type Outbound struct {
 	Channel    string
@@ -98,6 +98,7 @@ func outboundTexts(command, cwd, home string, depth int) []Outbound {
 		return nil
 	}
 	plan := planSends(command, cwd, home, calls, outboundChannelMatch, true)
+	plan.addJiraNew()
 	var out []Outbound
 	add := func(channel, text string, unreadable []string) {
 		rebuilt := plan.rebuilt
@@ -519,7 +520,7 @@ var ticketTransfer = sync.OnceValue(func() *regexp.Regexp {
 // outboundCandidate — быстрый отбор: в команде есть канал записи людям
 func outboundCandidate(command string) bool {
 	return outboundEndpoint().MatchString(command) || outboundBase().MatchString(command) || strings.Contains(command, "workspace-cli") || strings.Contains(command, "$CLI") || strings.Contains(command, "${CLI}") ||
-		ticketTransfer().MatchString(command) || strings.Contains(command, "gdoc-import") || strings.Contains(command, "himalaya")
+		ticketTransfer().MatchString(command) || strings.Contains(command, "gdoc-import") || strings.Contains(command, jiraNew) || strings.Contains(command, "himalaya")
 }
 
 func outboundChannelMatch(word string) string {

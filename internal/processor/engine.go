@@ -36,6 +36,7 @@ type toolConstructor struct {
 var constructors = []toolConstructor{
 	{"git_guard", true}, {"rsync_guard", true}, {"jira_style", false},
 	{"kill_guard", false}, {"model_guard", false}, {"rm_guard", false}, {"write_guard", false},
+	{"jira_create", false},
 }
 
 // ToolNames — ключи всех проверок PreToolUse движка в config.yaml
@@ -83,6 +84,8 @@ func (e *Engine) initToolsForRequest(config *core.Config, request hookctx.Contex
 			tool, err = tools.NewJiraStyleTool(toolConfig, e.logger)
 		case "model_guard":
 			tool, err = tools.NewModelGuardTool(toolConfig, e.logger)
+		case "jira_create":
+			tool, err = tools.NewJiraCreateTool(toolConfig, e.logger)
 		case "write_guard":
 			tool, err = tools.NewWriteGuardTool(toolConfig, e.logger)
 		default:

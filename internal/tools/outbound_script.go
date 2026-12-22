@@ -94,12 +94,13 @@ func scriptCandidate(command string) bool { return strings.Contains(command, ".s
 
 // addGluedSends — отправки через функцию, где аргументы приклеены к адресу:
 // J(){ curl "$URL/rest/api/3/$@"; }; J "issue/PROJ-1/comment" -X POST -d "$b".
-// Первое слово вызова продолжает адрес, остальные — опции curl. $@ отдельным
-// словом раскрывает сам разбор
+// Первое слово вызова продолжает адрес, остальные — опции curl. То же в виде
+// "$URL/rest/api/3/$1" "${@:2}". $@ отдельным словом раскрывает сам разбор
 func (p *commandPlan) addGluedSends(i int, cwd string, expand, match func(string) string) error {
 	curl := &p.calls[i]
 	at := slices.IndexFunc(curl.Args, func(a string) bool {
-		return strings.HasSuffix(strings.Trim(a, `"`), "/$@")
+		a = strings.Trim(a, `"`)
+		return strings.HasSuffix(a, "/$@") || strings.HasSuffix(a, "/$1")
 	})
 	if at < 0 {
 		return nil
@@ -108,13 +109,21 @@ func (p *commandPlan) addGluedSends(i int, cwd string, expand, match func(string
 	if err != nil {
 		return err
 	}
-	base := strings.TrimSuffix(strings.Trim(curl.Args[at], `"`), "$@")
+	word := strings.Trim(curl.Args[at], `"`)
+	base, rest := word[:len(word)-len("$@")], curl.Args[at+1:]
+	restAt := 0 // место остальных слов вызова среди rest
+	if strings.HasSuffix(word, "$1") {
+		restAt = slices.IndexFunc(rest, func(a string) bool { return strings.Trim(a, `"`) == "${@:2}" })
+	}
 	for j := range p.calls {
 		c := p.calls[j]
 		if !functions[c.Name] || len(c.Args) == 0 {
 			continue
 		}
-		args := slices.Concat(curl.Args[:at], []string{base + strings.Trim(c.Args[0], `"`)}, c.Args[1:], curl.Args[at+1:])
+		args := slices.Concat(curl.Args[:at], []string{base + strings.Trim(c.Args[0], `"`)}, rest)
+		if restAt >= 0 {
+			args = slices.Insert(args, at+1+restAt, c.Args[1:]...)
+		}
 		if req := parseCurl(args, expand, match); req.url && req.write && !req.onlyReads(args) {
 			c.Args = args
 			p.sends = append(p.sends, commentSend{index: j, call: &c, req: req, cwd: cwd})

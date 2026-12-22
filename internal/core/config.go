@@ -200,6 +200,9 @@ func DefaultConfig() *Config {
 			"jira_style": {
 				Enabled: true,
 			},
+			"jira_create": {
+				Enabled: false,
+			},
 			"kill_guard": {
 				Enabled: true,
 			},

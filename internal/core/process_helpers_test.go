@@ -4,6 +4,8 @@ import (
 	"context"
 	"path/filepath"
 	"time"
+
+	"github.com/aiseeq/akit/v2/hookstate"
 )
 
 // Обёртки от окружения своего процесса нужны только тестам: хук передаёт
@@ -31,7 +33,7 @@ func LookupSessionState(sessionID string) (SessionState, bool, error) {
 
 // sessionStatePath возвращает путь к файлу состояния сессии
 func sessionStatePath(sessionID string) (string, error) {
-	return sessionStatePathIn(stateDir(), sessionID)
+	return hookstate.StatePath(stateDir(), sessionID)
 }
 
 // stateDir возвращает каталог для состояний сессий

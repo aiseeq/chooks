@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aiseeq/chooks/internal/atomicfile"
 	"github.com/aiseeq/chooks/internal/claimcheck"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/desktop"
@@ -91,16 +89,13 @@ func (j brokenJudge) Ask(context.Context, string, string) (string, questioncheck
 }
 
 // newClaimJudge — судья codex с промптом и схемой ответа версии prompt
-func newClaimJudge(request hookctx.Context, slotDir, prompt string) (claimcheck.Asker, error) {
+func newClaimJudge(request hookctx.Context, prompt string) (claimcheck.Asker, error) {
 	cli, err := newJudgeForRequest(claimModel, claimEffort, request)
 	if err != nil {
 		return nil, err
 	}
 	cli.Prompt = claimcheck.PromptText(prompt)
-	cli.OutputSchema, err = writeClaimSchemaVersion(slotDir, prompt)
-	if err != nil {
-		return nil, err
-	}
+	cli.OutputSchema = claimSchema(prompt)
 	return codexAsker{judge: cli}, nil
 }
 
@@ -120,7 +115,7 @@ func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, 
 	var picker claimcheck.Picker = workerPicker{For: budget}
 	judge := deps.judge
 	if judge == nil {
-		judge, err = newClaimJudge(request, slotDir, prompt)
+		judge, err = newClaimJudge(request, prompt)
 		if err != nil {
 			// судья не собрался: учётка ему не нужна, worker не зовётся
 			judge, picker = brokenJudge{err}, nil
@@ -145,27 +140,15 @@ func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, 
 	}, nil
 }
 
-// writeClaimSchemaVersion кладёт схему ответа рядом с местами судей: codex читает
-// её из файла. Файл переписывается, только если отличается
-func writeClaimSchemaVersion(dir, version string) (string, error) {
-	schema, name := claimcheck.Schema, "verdict-schema.json"
+// claimSchema — схема ответа судьи по версии промпта
+func claimSchema(version string) string {
 	switch version {
 	case "v6", "v8", "v8t", "v9", claimcheck.PromptOutbound:
-		schema, name = claimcheck.SchemaV6, "verdict-schema-v6.json"
+		return string(claimcheck.SchemaV6)
 	case "v7":
-		schema, name = claimcheck.SchemaV7, "verdict-schema-v7.json"
+		return string(claimcheck.SchemaV7)
 	}
-	path := filepath.Join(dir, name)
-	if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, schema) {
-		return path, nil
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create claim check dir: %w", err)
-	}
-	if err := atomicfile.Write(path, schema, 0o600); err != nil {
-		return "", fmt.Errorf("write judge schema: %w", err)
-	}
-	return path, nil
+	return string(claimcheck.Schema)
 }
 
 // claimAlert — уведомление на рабочий стол о сбоях судьи подряд, в фоне

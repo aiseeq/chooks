@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
+
+	"github.com/aiseeq/akit/v2/hookstate"
 )
 
 // SessionState описывает, чем занята сессия Claude Code.
@@ -75,7 +76,7 @@ func SaveSessionStateIn(ctx context.Context, runtimeDir, sessionID string, state
 		return nil
 	}
 
-	path, err := sessionStatePathIn(filepath.Join(runtimeDir, "sessions"), sessionID)
+	path, err := hookstate.StatePath(filepath.Join(runtimeDir, "sessions"), sessionID)
 	if err != nil {
 		return err
 	}
@@ -99,20 +100,17 @@ func SwapSessionStateIn(ctx context.Context, runtimeDir, sessionID string, from,
 	if sessionID == "" {
 		return false, nil
 	}
-	path, err := sessionStatePathIn(filepath.Join(runtimeDir, "sessions"), sessionID)
+	path, err := hookstate.StatePath(filepath.Join(runtimeDir, "sessions"), sessionID)
 	if err != nil {
 		return false, err
 	}
 	swapped := false
 	err = withStateLock(context.WithoutCancel(ctx), filepath.Dir(path), func() error {
-		data, err := os.ReadFile(path)
-		if os.IsNotExist(err) {
-			return nil
-		}
+		state, recorded, err := hookstate.ReadState(filepath.Dir(path), sessionID)
 		if err != nil {
 			return fmt.Errorf("cannot read session state: %w", err)
 		}
-		if SessionState(strings.TrimSpace(string(data))) != from {
+		if !recorded || SessionState(state.Text) != from {
 			return nil
 		}
 		if err := os.WriteFile(path, []byte(to), 0o644); err != nil {
@@ -165,21 +163,15 @@ func LookupSessionStateIn(runtimeDir, sessionID string) (SessionState, bool, err
 	if sessionID == "" {
 		return "", false, nil
 	}
-
-	path, err := sessionStatePathIn(filepath.Join(runtimeDir, "sessions"), sessionID)
+	state, recorded, err := hookstate.ReadState(filepath.Join(runtimeDir, "sessions"), sessionID)
 	if err != nil {
-		return "", false, err
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", false, nil
-		}
 		return "", false, fmt.Errorf("cannot read session state: %w", err)
 	}
+	if !recorded {
+		return "", false, nil
+	}
 
-	switch SessionState(strings.TrimSpace(string(data))) {
+	switch SessionState(state.Text) {
 	case StateWaiting:
 		return StateWaiting, true, nil
 	case StateDone:
@@ -193,16 +185,6 @@ func LookupSessionStateIn(runtimeDir, sessionID string) (SessionState, bool, err
 	default:
 		return StateWorking, true, nil
 	}
-}
-
-func sessionStatePathIn(dir, sessionID string) (string, error) {
-	// Имя сессии приходит извне и в путь попадать не должно
-	safeID := filepath.Base(strings.TrimSpace(sessionID))
-	if safeID == "" || safeID == "." || safeID == string(filepath.Separator) {
-		return "", fmt.Errorf("invalid session id %q: %w", sessionID, os.ErrInvalid)
-	}
-
-	return filepath.Join(dir, safeID), nil
 }
 
 // RuntimeDir возвращает каталог для недолговечных файлов chooks.
@@ -254,9 +236,13 @@ func SessionStateFiles(sessionID string) []string {
 	if sessionID == "" {
 		return nil
 	}
-	path, err := sessionStatePathIn("sessions", sessionID)
+	path, err := hookstate.StatePath("sessions", sessionID)
 	if err != nil { //nolint:silent-error-handling // некорректный ID по контракту означает отсутствие файлов состояния
 		return nil
 	}
-	return []string{path, path + tasksFileSuffix}
+	tasks, err := hookstate.BackgroundPath("sessions", sessionID)
+	if err != nil { //nolint:silent-error-handling // то же правило, что у StatePath выше
+		return nil
+	}
+	return []string{path, tasks}
 }

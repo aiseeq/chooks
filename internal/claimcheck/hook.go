@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/aiseeq/akit/v2/limitrefusal"
+	"github.com/aiseeq/akit/v2/oneshot"
 	"github.com/aiseeq/akit/v2/transcript"
 	"github.com/aiseeq/chooks/internal/questioncheck"
 	"github.com/aiseeq/chooks/internal/tailscan"
@@ -667,7 +668,7 @@ func (h Hook) askInSlot(ctx context.Context, body string, release func()) (strin
 }
 
 // AskAccount — вызов судьи на учётке от picker: единственный цикл выбора
-// учётки codex у chooks (хук и стенды). Отказ модели (TurnFailed) уходит
+// учётки codex у chooks (хук и стенды). Отказ модели (oneshot.Refusal) уходит
 // picker полным текстом: он решает, метить ли учётку, и выбирает замену;
 // вызов идёт на замену в том же бюджете, пока она не повторится. picker nil —
 // вызов без учётки (судья не codex). Возвращает и каталог учётки
@@ -685,7 +686,7 @@ func AskAccount(ctx context.Context, judge Asker, picker Picker, body string) (s
 	for {
 		answer, usage, err := judge.Ask(ctx, account.Home, body)
 		total = total.Add(usage)
-		var refused *questioncheck.TurnFailed
+		var refused *oneshot.Refusal
 		if err == nil || ctx.Err() != nil || !errors.As(err, &refused) {
 			return answer, total, account.Home, err
 		}
@@ -709,6 +710,10 @@ var authRe = sync.OnceValue(func() *regexp.Regexp {
 // failReason — класс сбоя судьи для журнала и уведомления
 func failReason(ctx context.Context, err error) string {
 	msg := err.Error()
+	// Текст ошибки сокращён: признак отказа ищем в полном
+	if refusal, ok := errors.AsType[*oneshot.Refusal](err); ok {
+		msg = refusal.Message
+	}
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return FailTimeout

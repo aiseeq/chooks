@@ -2,13 +2,13 @@ package core
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
+
+	"github.com/aiseeq/akit/v2/hookstate"
 )
 
 // abandonedTaskAge — сколько фоновая задача может висеть без отчёта, прежде
@@ -17,21 +17,16 @@ import (
 // задача сверх срока в худшем случае даёт один лишний звонок
 const abandonedTaskAge = 2 * time.Hour
 
-// tasksFileSuffix отличает файл учёта задач от файла состояния той же сессии
-const tasksFileSuffix = ".tasks"
-
 // TrackedTask — фоновая задача сессии, как её застал конец хода
-type TrackedTask struct {
-	ID          string    `json:"id"`
-	Type        string    `json:"type"`
-	Description string    `json:"description"`
-	Since       time.Time `json:"since"`
-}
+type TrackedTask hookstate.Task
 
 // Abandoned — задача висит дольше abandonedTaskAge, Claude её больше не ждёт
 func (t TrackedTask) Abandoned(now time.Time) bool {
 	return now.Sub(t.Since) >= abandonedTaskAge
 }
+
+// Agent — в задаче работают свои агенты, а не ожидание внешнего
+func (t TrackedTask) Agent() bool { return hookstate.Task(t).Agent() }
 
 // Background — фоновая работа сессии на конец последнего хода. Её читает
 // строка статуса: по ней человек видит, что держит сессию на паузе и можно
@@ -43,15 +38,6 @@ type Background struct {
 	// паузу не держат, но пропадут при перезапуске сессии
 	Crons     int `json:"crons"`
 	Schedules int `json:"schedules,omitempty"`
-}
-
-// agentTypes — типы фоновых задач, где работают свои агенты, а не ожидание
-// внешнего (shell, монитор)
-var agentTypes = map[string]bool{"subagent": true, "workflow": true}
-
-// Agent — в задаче работают свои агенты
-func (t TrackedTask) Agent() bool {
-	return agentTypes[t.Type]
 }
 
 // AgentsWorking — среди задач есть не брошенная задача агентов
@@ -78,18 +64,6 @@ func (b Background) Abandoned(now time.Time) bool {
 	return true
 }
 
-// artifactWatchPrefix — начало описания монитора, который Claude Code сам
-// ставит на каждую публикацию Artifact («live updates for artifact <url>
-// (auto-armed on publish)») и не снимает даже после /clear. Это ожидание
-// правок страницы, не работа агента: пользователь отвечает на страницы в
-// чате, а не на них самих
-const artifactWatchPrefix = "live updates for artifact "
-
-// artifactWatch — задача только следит за правками опубликованного Artifact
-func artifactWatch(task BackgroundTask) bool {
-	return task.Type == "monitor" && strings.HasPrefix(task.Description, artifactWatchPrefix)
-}
-
 // RecordBackgroundIn запоминает фоновую работу сессии на конец хода и
 // отбирает задачи, которых Claude ещё ждёт: всё из списка Claude Code, кроме
 // слежения за Artifact и висящих дольше abandonedTaskAge. Слежение за
@@ -98,16 +72,17 @@ func artifactWatch(task BackgroundTask) bool {
 // сбое учёта возвращается только ошибка: брошенные задачи не отличить от
 // живых, и чем заменить отбор, решает вызывающий
 func RecordBackgroundIn(runtimeDir, sessionID string, tasks []BackgroundTask, crons []SessionCron, now time.Time) ([]BackgroundTask, error) {
-	tasks = slices.DeleteFunc(slices.Clone(tasks), artifactWatch)
+	tasks = slices.DeleteFunc(slices.Clone(tasks), func(task BackgroundTask) bool {
+		return hookstate.Task{ID: task.ID, Type: task.Type, Description: task.Description}.ArtifactMonitor()
+	})
 	if sessionID == "" {
 		return tasks, nil
 	}
 
-	statePath, err := sessionStatePathIn(filepath.Join(runtimeDir, "sessions"), sessionID)
+	path, err := hookstate.BackgroundPath(filepath.Join(runtimeDir, "sessions"), sessionID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot record background tasks: %w", err)
 	}
-	path := statePath + tasksFileSuffix
 
 	if len(tasks) == 0 && len(crons) == 0 {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -116,7 +91,7 @@ func RecordBackgroundIn(runtimeDir, sessionID string, tasks []BackgroundTask, cr
 		return tasks, nil
 	}
 
-	previous, err := loadBackground(path)
+	previous, err := LoadBackgroundIn(runtimeDir, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +108,7 @@ func RecordBackgroundIn(runtimeDir, sessionID string, tasks []BackgroundTask, cr
 		if !known {
 			first = now
 		}
-		tracked := TrackedTask{ID: task.ID, Type: task.Type, Description: task.Description, Since: first}
+		tracked := TrackedTask(hookstate.Task{ID: task.ID, Type: task.Type, Description: task.Description, Since: first})
 		current.Tasks = append(current.Tasks, tracked)
 		if !tracked.Abandoned(now) {
 			active = append(active, task)
@@ -149,28 +124,15 @@ func RecordBackgroundIn(runtimeDir, sessionID string, tasks []BackgroundTask, cr
 // LoadBackgroundIn читает фоновую работу сессии на конец последнего хода.
 // Нет записи — работы нет
 func LoadBackgroundIn(runtimeDir, sessionID string) (Background, error) {
-	statePath, err := sessionStatePathIn(filepath.Join(runtimeDir, "sessions"), sessionID)
-	if err != nil {
-		return Background{}, err
-	}
-	return loadBackground(statePath + tasksFileSuffix)
-}
-
-// loadBackground читает файл учёта. Отсутствующий файл — задач ещё не видели
-func loadBackground(path string) (Background, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return Background{}, nil
-	}
+	background, _, err := hookstate.ReadBackground(filepath.Join(runtimeDir, "sessions"), sessionID)
 	if err != nil {
 		return Background{}, fmt.Errorf("cannot read background tasks: %w", err)
 	}
-
-	var background Background
-	if err := json.Unmarshal(data, &background); err != nil {
-		return Background{}, fmt.Errorf("cannot parse background tasks %s: %w", path, err)
+	var tasks []TrackedTask
+	for _, task := range background.Tasks {
+		tasks = append(tasks, TrackedTask(task))
 	}
-	return background, nil
+	return Background{Tasks: tasks, Crons: background.Crons, Schedules: background.Schedules}, nil
 }
 
 // saveBackground запоминает фоновую работу сессии

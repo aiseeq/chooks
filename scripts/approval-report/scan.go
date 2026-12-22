@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/aiseeq/akit/v2/transcript"
 )
 
 type scanner struct {
@@ -218,15 +220,6 @@ func eachLine(path string, fn func(n int, line []byte)) error {
 	}
 }
 
-type ccLine struct {
-	Type      string `json:"type"`
-	Timestamp string `json:"timestamp"`
-	Cwd       string `json:"cwd"`
-	Message   struct {
-		Content json.RawMessage `json:"content"`
-	} `json:"message"`
-}
-
 type ccPart struct {
 	Type      string          `json:"type"`
 	ID        string          `json:"id"`
@@ -304,10 +297,8 @@ func (x *subScan) readTime(line []byte) {
 	if x.inWindow || !bytes.Contains(line, []byte(`"timestamp"`)) {
 		return
 	}
-	var l struct {
-		Timestamp string `json:"timestamp"`
-	}
-	if json.Unmarshal(line, &l) != nil {
+	l, err := transcript.ParseRecord(line)
+	if err != nil { //nolint:silent-error-handling битая строка пропускается по требованиям отчёта
 		return
 	}
 	ts, err := time.Parse(time.RFC3339Nano, l.Timestamp)
@@ -319,8 +310,8 @@ func (x *subScan) readPrompt(n int, line []byte) {
 	if x.prompt || !bytes.Contains(line, []byte(`"type":"user"`)) {
 		return
 	}
-	var l ccLine
-	if json.Unmarshal(line, &l) != nil || l.Type != "user" {
+	l, err := transcript.ParseRecord(line)
+	if err != nil || l.Type != "user" {
 		return
 	}
 	x.prompt = true
@@ -336,9 +327,9 @@ func (x *subScan) readResult(n int, line []byte) {
 	if len(x.pending) == 0 || !bytes.Contains(line, []byte(`"tool_result"`)) {
 		return
 	}
-	var l ccLine
+	l, err := transcript.ParseRecord(line)
 	var parts []ccPart
-	if json.Unmarshal(line, &l) != nil || l.Type != "user" || json.Unmarshal(l.Message.Content, &parts) != nil {
+	if err != nil || l.Type != "user" || json.Unmarshal(l.Message.Content, &parts) != nil {
 		return
 	}
 	for i := range parts {
@@ -360,8 +351,8 @@ func (x *subScan) readToolUse(n int, line []byte) {
 	if !bytes.Contains(line, []byte(`"tool_use"`)) {
 		return
 	}
-	var l ccLine
-	if json.Unmarshal(line, &l) != nil || l.Type != "assistant" {
+	l, err := transcript.ParseRecord(line)
+	if err != nil || l.Type != "assistant" {
 		return
 	}
 	ts, err := time.Parse(time.RFC3339Nano, l.Timestamp)

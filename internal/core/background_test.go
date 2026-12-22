@@ -94,7 +94,7 @@ func TestRecordBackground_ForgetsFinishedTasks(t *testing.T) {
 	if _, err := RecordBackground("s1", nil, nil, start.Add(time.Minute)); err != nil {
 		t.Fatalf("учёт задач: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(runtimeDir, "chooks", "sessions", "s1"+tasksFileSuffix)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(runtimeDir, "chooks", "sessions", "s1.tasks")); !os.IsNotExist(err) {
 		t.Error("без задач файл учёта должен удаляться")
 	}
 
@@ -129,7 +129,7 @@ func TestRecordBackground_CorruptFileIsAnError(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "s1"+tasksFileSuffix), []byte("{broken"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "s1"+".tasks"), []byte("{broken"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

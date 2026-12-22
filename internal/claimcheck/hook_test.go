@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aiseeq/akit/v2/oneshot"
 	"github.com/aiseeq/chooks/internal/questioncheck"
 )
 
@@ -297,7 +298,7 @@ func TestPickerFailover(t *testing.T) {
 	ok := answerOf(okClaim)
 	judge.answer = func(account string) (string, error) {
 		if account == "/acc/work" {
-			return "", &questioncheck.TurnFailed{Message: refusal}
+			return "", &oneshot.Refusal{Message: refusal}
 		}
 		return ok(account)
 	}
@@ -329,7 +330,7 @@ func TestPickerFailover(t *testing.T) {
 // повторяется, ошибка — сбой судьи с классом limit по тексту темпа
 func TestPickerSameAccountStops(t *testing.T) {
 	judge := &stubJudge{answer: func(string) (string, error) {
-		return "", &questioncheck.TurnFailed{Message: "429 rate limit: too many requests"}
+		return "", &oneshot.Refusal{Message: "429 rate limit: too many requests"}
 	}}
 	h := testHook(t, judge)
 	picker := &stubPicker{current: workAccount}
@@ -380,7 +381,7 @@ func TestPickFailureClass(t *testing.T) {
 	}
 
 	refused := &stubJudge{answer: func(string) (string, error) {
-		return "", &questioncheck.TurnFailed{Message: "429 rate limit " + strings.Repeat("x", 900)}
+		return "", &oneshot.Refusal{Message: "429 rate limit " + strings.Repeat("x", 900)}
 	}}
 	h = testHook(t, refused)
 	h.Picker = &stubPicker{current: workAccount, outErr: fmt.Errorf("%w: worker exit status 2", ErrPick)}
@@ -794,5 +795,10 @@ func TestFailReasonTempoOnly(t *testing.T) {
 		if got := failReason(ctx, errors.New(msg)); got != want {
 			t.Errorf("failReason(%q) = %s, want %s", msg, got, want)
 		}
+	}
+	// Длинный отказ: в Error остаётся его хвост, признак темпа — в начале
+	long := fmt.Errorf("judge luna/high: %w", &oneshot.Refusal{CLI: "codex", Message: "429 rate limit" + strings.Repeat(" подробности", 60)})
+	if got := failReason(ctx, long); got != FailLimit {
+		t.Errorf("long refusal: failReason = %s, want %s", got, FailLimit)
 	}
 }

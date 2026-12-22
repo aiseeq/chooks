@@ -2,6 +2,7 @@ package questioncheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,9 +13,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aiseeq/akit/v2/oneshot"
 	"github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
+
+// approvedList — список одобренных моделей для подставных CLI
+func approvedList(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "approved")
+	if err := os.WriteFile(path, []byte("opus claude-opus-9-1\nluna gate/vendor/probe-luna\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
 
 // A local shell stub stands in for the model CLI; no model is invoked.
 func TestJudgeRequestEnvironment(t *testing.T) {
@@ -32,7 +44,7 @@ printf '{"result":"%s|%s|%s","is_error":false}' "$REQUEST_MARK" "$PWD" "${CLAUDE
 		t.Fatal(err)
 	}
 	req := hookctx.New(nil, nil, nil, []string{"PATH=" + bin, "REQUEST_MARK=one", "CLAUDE_PID=123"}, root, 456, 123)
-	judge := CLIJudge{Name: "opus", Effort: "high", Dir: work, Prompt: "test"}
+	judge := CLIJudge{Name: "opus", Approved: approvedList(t), Effort: "high", Dir: work, Prompt: "test"}
 	got, _, err := judge.Ask(hookctx.WithRequest(context.Background(), req), "test")
 	if err != nil || got != strings.Join([]string{"one", work, "unset"}, "|") {
 		t.Fatalf("result=%q err=%v", got, err)
@@ -58,10 +70,113 @@ exit 1
 		t.Fatal(err)
 	}
 	req := hookctx.New(nil, nil, nil, []string{"PATH=" + bin + ":/usr/bin:/bin"}, root, 456, 123)
-	judge := CLIJudge{Name: "luna", ID: "gpt-6-luna", Effort: "high", Dir: root, Prompt: "test"}
+	judge := CLIJudge{Name: "luna", Approved: approvedList(t), Effort: "high", Dir: root, Prompt: "test"}
 	_, _, err := judge.Ask(hookctx.WithRequest(context.Background(), req), "test")
 	if err == nil || !strings.Contains(err.Error(), "out of credits") || !strings.Contains(err.Error(), "exit status 1") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Отказ хода при коде 0 — отказ, даже если модель успела дать текст: иначе
+// обрывок ушёл бы в разбор как вердикт, а учётка осталась бы без метки
+func TestCodexFailedTurnOnZeroExitKeepsRefusalAndUsage(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	stub := `#!/bin/sh
+cat > /dev/null
+echo '{"type":"turn.completed","usage":{"input_tokens":19,"cached_input_tokens":7,"output_tokens":5}}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}'
+echo '{"type":"turn.failed","error":{"message":"full refusal text"}}'
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	req := hookctx.New(nil, nil, nil, []string{"PATH=" + bin + ":/usr/bin:/bin"}, root, 456, 123)
+	judge := CLIJudge{Name: "luna", Approved: approvedList(t), Effort: "high", Dir: root, Prompt: "test"}
+	answer, usage, err := judge.Ask(hookctx.WithRequest(context.Background(), req), "test")
+	if answer != "" {
+		t.Errorf("answer = %q, want none", answer)
+	}
+	var failed *oneshot.Refusal
+	if !errors.As(err, &failed) || failed.Message != "full refusal text" || failed.Err != nil {
+		t.Fatalf("err = %#v, want code-zero Refusal with full message", err)
+	}
+	if usage.InputTokens != 12 || usage.CachedInputTokens != 7 || usage.OutputTokens != 5 {
+		t.Fatalf("usage = %+v", usage)
+	}
+}
+
+// Расход opus доходит до журнала весь, с записью в кэш: по нему считают цену
+func TestClaudeUsageReachesCaller(t *testing.T) {
+	bin := t.TempDir()
+	stub := `#!/bin/sh
+cat > /dev/null
+echo '{"type":"result","is_error":false,"result":"answer","usage":{"input_tokens":3,"cache_creation_input_tokens":11,"cache_read_input_tokens":20,"output_tokens":7}}'
+`
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	req := hookctx.New(nil, nil, nil, []string{"PATH=" + bin + ":/usr/bin:/bin"}, bin, 456, 123)
+	judge := CLIJudge{Name: "opus", Approved: approvedList(t), Effort: "high", Dir: bin, Prompt: "test"}
+	answer, usage, err := judge.Ask(hookctx.WithRequest(context.Background(), req), "test")
+	if err != nil || answer != "answer" {
+		t.Fatalf("answer = %q, err = %v", answer, err)
+	}
+	if want := (Usage{InputTokens: 3, CachedInputTokens: 20, CacheWriteTokens: 11, OutputTokens: 7}); usage != want {
+		t.Fatalf("usage = %+v, want %+v", usage, want)
+	}
+}
+
+func TestCodexHomeAndOutputSchemaReachCLI(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	account := filepath.Join(root, "account")
+	work := filepath.Join(root, "work")
+	for _, dir := range []string{account, work} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	argsFile := filepath.Join(root, "args")
+	schemaFile := filepath.Join(root, "schema")
+	stdinFile := filepath.Join(root, "stdin")
+	stub := `#!/bin/sh
+printf '%s\n%s\n' "$CODEX_HOME" "$PWD" > '` + argsFile + `'
+prev=
+for arg in "$@"; do
+  if [ "$prev" = model ]; then echo "$arg" >> '` + argsFile + `'; fi
+  if [ "$prev" = schema ]; then cat "$arg" > '` + schemaFile + `'; fi
+  if [ "$arg" = --output-schema ]; then prev=schema; elif [ "$arg" = -m ]; then prev=model; else prev=; fi
+done
+cat > '` + stdinFile + `'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
+`
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	req := hookctx.New(nil, nil, nil, []string{"PATH=" + bin + ":/usr/bin:/bin", "CODEX_HOME=/wrong-account"}, root, 456, 123)
+	judge := CLIJudge{Name: "luna", Approved: approvedList(t), Effort: "high", Dir: work, Prompt: "test prompt", CodexHome: account, OutputSchema: `{"type":"object"}`}
+	got, _, err := judge.Ask(hookctx.WithRequest(context.Background(), req), "case")
+	if err != nil || got != "ok" {
+		t.Fatalf("Ask = %q, %v", got, err)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil || string(args) != account+"\n"+work+"\ngate/vendor/probe-luna\n" {
+		t.Fatalf("CODEX_HOME/cwd/model = %q, %v", args, err)
+	}
+	if got, err := os.ReadFile(schemaFile); err != nil || string(got) != `{"type":"object"}` {
+		t.Fatalf("schema = %q, %v", got, err)
+	}
+	input, err := os.ReadFile(stdinFile)
+	if err != nil || !strings.Contains(string(input), "test prompt") || !strings.Contains(string(input), "case") {
+		t.Fatalf("input = %q, %v", input, err)
 	}
 }
 
@@ -82,8 +197,7 @@ func TestKillJudgeGroups(t *testing.T) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	done := make(chan error, 1)
 	go func() {
-		_, err := runTracked(cmd)
-		done <- err
+		done <- runTracked(cmd)
 	}()
 	var child int
 	for deadline := time.Now().Add(10 * time.Second); child == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
@@ -142,7 +256,7 @@ func TestKillJudgeGroups(t *testing.T) {
 	if _, err := proc.ReadStat("/proc", child); !proc.Gone(err) {
 		t.Fatalf("judge child %d remains after Wait4: %v", child, err)
 	}
-	if _, err := runTracked(exec.Command("/bin/true")); err == nil {
+	if err := runTracked(exec.Command("/bin/true")); err == nil {
 		t.Error("judge started after KillJudgeGroups")
 	}
 }

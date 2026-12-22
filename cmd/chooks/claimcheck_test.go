@@ -255,7 +255,7 @@ func TestLetterJudgesCombined(t *testing.T) {
 			}
 			args, err := os.ReadFile(filepath.Join(e.pids, "codex-args"))
 			if err != nil || !strings.Contains(string(args), "CODEX_HOME="+filepath.Join(e.root, "home", ".codex")+" ") ||
-				!strings.Contains(string(args), "--output-schema "+filepath.Join(e.root, "run", "chooks", "claimcheck", "verdict-schema.json")) ||
+				!strings.Contains(string(args), "--output-schema ") ||
 				!strings.Contains(string(args), `model_reasoning_effort="high"`) || !strings.Contains(string(args), "-m gpt-6-luna") {
 				t.Errorf("codex args %q %v", args, err)
 			}

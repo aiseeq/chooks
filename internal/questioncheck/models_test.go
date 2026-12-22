@@ -16,7 +16,7 @@ func TestNewCLIJudgeReadsModelsApproved(t *testing.T) {
 	}
 	t.Setenv("MODELS_APPROVED", path)
 	judge, err := NewCLIJudge("probe", "high", t.TempDir())
-	if err != nil || judge.ID != "probe-id-1" {
+	if err != nil || judge.Approved != path {
 		t.Fatalf("judge = %+v, err = %v", judge, err)
 	}
 	if _, err := NewCLIJudge("opus", "high", t.TempDir()); err == nil {
@@ -29,18 +29,6 @@ func TestNewCLIJudgeReadsModelsApproved(t *testing.T) {
 	}
 	if _, err := NewCLIJudge("probe", "xhigh", t.TempDir()); err != nil {
 		t.Fatalf("xhigh не принято: %v", err)
-	}
-}
-
-// Маршрут из id списка доходит до клиента судьи: без него модель ушла бы другому поставщику
-func TestNewCLIJudgeKeepsRoute(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "approved")
-	if err := os.WriteFile(path, []byte("probe gate/vendor/probe-id-1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	judge, err := NewCLIJudgeFromPath("probe", "high", t.TempDir(), path)
-	if err != nil || judge.ID != "gate/vendor/probe-id-1" {
-		t.Fatalf("judge = %+v, err = %v", judge, err)
 	}
 }
 

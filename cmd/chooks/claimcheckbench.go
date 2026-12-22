@@ -132,10 +132,7 @@ func benchJudge(recorded, promptPath, model, effort string, final bool, perCall 
 	}
 	judge.Prompt = string(prompt)
 	if final {
-		judge.OutputSchema, err = writeClaimSchemaVersion(filepath.Join(filepath.Dir(judge.Dir), "claim-bench"), "v6")
-		if err != nil {
-			return nil, err
-		}
+		judge.OutputSchema = claimSchema("v6")
 	}
 	return cliAsker{judge: newPickedJudge(judge, perCall)}, nil
 }

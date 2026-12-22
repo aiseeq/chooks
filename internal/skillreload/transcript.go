@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aiseeq/akit/v2/transcript"
 )
 
 // loadHeader — начало текста, которым Claude Code кладёт скилл в контекст:
@@ -167,18 +169,6 @@ func forEachLine(path string, offset int64, deadline time.Time, handle lineHandl
 	}
 }
 
-// record — поля записи транскрипта, нужные хуку
-type record struct {
-	Type      string `json:"type"`
-	Subtype   string `json:"subtype"`
-	IsMeta    bool   `json:"isMeta"`
-	Timestamp string `json:"timestamp"`
-	Message   struct {
-		Content json.RawMessage `json:"content"`
-	} `json:"message"`
-	Attachment *attachment `json:"attachment"`
-}
-
 // attachment — вложение Claude Code. Поля разных типов вложений вместе
 type attachment struct {
 	Type string `json:"type"`
@@ -237,8 +227,8 @@ func parseLine(line []byte, withHooks bool) ([]transcriptEvent, error) {
 	if !worthParsing(line, withHooks) {
 		return nil, nil
 	}
-	var rec record
-	if err := json.Unmarshal(line, &rec); err != nil {
+	rec, err := transcript.ParseRecord(line)
+	if err != nil {
 		return nil, fmt.Errorf("transcript record is not JSON: %w", err)
 	}
 	at, err := time.Parse(time.RFC3339Nano, rec.Timestamp)
@@ -258,8 +248,12 @@ func parseLine(line []byte, withHooks bool) ([]transcriptEvent, error) {
 		return parseAssistant(rec, at)
 	case rec.Type == "system" && rec.Subtype == "compact_boundary":
 		return []transcriptEvent{{Kind: evCompact, At: at}}, nil
-	case rec.Attachment != nil:
-		return parseAttachment(rec.Attachment, at)
+	case len(rec.Attachment.Raw) > 0:
+		var attachment attachment
+		if err := json.Unmarshal(rec.Attachment.Raw, &attachment); err != nil {
+			return nil, fmt.Errorf("transcript attachment is not JSON: %w", err)
+		}
+		return parseAttachment(&attachment, at)
 	}
 	return nil, nil
 }
@@ -288,7 +282,7 @@ func worthParsing(line []byte, withHooks bool) bool {
 // /имя) и событие хука для сухого прогона. Копии текста в результатах
 // инструментов и в api-request-blob служебными сообщениями пользователя не
 // бывают
-func parseUser(rec record, at time.Time, withHooks bool) ([]transcriptEvent, error) {
+func parseUser(rec transcript.Record, at time.Time, withHooks bool) ([]transcriptEvent, error) {
 	var events []transcriptEvent
 	if withHooks {
 		events = append(events, transcriptEvent{Kind: evHook, At: at})
@@ -311,7 +305,7 @@ func parseUser(rec record, at time.Time, withHooks bool) ([]transcriptEvent, err
 
 // parseAssistant — ответ модели и вызовы Read, Edit, Write отслеживаемых
 // файлов в нём
-func parseAssistant(rec record, at time.Time) ([]transcriptEvent, error) {
+func parseAssistant(rec transcript.Record, at time.Time) ([]transcriptEvent, error) {
 	events := []transcriptEvent{{Kind: evAssistant, At: at}}
 	content := bytes.TrimSpace(rec.Message.Content)
 	if len(content) == 0 || content[0] != '[' {

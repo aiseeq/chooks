@@ -674,6 +674,38 @@ func TestIgnoresCopiesOfSnapshotText(t *testing.T) {
 	}
 }
 
+// Запись без вложения и с "attachment": null — не вложение и не ошибка: метка
+// в её тексте лишь пропускает строку к разбору
+func TestRecordWithoutAttachmentIsSkipped(t *testing.T) {
+	f := newFixture(t)
+	f.appendTranscript(`{"type":"summary","timestamp":"2026-11-10T10:00:00Z","note":{"type":"assistant"}}`+"\n",
+		`{"type":"attachment","timestamp":"2026-11-10T10:00:00Z","attachment":null,"note":{"type":"assistant"}}`+"\n")
+
+	result, err := scanTranscript(f.transcript, 0, time.Time{}, false)
+	if err != nil || !result.Complete || len(result.Broken) != 0 || len(result.Events) != 0 {
+		t.Fatalf("result = %+v, err = %v, want both records skipped without an error", result, err)
+	}
+}
+
+// Нечитаемый вход Edit — ошибка в Broken, а чтение идёт дальше: иначе смещение
+// осталось бы на этой записи и хук не увидел бы ничего после неё
+func TestMalformedToolInputIsReportedAndSkipped(t *testing.T) {
+	f := newFixture(t)
+	f.appendTranscript(`{"type":"assistant","timestamp":"2026-11-10T10:00:00Z","message":{"content":[{"type":"tool_use","name":"Edit","input":"malformed"}]}}` + "\n")
+	f.appendTranscript(`{"type":"system","subtype":"compact_boundary","timestamp":"2026-11-10T10:01:00Z"}` + "\n")
+
+	result, err := scanTranscript(f.transcript, 0, time.Time{}, false)
+	if err != nil || !result.Complete {
+		t.Fatalf("complete = %v, err = %v", result.Complete, err)
+	}
+	if len(result.Broken) != 1 || !strings.Contains(result.Broken[0].Error(), "Edit input is malformed") {
+		t.Errorf("broken = %v, want the malformed Edit input", result.Broken)
+	}
+	if n := len(result.Events); n == 0 || result.Events[n-1].Kind != evCompact {
+		t.Errorf("events = %+v, want the compaction after the broken record", result.Events)
+	}
+}
+
 func TestSubagentHasOwnTranscriptAndForkInherits(t *testing.T) {
 	f := newFixture(t)
 	base := time.Now().Add(-time.Hour)

@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aiseeq/chooks/internal/hookctx"
 	"time"
+
+	"github.com/aiseeq/chooks/internal/hookctx"
 )
 
 // fakeBody — тело поддельного ключа: его начала нет нигде, кроме ключа
@@ -63,7 +64,7 @@ func (*recordingCLI) capture(t *testing.T, model, input string) (string, string)
 	script("claude", `{"result":"{\"verdict\":\"pass\"}"}`)
 	script("codex", `{"type":"item.completed","item":{"type":"agent_message","text":"{\"verdict\":\"pass\"}"}}`)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	judge := CLIJudge{Name: model, ID: "id-" + model, Effort: "high", Dir: bin, Prompt: SaidPrompt}
+	judge := CLIJudge{Name: model, Approved: approvedList(t), Effort: "high", Dir: bin, Prompt: SaidPrompt}
 	req, err := hookctx.FromProcess()
 	if err != nil {
 		t.Fatal(err)
@@ -219,5 +220,38 @@ func TestNamesLikeKeyPrefixAreKept(t *testing.T) {
 				t.Errorf("name changed: %q", got)
 			}
 		})
+	}
+}
+
+// Ключ из ошибки CLI не доходит до журнала ни целиком, ни хвостом после среза:
+// текст ошибки пишут understand-check и claim-check
+func TestJudgeErrorHidesSecret(t *testing.T) {
+	key := fakeKey()
+	for name, message := range map[string]string{
+		"whole":      "Invalid key: " + key,
+		"at the cut": "Invalid key: " + key + " " + strings.Repeat("я", 280),
+	} {
+		for judgeName, stub := range map[string]string{
+			"opus": "cat > /dev/null\necho '" + message + "' >&2\nexit 1\n",
+			"luna": "cat > /dev/null\necho '{\"type\":\"turn.failed\",\"error\":{\"message\":\"" + message + "\"}}'\nexit 1\n",
+		} {
+			t.Run(judgeName+" "+name, func(t *testing.T) {
+				bin := t.TempDir()
+				for _, cli := range []string{"claude", "codex"} {
+					if err := os.WriteFile(filepath.Join(bin, cli), []byte("#!/bin/sh\n"+stub), 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				req := hookctx.New(nil, nil, nil, []string{"PATH=" + bin + ":/usr/bin:/bin"}, bin, 456, 123)
+				judge := CLIJudge{Name: judgeName, Approved: approvedList(t), Effort: "high", Dir: bin, Prompt: "test"}
+				_, _, err := judge.Ask(hookctx.WithRequest(context.Background(), req), "test")
+				if err == nil {
+					t.Fatal("no error from a failed CLI")
+				}
+				if strings.Contains(err.Error(), fakeBody[len(fakeBody)-8:]) {
+					t.Fatalf("the error carries the key or its tail: %v", err)
+				}
+			})
+		}
 	}
 }

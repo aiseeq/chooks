@@ -23,6 +23,43 @@ func writeFile(t *testing.T, path, body string) {
 	}
 }
 
+func TestSubagentTranscriptRecordAndMalformedLine(t *testing.T) {
+	at, err := time.Parse(time.RFC3339, "2026-11-10T10:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &subScan{
+		s: &scanner{home: testHome, from: at.Add(-time.Minute), to: at.Add(time.Minute)},
+		a: &Agent{Master: "test"}, pending: map[string]int{},
+	}
+	x.readToolUse(1, []byte(`{"type":"assistant","timestamp":"2026-11-10T10:00:00Z","cwd":"/tmp/from-transcript","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"XDG_CONFIG_HOME=/tmp/c graft deploy test"}}]}}`))
+	if len(x.recs) != 1 || len(x.recs[0].V.Possible) != 1 || x.recs[0].V.Possible[0].Prod != "проба: каталог /tmp/from-transcript" {
+		t.Fatalf("record from transcript cwd = %+v", x.recs)
+	}
+	before := len(x.recs)
+	x.readToolUse(2, []byte(`{"type":"assistant","timestamp":`))
+	if len(x.recs) != before {
+		t.Fatalf("malformed transcript row was not skipped: %+v", x.recs)
+	}
+}
+
+// Относительный путь из вывода `sub -F` считается от каталога записи с этим выводом
+func TestSubagentSpecResultUsesRecordCwd(t *testing.T) {
+	at, err := time.Parse(time.RFC3339, "2026-11-10T10:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &subScan{
+		s: &scanner{home: testHome, from: at.Add(-time.Minute), to: at.Add(time.Minute)},
+		a: &Agent{Master: "test"}, pending: map[string]int{},
+	}
+	x.readToolUse(1, []byte(`{"type":"assistant","timestamp":"2026-11-10T10:00:00Z","cwd":"`+testHome+`/.claude","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sub -F \"$TMPDIR/x.spec\""}}]}}`))
+	x.readResult(2, []byte(`{"type":"user","timestamp":"2026-11-10T10:00:01Z","cwd":"`+testHome+`/.claude","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"sub: 1 replacement in 1 file: skills/a/SKILL.md 1 (line 2)"}]}}`))
+	if len(x.recs) != 1 || len(x.recs[0].V.Hits) != 1 || x.recs[0].V.Hits[0].Target != testHome+"/.claude/skills/a/SKILL.md" {
+		t.Fatalf("records = %+v, errs = %v, want the target under the record cwd", x.recs, x.errs)
+	}
+}
+
 // Синтетическое дерево транскриптов: основная сессия не считается, ссылки — id:строка и задача/attN:строка.
 func TestScanTree(t *testing.T) {
 	root := t.TempDir()

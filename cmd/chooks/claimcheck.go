@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/aiseeq/chooks/internal/hookctx"
 	"github.com/aiseeq/chooks/internal/marks"
 	"github.com/aiseeq/chooks/internal/questioncheck"
+	"github.com/aiseeq/chooks/internal/tools"
 	"github.com/aiseeq/chooks/internal/tools/notifier"
 	"github.com/aiseeq/chooks/internal/understandcheck"
 )
@@ -148,7 +150,7 @@ func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, 
 func writeClaimSchemaVersion(dir, version string) (string, error) {
 	schema, name := claimcheck.Schema, "verdict-schema.json"
 	switch version {
-	case "v6", "v8", "v8t", "v9":
+	case "v6", "v8", "v8t", "v9", claimcheck.PromptOutbound:
 		schema, name = claimcheck.SchemaV6, "verdict-schema-v6.json"
 	case "v7":
 		schema, name = claimcheck.SchemaV7, "verdict-schema-v7.json"
@@ -239,6 +241,71 @@ func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger 
 	if err := json.NewEncoder(out).Encode(stopBlockOutput{Decision: "block", Reason: outcome.Reason}); err != nil {
 		logger.Warn("claim check block not printed", "error", err)
 	}
+}
+
+// outcomeSplit — отказ без судьи: текст отправки собирает программа в той же
+// команде
+const outcomeSplit = "deny_split"
+
+func splitReason(r tools.Rebuilt) string {
+	what := fmt.Sprintf("файл %s меняет %s в этой же команде", r.File, r.By)
+	if r.File == "" {
+		what = fmt.Sprintf("тело собирает %s из файлов, путь к которым вычисляется при запуске", r.By)
+	}
+	return "Проверка утверждений (claim-check): " + what + ", поэтому текст людям до отправки не прочитать. " +
+		"Раздели команду: сначала подготовь файл с готовым текстом, следующей командой отправь его."
+}
+
+// runClaimOutbound проверяет текст людям из команды Bash (тикет
+// outbound-claim-check-1221): все каналы команды — одним судьёй. Файл тела,
+// который не прочитать до запуска, — в журнал, текст судится без него
+func runClaimOutbound(ctx context.Context, input *core.ToolInput, sends []tools.Outbound, config *core.Config, logger core.Logger) claimcheck.Outcome {
+	var channels, texts, unreadable []string
+	var rebuilt []tools.Rebuilt
+	for _, s := range sends {
+		rebuilt = append(rebuilt, s.Rebuilt...)
+		channels = append(channels, s.Channel)
+		texts = append(texts, s.Text)
+		unreadable = append(unreadable, s.Unreadable...)
+	}
+	if len(rebuilt) > 0 {
+		logger.Info("claim check outbound", "session", input.SessionID, "channel", strings.Join(channels, ","), "outcome", outcomeSplit, "file", rebuilt[0].File, "by", rebuilt[0].By)
+		return claimcheck.Outcome{Result: outcomeSplit, Block: true, Reason: splitReason(rebuilt[0])}
+	}
+	if len(unreadable) > 0 {
+		logger.Warn("claim check outbound body unreadable, judged without it", "session", input.SessionID, "files", unreadable)
+	}
+	text := strings.TrimSpace(strings.Join(texts, "\n\n"))
+	if text == "" {
+		return claimcheck.Outcome{Result: claimcheck.OutcomeSkip}
+	}
+	budget := claimSendBudget
+	if deps := claimDepsOf(ctx); deps.sendBudget > 0 {
+		budget = deps.sendBudget
+	}
+	outbound := *config
+	outbound.Tools = maps.Clone(config.Tools)
+	if outbound.Tools == nil {
+		outbound.Tools = make(map[string]core.ToolConfig)
+	}
+	tool := outbound.Tools[claimCheckTool]
+	tool.Prompt = claimcheck.PromptOutbound
+	outbound.Tools[claimCheckTool] = tool
+	hook, err := newClaimHook(ctx, &outbound, logger, budget)
+	if err != nil {
+		logger.Warn("claim check unavailable, outbound let through", "error", err)
+		return claimcheck.Outcome{Result: claimcheck.OutcomeError}
+	}
+	outcome := hook.Outbound(ctx, claimcheck.OutboundEvent{
+		SessionID:      input.SessionID,
+		Name:           sessionNameOf(ctx, logger),
+		TranscriptPath: input.TranscriptPath,
+		ToolUseID:      input.ToolUseID,
+		Channel:        strings.Join(channels, ", "),
+		Text:           text,
+	})
+	logger.Info("claim check outbound", "session", input.SessionID, "channel", strings.Join(channels, ","), "outcome", outcome.Result)
+	return outcome
 }
 
 // runClaimSend проверяет письмо SendMessage: метки времени — при любом

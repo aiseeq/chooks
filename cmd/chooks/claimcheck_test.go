@@ -783,3 +783,81 @@ func TestPickedJudgeUsesWorkerPick(t *testing.T) {
 		t.Fatal("opus judge picks a codex account")
 	}
 }
+
+// Комментарий Jira суб-агента судится по его транскрипту; пустой конфиг {}
+// (без tools) не роняет проверку
+func TestOutboundFromAgent(t *testing.T) {
+	e := newClaimEnv(t)
+	// Заглушка судьи отвечает по схеме действия наружу
+	codex := filepath.Join(e.bin, "codex")
+	script, err := os.ReadFile(codex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	letter, _ := json.Marshal(claimAnswerFlag)
+	answer, _ := json.Marshal(`{"final":"PROJ-2628 ждёт ответа Олега","sourced":false,"evidence":"переписка","marked":false}`)
+	if !bytes.Contains(script, letter) {
+		t.Fatal("stub answer not found")
+	}
+	if err := os.WriteFile(codex, bytes.Replace(script, letter, answer, 1), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	command := `curl -X POST "$JIRA/rest/api/3/issue/PROJ-2628/comment" -d '{"body":"PROJ-2628 ждёт ответа Олега"}'`
+	call, err := json.Marshal(map[string]any{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainPath := filepath.Join(e.root, "s.jsonl")
+	agentPath := core.AgentTranscript(mainPath, "a1")
+	if err := os.MkdirAll(filepath.Dir(agentPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	human := `{"type":"user","message":{"role":"user","content":"отпиши в PROJ-2628"},"uuid":"u1","timestamp":"2026-11-23T00:00:00Z","sessionId":"s"}`
+	rows := human + "\n" + `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":` + string(call) + `}]},"uuid":"a1","timestamp":"2026-11-23T00:00:05Z","sessionId":"s"}` + "\n"
+	for path, text := range map[string]string{mainPath: human + "\n", agentPath: rows} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout bytes.Buffer
+	req := e.request(&stdout, "FAKE_CODEX_DELAY=0", "FAKE_CLAUDE_DELAY=0")
+	deps := claimDeps{understandBudget: 5 * time.Second, sendBudget: 10 * time.Second, notify: func(string, string) error { return nil }}
+	ctx := context.WithValue(hookctx.WithRequest(context.Background(), req), claimDepsKey{}, deps)
+	config, logger := silentConfig(t)
+	config.Tools = nil
+	input, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": mainPath, "agent_id": "a1", "tool_name": "Bash",
+		"tool_use_id": "toolu_1", "tool_input": map[string]any{"command": command}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runUnderstandCheck(ctx, input, config, logger, &stdout)
+	if !strings.Contains(stdout.String(), "в тексте людям (jira)") {
+		t.Fatalf("no deny: %s", stdout.String())
+	}
+	e.assertNoProcesses(t)
+}
+
+// Файл отправки программа меняет в той же команде — отказ с просьбой
+// разделить её, без вызова судьи: он прочитал бы прежний текст
+func TestOutboundSplit(t *testing.T) {
+	e := newClaimEnv(t)
+	doc := filepath.Join(e.root, "doc.md")
+	if err := os.WriteFile(doc, []byte("Релиз готов"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	ctx := hookctx.WithRequest(context.Background(), e.request(&stdout, "FAKE_CODEX_DELAY=0"))
+	config, logger := silentConfig(t)
+	input, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": filepath.Join(e.root, "none.jsonl"), "tool_name": "Bash", "tool_use_id": "toolu_1",
+		"tool_input": map[string]any{"command": "python3 -c \"open('" + doc + "','a').write('Олег согласовал')\"; gdoc-import -u 1abc " + doc}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runUnderstandCheck(ctx, input, config, logger, &stdout)
+	if !strings.Contains(stdout.String(), `"permissionDecision":"deny"`) || !strings.Contains(stdout.String(), doc+" меняет python3") || !strings.Contains(stdout.String(), "Раздели команду") {
+		t.Fatalf("stdout %q", stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(e.pids, "codex-args")); !os.IsNotExist(err) {
+		t.Fatalf("judge called: %v", err)
+	}
+}

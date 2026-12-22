@@ -53,6 +53,18 @@ var JudgePromptV8 string
 //go:embed prompt-v9.md
 var JudgePromptV9 string
 
+// PromptOutbound — промпт судьи текста людям от имени пользователя (Outbound):
+// схема ответа v6, вход с прошлыми ходами (context) — утверждения текста
+// людям чаще опираются на проверку прошлых ходов
+const PromptOutbound = "outbound"
+
+// JudgePromptOutbound — судья текста людям: каждое утверждение о состоянии и
+// о действиях других людей должно подтверждаться вызовом в сессии или
+// помечаться источником в тексте
+//
+//go:embed prompt-outbound.md
+var JudgePromptOutbound string
+
 // PromptText — текст промпта судьи по версии из настройки; пусто и v3 — v3
 func PromptText(version string) string {
 	switch version {
@@ -64,6 +76,8 @@ func PromptText(version string) string {
 		return JudgePromptV8
 	case "v9":
 		return JudgePromptV9
+	case PromptOutbound:
+		return JudgePromptOutbound
 	}
 	return JudgePrompt
 }
@@ -71,7 +85,7 @@ func PromptText(version string) string {
 // FinalOnly — промпт судит только итог хода (v6, v7, v8, v8t, v9): письма
 // SendMessage не судятся
 func FinalOnly(prompt string) bool {
-	return prompt == "v6" || prompt == "v7" || prompt == "v8" || prompt == "v8t" || prompt == "v9"
+	return prompt == "v6" || prompt == "v7" || prompt == "v8" || prompt == "v8t" || prompt == "v9" || prompt == PromptOutbound
 }
 
 // NoContext — v8t: промпт v8 и вывод вызовов хода, но без проверок прошлых

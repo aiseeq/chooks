@@ -436,6 +436,8 @@ func TestJiraStyleSendForms(t *testing.T) {
 		{"правка задачи, не комментария", "/", auth + "-X PUT -d @" + bad + ` "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1"`, ""},
 		{"правка задачи и чтение комментариев", "/", auth + "-X PUT -d @" + bad + ` "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1"; curl -s` + url, ""},
 		{"чтение комментариев", "/", auth + "-X GET" + url + ` | grep -c "Готово — выкачено"`, ""},
+		{"запись, затем чтение через --next", "/", auth + `-X POST -d '{"body":"Готово — выкачено"}'` + url + " --next -X GET https://x.example", "jira_comment_style"},
+		{"две записи через --next", "/", auth + "-X POST -d @" + clean + url + " --next -X POST -d @" + bad + url, "jira_comment_style"},
 		{"grep по адресу", "/", `grep -rn "rest/api/3/issue/PROJ-1/comment" docs/ -X POST # заметка — не отправка`, ""},
 		{"echo адреса в файл", "/", `echo 'curl -d @x.json $JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment — пример' > ` + dir + "/note.txt", ""},
 		{"чистый файл", "/", auth + "-X POST -d @" + clean + url, ""},

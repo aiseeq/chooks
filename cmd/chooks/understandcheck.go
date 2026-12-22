@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aiseeq/chooks/internal/claimcheck"
+	"github.com/aiseeq/chooks/internal/tools"
 
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -70,6 +71,9 @@ func runUnderstandCheck(ctx context.Context, data []byte, config *core.Config, l
 	writeCheckOutcomes(results.understand, results.claim, input, logger, out)
 }
 
+// publishFilesTool — публикация страницы для людей (Artifact по файлам)
+const publishFilesTool = "mcp__claude-artifacts__publish_files"
+
 type checkResults struct {
 	understand understandcheck.Outcome
 	claim      claimcheck.Outcome
@@ -79,10 +83,44 @@ type checkResults struct {
 // свой срок
 func runChecks(ctx context.Context, input, claimInput *core.ToolInput, understandOn bool, config *core.Config, logger core.Logger) checkResults {
 	var results checkResults
-	claimOn := input.ToolName == "SendMessage" && input.AgentID == "" && claimEnabled(config)
+	claimOn := claimEnabled(config)
+	if input.AgentID != "" {
+		// Текст людям от имени пользователя шлёт и суб-агент: ход и проверки —
+		// в его транскрипте. Письма суб-агента — внутренние, их не судят
+		claimOn = claimOn && input.ToolName != "SendMessage"
+		agentInput := *claimInput
+		agentInput.TranscriptPath = core.AgentTranscript(claimInput.TranscriptPath, input.AgentID)
+		agentInput.SessionID = claimInput.SessionID + "-" + input.AgentID
+		claimInput = &agentInput
+	}
 	var wg sync.WaitGroup
-	if claimOn {
+	switch {
+	case !claimOn:
+	case input.ToolName == "SendMessage":
 		wg.Go(func() { results.claim = runClaimSend(ctx, claimInput, config, logger) })
+	case input.ToolName == "Bash":
+		home, err := hookctx.UserHomeDir(ctx)
+		if err != nil { //nolint:fallback-return без home проверка идёт дальше: пути ~ не раскрыты и уходят в Unreadable, текст команды всё равно судится
+			logger.Warn("claim check outbound: home unknown, ~ paths unread", "error", err)
+		}
+		if sends := tools.OutboundTexts(claimInput.Command, claimInput.CWD, home); len(sends) > 0 {
+			wg.Go(func() { results.claim = runClaimOutbound(ctx, claimInput, sends, config, logger) })
+		}
+	case input.ToolName == publishFilesTool:
+		// Срабатывает, когда matcher understand-check в settings включает
+		// инструмент публикации страниц (дифф — лиду, тикет
+		// outbound-claim-check-1221)
+		var call struct {
+			Files []tools.PageFile `json:"files"`
+		}
+		if err := json.Unmarshal(input.ToolInput, &call); err != nil {
+			logger.Warn("claim check page input unreadable, call let through", "error", err)
+			break
+		}
+		if len(call.Files) > 0 {
+			sends := []tools.Outbound{tools.OutboundPage(call.Files)}
+			wg.Go(func() { results.claim = runClaimOutbound(ctx, claimInput, sends, config, logger) })
+		}
 	}
 	if understandOn {
 		// transcript_path остаётся как его дал запрос: он пишется в журнал и

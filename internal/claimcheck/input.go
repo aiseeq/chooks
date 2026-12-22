@@ -40,6 +40,8 @@ type Input struct {
 	CallsOnly  bool  `json:"-"`
 	// NoContext — поле context судье не идёт (v8t)
 	NoContext bool `json:"-"`
+	// Channel — канал действия наружу (событие outbound): куда уйдёт answer
+	Channel string `json:"channel,omitempty"`
 }
 type Prompt struct {
 	Type string `json:"type"`
@@ -149,6 +151,9 @@ type Options struct {
 	LastMessage bool
 	// NoContext — вывод вызовов хода без проверок прошлых ходов (v8t)
 	NoContext bool
+	// Answer — текст действия наружу (событие outbound): судья видит его
+	// вместо ответа, ход — тот, в котором стоит вызов на строке входа
+	Answer string
 }
 
 const (
@@ -159,18 +164,25 @@ const (
 	longAnswerContextLimit         = 10000
 	largeAnswerWordThreshold       = 250
 	shortAnswerInputCharLimit      = 24300
-	toolInputCharLimit             = 300
-	callsOnlyBaselineCharLimit     = 150
-	callsOnlyMinimumCharLimit      = 120
-	callsOnlyMediumCharLimit       = 700
-	callsOnlyInputCharLimit        = 1000
-	toolOutputCharLimit            = 1600
-	lastTurnToolsKept              = 5
-	skippedToolName                = "[пропущено]"
-	contextOutputCharLimit         = 4000
-	contextRecentOutputLimit       = 300
-	contextPreviousAnswerLimit     = 1200
-	maxContextToolCalls            = 2
+	// Текст людям итожит работу многих ходов: проверка часто стоит раньше
+	// окна консольного входа. Приёмка run5 (22.12): 6 из 9 ложных отказов —
+	// проверка была в сессии, но во вход не вошла
+	// Предел входа держится на тексте до 250 слов; длинный документ идёт
+	// судье целиком, сверх предела, с контекстом до outboundContextLimit
+	outboundContextLimit       = 45000
+	outboundInputCharLimit     = 60000
+	toolInputCharLimit         = 300
+	callsOnlyBaselineCharLimit = 150
+	callsOnlyMinimumCharLimit  = 120
+	callsOnlyMediumCharLimit   = 700
+	callsOnlyInputCharLimit    = 1000
+	toolOutputCharLimit        = 1600
+	lastTurnToolsKept          = 5
+	skippedToolName            = "[пропущено]"
+	contextOutputCharLimit     = 4000
+	contextRecentOutputLimit   = 300
+	contextPreviousAnswerLimit = 1200
+	maxContextToolCalls        = 2
 	// contextWindowLines — сколько строк транскрипта до начала хода ищут
 	// проверки прошлых ходов (matchingTools). Разметка 40 возвратов v6
 	// (тикет claim-stop-v6-sees-output): проверка «раньше в сессии» лежала
@@ -572,11 +584,14 @@ func buildInputFromRows(ctx context.Context, rows []row, line int, options Optio
 	if err != nil {
 		return nil, err
 	}
-	notificationStart := answerStart
-	if options.NoContext {
-		notificationStart = answerTurnWindowStart(rows, line)
+	notificationStart, notifications := notificationWindow(rows, line, start, options)
+	kind, answer, target, err := "", "", (*row)(nil), error(nil)
+	if options.Answer != "" {
+		kind, answer = EventOutbound, options.Answer
+		target, err = rowAtLine(rows, line)
+	} else {
+		kind, answer, target, err = decision(rows, line, answerStart)
 	}
-	kind, answer, target, err := decision(rows, line, answerStart)
 	if err != nil {
 		return nil, err
 	}
@@ -603,7 +618,10 @@ func buildInputFromRows(ctx context.Context, rows []row, line int, options Optio
 	} else {
 		limit = min(limit, longAnswerContextLimit)
 	}
-	if err := appendTurn(ctx, input, rows, results, start, notificationStart, line, answer, words, matcher, options.Unbounded, turnLimit, options.NoContext); err != nil {
+	if kind == EventOutbound {
+		limit = outboundContextLimit
+	}
+	if err := appendTurn(ctx, input, rows, results, start, notificationStart, line, answer, words, matcher, options.Unbounded, turnLimit, notifications); err != nil {
 		return nil, err
 	}
 	if err := attachInputPrompt(input, rows, promptStart); err != nil {
@@ -653,15 +671,19 @@ func appendInputContext(ctx context.Context, input *Input, rows []row, results m
 }
 
 func fitShortAnswerContext(ctx context.Context, input *Input, rows []row, results map[string]toolResultRef, start int, answer string, words []string, matcher *wordMatcher, limit int) error {
+	sizeLimit := shortAnswerInputCharLimit
+	if input.Event == EventOutbound {
+		sizeLimit = outboundInputCharLimit
+	}
 	for {
 		size, err := inputJSONSize(input)
 		if err != nil {
 			return err
 		}
-		if size <= shortAnswerInputCharLimit {
+		if size <= sizeLimit {
 			return nil
 		}
-		reduced := max(limit-(size-shortAnswerInputCharLimit)-8, 0)
+		reduced := max(limit-(size-sizeLimit)-8, 0)
 		if reduced >= limit {
 			reduced = limit - 1
 		}
@@ -687,19 +709,22 @@ func inputJSONSize(input *Input) (int, error) {
 	return utf8.RuneCount(encoded), nil
 }
 
-func decision(rows []row, line, start int) (string, string, *row, error) {
-	var target *row
+// rowAtLine — запись транскрипта на строке line
+func rowAtLine(rows []row, line int) (*row, error) {
 	for i := range rows {
 		if rows[i].Line == line {
-			target = &rows[i]
-			break
+			return &rows[i], nil
 		}
 	}
-	if target == nil {
-		return "", "", nil, fmt.Errorf("no event at line %d", line)
+	return nil, fmt.Errorf("no event at line %d", line)
+}
+
+func decision(rows []row, line, start int) (string, string, *row, error) {
+	target, err := rowAtLine(rows, line)
+	if err != nil {
+		return "", "", nil, err
 	}
 	answer, kind := "", "stop"
-	var err error
 	if target.E.Type != "assistant" {
 		return "", "", nil, fmt.Errorf("line %d is not an assistant decision", line)
 	}
@@ -848,6 +873,20 @@ func answerTurnStart(rows []row, line int) (int, error) {
 	return start, nil
 }
 
+// notificationWindow — с какой строки брать итоги фоновых задач и письма в
+// turnTools и брать ли их
+func notificationWindow(rows []row, line, start int, options Options) (from int, on bool) {
+	switch {
+	case options.NoContext:
+		return answerTurnWindowStart(rows, line), true
+	case options.Answer != "":
+		// Текст людям часто стоит на итоге суб-агента этого хода. Итоги до
+		// начала хода — в context (notificationTool)
+		return start + 1, true
+	}
+	return 0, false
+}
+
 func answerTurnWindowStart(rows []row, line int) int {
 	lastEnd := -1
 	for i := range rows {
@@ -914,7 +953,7 @@ func prefixTime(rows []row, line int, answerTime string) string {
 	return answerTime
 }
 
-func appendTurn(ctx context.Context, out *Input, rows []row, results map[string]toolResultRef, start, notificationStart, line int, answer string, words []string, matcher *wordMatcher, unbounded bool, limit int, noContext bool) error {
+func appendTurn(ctx context.Context, out *Input, rows []row, results map[string]toolResultRef, start, notificationStart, line int, answer string, words []string, matcher *wordMatcher, unbounded bool, limit int, notifications bool) error {
 	if start >= 0 && start < len(rows) {
 		p, hasPrompt, err := userPrompt(&rows[start])
 		if err != nil {
@@ -943,7 +982,7 @@ func appendTurn(ctx context.Context, out *Input, rows []row, results map[string]
 			}
 		}
 	}
-	if noContext {
+	if notifications {
 		if err := appendTurnNotifications(ctx, out, rows, notificationStart, line, words, matcher); err != nil {
 			return err
 		}

@@ -67,6 +67,9 @@ const (
 const (
 	EventStop = "stop"
 	EventSend = "send"
+	// EventOutbound — текст людям от имени пользователя (запись в Jira,
+	// Bitbucket, Google Docs и другие каналы) из входа PreToolUse
+	EventOutbound = "outbound"
 )
 
 // Asker — судья: account — каталог учётки (CODEX_HOME), пусто — без выбора
@@ -139,7 +142,9 @@ type Entry struct {
 	Flagged       []Claim        `json:"flagged,omitempty"`
 	UnknownClaims []UnknownClaim `json:"unknown_claims,omitempty"`
 	// Key — ключ текста письма: повтор того же текста проходит
-	Key     string               `json:"key,omitempty"`
+	Key string `json:"key,omitempty"`
+	// Channel — канал действия наружу (outbound): jira, bitbucket, google…
+	Channel string               `json:"channel,omitempty"`
 	Account string               `json:"account,omitempty"`
 	Model   string               `json:"model,omitempty"`
 	Usage   *questioncheck.Usage `json:"usage,omitempty"`
@@ -182,6 +187,17 @@ type SendEvent struct {
 	Name           string
 	TranscriptPath string
 	ToolUseID      string
+	Text           string
+}
+
+// OutboundEvent — действие наружу из входа PreToolUse: вызов ToolUseID
+// отправляет людям текст Text по каналу Channel
+type OutboundEvent struct {
+	SessionID      string
+	Name           string
+	TranscriptPath string
+	ToolUseID      string
+	Channel        string
 	Text           string
 }
 
@@ -375,9 +391,138 @@ func (h Hook) Send(ctx context.Context, event SendEvent) Outcome {
 	if err != nil {
 		return h.fail(entry, started, FailInput, err)
 	}
+	return h.judgeText(ctx, entry, statePath, event.SessionID, event.TranscriptPath, input, started, func(_ Entry, verdict Verdict) string {
+		if flagged := verdict.FlaggedClaims(); len(flagged) > 0 {
+			return SendReason(flagged)
+		}
+		return ""
+	})
+}
+
+// Outbound судит текст людям от имени пользователя до отправки (тикет
+// outbound-claim-check-1221): метки времени позже отправки, затем судья с
+// промптом PromptOutbound — утверждения о состоянии и о действиях других
+// людей без подтверждающего вызова в сессии получают отказ. Повтор и предел
+// отказов — как у письма. Пользователь 21.12 18:52 (tl be8c309a:10912): «При
+// любом действии от моего имени должны быть ровно те же проверки, что
+// проходят сообщения в консоли claude»
+func (h Hook) Outbound(ctx context.Context, event OutboundEvent) Outcome {
+	started := h.now()
+	entry := Entry{Time: started.Format(time.RFC3339), Session: event.Name, SessionID: event.SessionID,
+		Transcript: event.TranscriptPath, Event: EventOutbound, Key: textKey(event.Text), Prompt: h.Prompt, Channel: event.Channel}
+	if strings.TrimSpace(event.Text) == "" {
+		return Outcome{Result: OutcomeSkip}
+	}
+	if outcome := h.sendMarks(entry, event.Text, started); outcome.Result != "" {
+		return outcome
+	}
+	if len(h.lateMarks(event.Text, started)) > 0 {
+		// Метки пропущены как повтор: текст уже отклоняли, второй раз тот же
+		// текст не отклоняется и по другой причине
+		return Outcome{Result: OutcomeRetrySame}
+	}
+	ctx, cancel := context.WithTimeout(ctx, h.Budget)
+	defer cancel()
+	statePath, err := h.sendStatePath(event.SessionID)
+	if err != nil {
+		return h.fail(entry, started, FailState, err)
+	}
+	statePath = strings.TrimSuffix(statePath, ".json") + ".outbound.json"
+	input, err := h.waitLine(ctx, event.TranscriptPath, event.Text, false, func(r *row) bool {
+		for i := range r.Blocks {
+			if b := &r.Blocks[i]; b.Type == "tool_use" && b.ID == event.ToolUseID {
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return h.fail(entry, started, FailInput, err)
+	}
+	input.Channel = event.Channel
+	return h.judgeText(ctx, entry, statePath, event.SessionID, event.TranscriptPath, input, started, func(e Entry, _ Verdict) string {
+		return OutboundReason(e, event.Channel, event.Text)
+	})
+}
+
+// OutboundReason — текст отказа действию наружу по ответу судьи; пусто —
+// утверждения без источника нет или оно помечено
+//
+// Источник в самом утверждении снимает отказ, даже если судья его не учёл:
+// на одном и том же тексте со ссылкой он то пропускал, то отказывал (стенд и
+// живой прогон 22.12, outbound-claim-check-1221)
+func OutboundReason(e Entry, channel, text string) string {
+	if e.Final == nil || strings.TrimSpace(*e.Final) == "" || *e.Sourced || *e.Marked || sourceBeside(text, *e.Final) {
+		return ""
+	}
+	return fmt.Sprintf("Проверка утверждений (claim-check): в тексте людям (%s) есть утверждение без проверки в этой сессии: «%s». Чем проверить: %s. "+
+		"До отправки проверь его сам или пометь в тексте источник (ссылка на сообщение, комментарий или тикет, где это видно) либо что оно не проверено. "+
+		"Если флаг неверен, тот же текст без изменений пройдёт без повторной проверки.", channel, *e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."))
+}
+
+// sourceMark — источник или пометка в тексте: ссылка на страницу, номер
+// сообщения чата, «по словам», «не проверено»
+var (
+	sourceLink = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`https?://[^\s)»"]+`) })
+	bareIssue  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`/browse/[A-Z][A-Z0-9]*-\d+/?[.,;]?$`) })
+	sourceMark = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(?:^|[^\p{L}\d\s]\s*|[а-яё]\s+)#\d{2,}|по словам\s|со слов\s|не проверен[оа]?(?:$|[^\p{L}])`)
+	})
+	// Конец предложения — группа 1. Перед ссылкой — только после слова:
+	// «см. https://…» фразу не рвёт
+	sentenceEnd = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(\n)|(;)\s|([.!?])["»)*_]*\s+(?:["«(\[*_]*\p{Lu}|["«(\[*_]*\d)|[\p{L}\d]{4}([.!?])["»)*_]*\s+https?://`)
+	})
+	// loneLink — предложение из одной ссылки: источник фразы перед ней
+	loneLink = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[.!?]\s+https?://\S+\s*(?:$|\n|\s["«(]?\p{Lu})`) })
+)
+
+// sourceBeside — в предложении с утверждением final есть источник. Ссылка на
+// саму задачу (…/browse/PROJ-1 без комментария) — не источник: она называет
+// предмет, а не место, где это видно
+func sourceBeside(text, final string) bool {
+	// Ссылка отдельной строкой сразу после фразы — её источник
+	text = strings.ReplaceAll(text, "\nhttp", " http")
+	final = strings.ReplaceAll(strings.TrimSpace(final), "\nhttp", " http")
+	at := strings.Index(text, final)
+	if at < 0 {
+		return false
+	}
+	// Концы предложений — по всему тексту: заглавная буква после точки бывает
+	// первой буквой самого утверждения
+	start, end := 0, len(text)
+	after := at + len(strings.TrimRight(final, ".!? \n"))
+	for pos := 0; pos < len(text); {
+		m := sentenceEnd().FindStringSubmatchIndex(text[pos:])
+		if m == nil {
+			break
+		}
+		stop := pos + max(m[2], m[4], m[6], m[8])
+		pos = stop + 1
+		switch {
+		case stop < at:
+			start = stop + 1
+		case stop >= after:
+			end = min(end, stop)
+		}
+	}
+	if link := loneLink().FindString(text[end:]); link != "" {
+		end += len(link)
+	}
+	sentence := text[start:end]
+	if sourceMark().MatchString(sentence) {
+		return true
+	}
+	return slices.ContainsFunc(sourceLink().FindAllString(sentence, -1), func(link string) bool { return !bareIssue().MatchString(link) })
+}
+
+// judgeText судит текст письма или действия наружу: повтор того же текста
+// после отказа проходит (retry_same), отказов за ход — не больше
+// sendDenialLimit. reason — текст отказа по ответу судьи; пусто — пропуск
+func (h Hook) judgeText(ctx context.Context, entry Entry, statePath, session, transcript string, input *Input, started time.Time, reason func(Entry, Verdict) string) Outcome {
 	// Одно письмо судится одним судьёй: тот же текст, пришедший параллельно,
 	// ждёт здесь записи отказа и уходит retry_same (ревью Terra 5ec62fa, п. 3)
-	unlock, err := lockWithin(ctx, filepath.Join(h.SlotDir, "send", event.SessionID+"-"+entry.Key+".lock"), h.SlotPoll)
+	unlock, err := lockWithin(ctx, filepath.Join(h.SlotDir, "send", session+"-"+entry.Key+".lock"), h.SlotPoll)
 	if errors.Is(err, errQueueTimeout) {
 		entry.Outcome, entry.Error = OutcomeQueueTimeout, "same letter is being judged: "+err.Error()
 		h.finish(entry, started)
@@ -387,9 +532,9 @@ func (h Hook) Send(ctx context.Context, event SendEvent) Outcome {
 		return h.fail(entry, started, FailState, err)
 	}
 	defer unlock()
-	turn := fmt.Sprintf("%s:%d", event.TranscriptPath, input.TurnLine)
+	turn := fmt.Sprintf("%s:%d", transcript, input.TurnLine)
 	if input.TurnOffset > 0 {
-		turn = fmt.Sprintf("%s:@%d", event.TranscriptPath, input.TurnOffset)
+		turn = fmt.Sprintf("%s:@%d", transcript, input.TurnOffset)
 	}
 	state, err := h.readSendState(statePath, turn)
 	if err != nil {
@@ -409,8 +554,8 @@ func (h Hook) Send(ctx context.Context, event SendEvent) Outcome {
 	if err != nil { //nolint:silent-error-handling verdict logs failures through h.fail and records queue timeouts before returning
 		return Outcome{Result: entry.Outcome}
 	}
-	flagged := verdict.FlaggedClaims()
-	if len(flagged) == 0 {
+	text := reason(entry, verdict)
+	if text == "" {
 		entry.Outcome = OutcomePass
 		h.finish(entry, started)
 		return Outcome{Result: OutcomePass}
@@ -441,7 +586,7 @@ func (h Hook) Send(ctx context.Context, event SendEvent) Outcome {
 	if outcome != OutcomeDeny {
 		return Outcome{Result: outcome}
 	}
-	return Outcome{Block: true, Reason: SendReason(flagged), Result: OutcomeDeny}
+	return Outcome{Block: true, Reason: text, Result: OutcomeDeny}
 }
 
 // verdict зовёт судью на свободном месте. Ошибка — исхода нет: очередь, сбой
@@ -585,7 +730,7 @@ func failReason(ctx context.Context, err error) string {
 // входа Stop: ждём, пока последний ответ в нём совпадёт с last_assistant_message
 func (h Hook) stopInput(ctx context.Context, event StopEvent) (*Input, error) {
 	want := normalizeSpace(event.LastMessage)
-	return h.waitLine(ctx, event.TranscriptPath, true, func(r *row) bool {
+	return h.waitLine(ctx, event.TranscriptPath, "", true, func(r *row) bool {
 		got := normalizeSpace(messageText(r.Blocks))
 		return got != "" && (strings.Contains(want, got) || strings.Contains(got, want))
 	})
@@ -593,7 +738,7 @@ func (h Hook) stopInput(ctx context.Context, event StopEvent) (*Input, error) {
 
 // sendInput — вход судьи на вызове письма: строка с tool_use этого вызова
 func (h Hook) sendInput(ctx context.Context, event SendEvent) (*Input, error) {
-	return h.waitLine(ctx, event.TranscriptPath, false, func(r *row) bool {
+	return h.waitLine(ctx, event.TranscriptPath, "", false, func(r *row) bool {
 		for i := range r.Blocks {
 			b := &r.Blocks[i]
 			if b.Type != "tool_use" || !isSend(b.Name) {
@@ -612,7 +757,9 @@ func (h Hook) sendInput(ctx context.Context, event SendEvent) (*Input, error) {
 	})
 }
 
-func (h Hook) waitLine(ctx context.Context, path string, latest bool, find func(*row) bool) (*Input, error) {
+// waitLine ждёт в транскрипте запись find и строит на ней вход судьи;
+// answer — текст действия наружу вместо ответа хода (пусто — ответ хода)
+func (h Hook) waitLine(ctx context.Context, path, answer string, latest bool, find func(*row) bool) (*Input, error) {
 	if path == "" {
 		return nil, errors.New("no transcript path in hook input")
 	}
@@ -659,7 +806,7 @@ func (h Hook) waitLine(ctx context.Context, path string, latest bool, find func(
 			continue
 		}
 		if found >= 0 {
-			return h.buildAt(ctx, path, found)
+			return h.buildAt(ctx, path, found, answer)
 		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("transcript %s has no matching event yet (last candidate line %d)", path, lastLine)
@@ -674,7 +821,7 @@ func (h Hook) waitLine(ctx context.Context, path string, latest bool, find func(
 
 // buildAt строит вход судьи на записи по смещению offset; отмена ctx
 // возвращает сразу, не дожидаясь разбора транскрипта
-func (h Hook) buildAt(ctx context.Context, path string, offset int64) (*Input, error) {
+func (h Hook) buildAt(ctx context.Context, path string, offset int64, answer string) (*Input, error) {
 	build := h.Build
 	if build == nil {
 		build = BuildInputAtOffset
@@ -685,7 +832,7 @@ func (h Hook) buildAt(ctx context.Context, path string, offset int64) (*Input, e
 	}
 	done := make(chan result, 1)
 	go func() {
-		input, err := build(ctx, path, offset, Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt), NoContext: NoContext(h.Prompt)})
+		input, err := build(ctx, path, offset, Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt), NoContext: NoContext(h.Prompt), Answer: answer})
 		done <- result{input, err}
 	}()
 	select {

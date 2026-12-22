@@ -33,7 +33,12 @@ var curlWriteMethods = sync.OnceValue(func() map[string]bool { return map[string
 type curlRequest struct {
 	data  []curlData // значения опций тела по порядку
 	write bool       // есть тело, --json, -F, -T или метод POST/PUT/PATCH
-	url   bool       // в аргументах вне тела есть адрес комментария Jira
+	url   bool       // в аргументах вне тела есть адрес отправки
+	// endpoint — найденный адрес отправки (часть слова по match)
+	endpoint string
+	get      bool // -G, --get: данные идут строкой запроса
+	method   bool // -X POST/PUT/PATCH: запись и при -G
+	read     bool // последний -X — не запись (GET, DELETE): тело не текст людям
 }
 
 // curlData значение опции тела: литерал - значение слова, иначе его
@@ -45,9 +50,9 @@ type curlData struct {
 }
 
 // parseCurl разбирает аргументы curl: опции тела и метода, связки коротких
-// опций, адрес комментария среди остальных слов. expand подставляет в слово
-// переменные команды: адрес бывает в URL=…/comment; curl "$URL"
-func parseCurl(args []string, expand func(string) string) curlRequest {
+// опций, адрес отправки (match) среди остальных слов. expand подставляет в
+// слово переменные команды: адрес бывает в URL=…/comment; curl "$URL"
+func parseCurl(args []string, expand, match func(string) string) curlRequest {
 	var req curlRequest
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -60,25 +65,15 @@ func parseCurl(args []string, expand func(string) string) curlRequest {
 		}
 		switch {
 		case strings.HasPrefix(arg, "--") && strings.Contains(arg, "="):
-			option, value, _ := strings.Cut(arg, "=")
-			switch {
-			case curlDataOptions()[option]:
-				req.data = append(req.data, curlData{option: option, value: value, arg: i})
-				req.write = true
-			case option == "--upload-file":
-				req.data = append(req.data, curlData{option: option, value: "@" + value, arg: i})
-				req.write = true
-			case option == "--request":
-				req.write = req.write || curlWriteMethods()[strings.ToUpper(value)]
-			case option == "--form":
-				req.write = true
-			}
+			req.longOption(arg, i)
 		case curlDataOptions()[arg]:
 			value := next()
 			req.data = append(req.data, curlData{option: arg, value: value, arg: i})
 			req.write = true
 		case arg == "--request":
-			req.write = req.write || curlWriteMethods()[strings.ToUpper(next())]
+			req.setMethod(next())
+		case arg == "--get" || arg == "--no-get":
+			req.get = arg == "--get"
 		case arg == "--upload-file":
 			// файл уходит телом как есть, как -d @f; - значит вход
 			value := next()
@@ -90,16 +85,64 @@ func parseCurl(args []string, expand func(string) string) curlRequest {
 		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 1:
 			req.shortCluster(arg, next, func() int { return i })
 		default:
-			req.url = req.url || jiraCommentEndpoint().MatchString(arg) || jiraCommentEndpoint().MatchString(expand(arg))
+			if req.endpoint == "" {
+				req.endpoint = match(arg)
+			}
+			if req.endpoint == "" {
+				req.endpoint = match(expand(arg))
+			}
+			req.url = req.endpoint != ""
 		}
 	}
 	return req
+}
+
+// onlyReads — вызов curl лишь читает: -X GET или DELETE либо -G без метода
+// записи. Несколько запросов в одном вызове (--next, -:) — не чтение: метод у
+// каждого свой, и отправка важнее
+func (req *curlRequest) onlyReads(args []string) bool {
+	several := slices.ContainsFunc(args, func(a string) bool {
+		return a == "--next" || strings.HasPrefix(a, "-") && strings.HasSuffix(a, ":")
+	})
+	return !several && (req.read || req.get && !req.method)
+}
+
+// longOption — опция вида --data=…, --request=…
+func (req *curlRequest) longOption(arg string, i int) {
+	option, value, _ := strings.Cut(arg, "=")
+	switch {
+	case curlDataOptions()[option]:
+		req.data = append(req.data, curlData{option: option, value: value, arg: i})
+		req.write = true
+	case option == "--upload-file":
+		req.data = append(req.data, curlData{option: option, value: "@" + value, arg: i})
+		req.write = true
+	case option == "--request":
+		req.setMethod(value)
+	case option == "--form":
+		req.write = true
+	}
+}
+
+// setMethod — метод из -X: запись при POST/PUT/PATCH, и при переменной
+// ($METHOD) решает тело. Действует последний
+func (req *curlRequest) setMethod(method string) {
+	req.read = false
+	switch {
+	case curlWriteMethods()[strings.ToUpper(method)]:
+		req.write, req.method = true, true
+	case method != "" && !unexpanded(method):
+		req.read = true
+	}
 }
 
 // shortCluster разбирает связку коротких опций: -sSX POST, -d@f, -XPOST
 func (req *curlRequest) shortCluster(arg string, next func() string, nextIndex func() int) {
 	for j := 1; j < len(arg); j++ {
 		letter := arg[j]
+		if letter == 'G' {
+			req.get = true
+		}
 		if !strings.ContainsRune(curlShortValued, rune(letter)) {
 			continue
 		}
@@ -114,7 +157,7 @@ func (req *curlRequest) shortCluster(arg string, next func() string, nextIndex f
 			req.data = append(req.data, curlData{option: "-d", value: value, arg: argIndex})
 			req.write = true
 		case 'X':
-			req.write = req.write || curlWriteMethods()[strings.ToUpper(value)]
+			req.setMethod(value)
 		case 'T':
 			req.data = append(req.data, curlData{option: "-T", value: "@" + value, arg: argIndex})
 			req.write = true
@@ -155,6 +198,7 @@ type commandPlan struct {
 	sends   []commentSend
 	written []writtenFile
 	edits   []fileEdit
+	rebuilt []Rebuilt // найдено при чтении текста отправки, см. rebuiltBy
 }
 
 // planCommand проходит вызовы по порядку: cd меняет каталог для
@@ -162,6 +206,17 @@ type commandPlan struct {
 // конвейера, вложенный скрипт — shellScopes), записи файлов и отправки
 // комментария запоминаются
 func planCommand(command, cwd, home string, calls []shellcmd.Call) commandPlan {
+	return planSends(command, cwd, home, calls, jiraCommentEndpoint().FindString, false)
+}
+
+// planSends — planCommand с адресом отправки match: часть слова-адреса, ""
+// — не адрес отправки
+//
+// outbound — для проверки текста людям: чтение (-X GET, -G) — не отправка, а
+// адрес через переменную, значение которой до запуска не установить
+// (J=$URL/rest/api/3 после &&), подходит, если подходит при любом её значении
+// из команды. Проверке стиля это не нужно: лишнее чтение ей не мешает
+func planSends(command, cwd, home string, calls []shellcmd.Call, match func(string) string, outbound bool) commandPlan {
 	plan := commandPlan{command: command, home: home, calls: calls, cwds: make([]string, len(calls))}
 	plan.vars, plan.varsErr = commandVars(command, home, calls)
 	scopes, scopesErr := commandScopes(command)
@@ -175,8 +230,14 @@ func planCommand(command, cwd, home string, calls []shellcmd.Call) commandPlan {
 		case "cd", "pushd", "popd":
 			changes = append(changes, dirChange{offset: c.Offset, dir: plan.newDir(i, here), within: scopes.around(c)})
 		case "curl":
-			expand := func(arg string) string { return plan.path(arg, i, 0) }
-			if req := parseCurl(c.Args, expand); req.url && req.write {
+			expand := func(arg string) string {
+				path := plan.path(arg, i, 0)
+				if outbound && match(path) == "" {
+					return plan.addressOf(path, match)
+				}
+				return path
+			}
+			if req := parseCurl(c.Args, expand, match); req.url && req.write && !(outbound && req.onlyReads(c.Args)) {
 				plan.sends = append(plan.sends, commentSend{index: i, call: c, req: req, cwd: here})
 			}
 		}
@@ -787,10 +848,8 @@ func (p *commandPlan) readSource(src payloadSource) (body string, written bool, 
 
 // describeSend адрес отправки для сообщений: аргумент с адресом комментария
 func describeSend(send *commentSend) string {
-	for _, a := range send.call.Args {
-		if m := jiraCommentEndpoint().FindString(a); m != "" {
-			return m
-		}
+	if send.req.endpoint != "" {
+		return send.req.endpoint
 	}
 	return "comment"
 }

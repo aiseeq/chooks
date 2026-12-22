@@ -3,7 +3,7 @@
     "PreToolUse": [
       {
         "matcher": "Bash|Agent|Monitor",
-        "hooks": [{ "type": "command", "command": "$HOME/bin/chooks pre-tool-use", "timeout": 3 }]
+        "hooks": [{ "type": "command", "command": "$HOME/bin/chooks pre-tool-use", "timeout": 15 }]
       }
     ],
     "PermissionRequest": [

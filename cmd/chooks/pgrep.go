@@ -31,7 +31,7 @@ type preToolUseOutput struct {
 
 // writeAllowedOutputContext пишет ответ разрешённого вызова: подмену входа
 // (pgrep, усилие web-fetch) и подсказку о широком обходе одним JSON; нечего
-// сказать — ничего
+// сказать — ничего. extra — предупреждение другой проверки, идёт после подсказки
 func writeAllowedOutputContext(ctx context.Context, input *core.ToolInput, config *core.Config, logger core.Logger, out io.Writer, extra string) {
 	updated, err := rewritePgrep(input, config, logger)
 	if err != nil {
@@ -44,17 +44,19 @@ func writeAllowedOutputContext(ctx context.Context, input *core.ToolInput, confi
 		}
 	}
 	hint, err := wideSearchContext(ctx, input, config, logger)
+	//nolint:fallback-return // подсказка необязательна: без неё уходят подмена входа и предупреждение extra
 	if err != nil {
 		logger.Warn("pre-tool-use: wide search not checked", "tool", input.ToolName, "error", err)
+	} else {
+		extra = strings.TrimSpace(hint + "\n" + extra)
 	}
-	hint = strings.TrimSpace(strings.Join([]string{hint, extra}, "\n"))
-	if updated == nil && hint == "" {
+	if updated == nil && extra == "" {
 		return
 	}
 	var output preToolUseOutput
 	output.HookSpecificOutput.HookEventName = "PreToolUse"
 	output.HookSpecificOutput.UpdatedInput = updated
-	output.HookSpecificOutput.AdditionalContext = hint
+	output.HookSpecificOutput.AdditionalContext = extra
 	if err := json.NewEncoder(out).Encode(output); err != nil {
 		logger.Warn("pre-tool-use output not written", "error", err)
 		return

@@ -80,7 +80,14 @@ func poisonTree(t *testing.T, dir string) map[string]string {
 		}
 		data, _ := os.ReadFile(p)
 		rel, _ := filepath.Rel(dir, p)
-		out[rel] = poisonDigits.ReplaceAllString(string(data), "N")
+		var kept []string
+		for line := range strings.SplitSeq(string(data), "\n") {
+			// Строка появляется от нагрузки машины, а не от окружения
+			if !strings.Contains(line, "hook slow") {
+				kept = append(kept, line)
+			}
+		}
+		out[rel] = poisonDigits.ReplaceAllString(strings.Join(kept, "\n"), "N")
 		return nil
 	})
 	return out

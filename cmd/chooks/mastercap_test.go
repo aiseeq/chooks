@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
@@ -131,20 +133,64 @@ func TestMasterCapFailureLetsThrough(t *testing.T) {
 	}
 }
 
-// worker не ответил за срок — вызов проходит с предупреждением
-func TestMasterCapTimeout(t *testing.T) {
+// Срок у worker свой, а не --timeout хука: отказ, пришедший позже --timeout,
+// действует; зависший worker отпускается с предупреждением, и его потомков не
+// остаётся
+func TestMasterCapBudget(t *testing.T) {
 	old := masterCapBudget
-	masterCapBudget = 200 * time.Millisecond
 	t.Cleanup(func() { masterCapBudget = old })
-	w := newFakeWorker(t, "exec /usr/bin/sleep 5")
-	started := time.Now()
-	got := runCapHook(t, w.dir, agentCall("fighter"), capConfig())
-	if got.code != exitAllowed || !strings.Contains(got.stdout, "не ответил") {
-		t.Fatalf("got %+v", got)
+	dispatch := func(t *testing.T, w fakeWorker) (int, string) {
+		t.Helper()
+		home := t.TempDir()
+		data, err := json.Marshal(agentCall("fighter"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		request := hookctx.New(strings.NewReader(""), &stdout, &stderr, []string{"HOME=" + home, "PATH=" + w.dir, "CLAUDE_PID=4242"}, home, 1, 1)
+		request.Timeout = 300 * time.Millisecond
+		logger, _ := fileLogger(t)
+		code, err := dispatchHook(hookctx.WithRequest(context.Background(), request), hookPreToolUse, data, capConfig(), logger, nil, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code, stdout.String()
 	}
-	if elapsed := time.Since(started); elapsed > 3*time.Second {
-		t.Fatalf("хук ждал worker %s", elapsed)
-	}
+	t.Run("late deny", func(t *testing.T) {
+		masterCapBudget = 20 * time.Second
+		if code, out := dispatch(t, newFakeWorker(t, "/usr/bin/sleep 1; echo busy >&2; exit 5")); code != exitBlocked {
+			t.Fatalf("code %d, stdout %q, want the late deny", code, out)
+		}
+	})
+	t.Run("hang", func(t *testing.T) {
+		masterCapBudget = 500 * time.Millisecond
+		w := newFakeWorker(t, "/usr/bin/sleep 60 &\necho $! > \"$0.child\"\nwait")
+		started := time.Now()
+		code, out := dispatch(t, w)
+		if code != exitAllowed || !strings.Contains(out, "не ответил за 500ms") {
+			t.Fatalf("code %d, stdout %q", code, out)
+		}
+		if elapsed := time.Since(started); elapsed > 10*time.Second {
+			t.Errorf("хук ждал worker %s", elapsed)
+		}
+		raw, err := os.ReadFile(filepath.Join(w.dir, "worker.child"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		child, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			stat, err := proc.ReadStat("/proc", child)
+			if proc.Gone(err) || err == nil && stat.State == "Z" {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("потомок worker %d жив: %+v %v", child, stat, err)
+			}
+		}
+	})
 }
 
 // Не Agent, выключенный ключ и Agent с отказом model_guard — worker не
@@ -170,29 +216,18 @@ func TestMasterCapNotAsked(t *testing.T) {
 	}
 }
 
-// Тень: демон отвечает ответом CLI из записи и worker не зовёт; ответа в
-// записи нет — пропуск и пометка missing
-func TestMasterCapShadowReplay(t *testing.T) {
-	w := newFakeWorker(t, "exit 0")
+// Тень worker не зовёт и помечает, что ответа для сверки нет
+func TestMasterCapShadow(t *testing.T) {
+	w := newFakeWorker(t, "exit 5")
 	input := &core.ToolInput{ToolName: "Agent", ToolInput: json.RawMessage(`{"subagent_type":"fighter"}`)}
 	logger, _ := fileLogger(t)
-	request := hookctx.New(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, []string{"PATH=" + w.dir}, t.TempDir(), 1, 1)
-	recorded := &shadowCapture{dry: true, masterCap: &masterCap{Deny: "занято"}}
-	ctx := context.WithValue(hookctx.WithRequest(context.Background(), request), shadowCaptureKey{}, recorded)
-	if got := checkMasterCap(ctx, input, capConfig(), logger); got.Deny != "занято" {
-		t.Fatalf("replay %+v", got)
-	}
-	empty := &shadowCapture{dry: true}
-	ctx = context.WithValue(hookctx.WithRequest(context.Background(), request), shadowCaptureKey{}, empty)
-	if got := checkMasterCap(ctx, input, capConfig(), logger); got != (masterCap{}) || len(empty.missing) != 1 {
-		t.Fatalf("empty replay %+v missing %v", got, empty.missing)
+	request := hookctx.New(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, []string{"PATH=" + w.dir, "CLAUDE_PID=4242"}, t.TempDir(), 1, 1)
+	capture := &shadowCapture{dry: true}
+	ctx := context.WithValue(hookctx.WithRequest(context.Background(), request), shadowCaptureKey{}, capture)
+	if got := checkMasterCap(ctx, input, capConfig(), logger); got != (masterCap{}) || len(capture.missing) != 1 {
+		t.Fatalf("shadow %+v missing %v", got, capture.missing)
 	}
 	if args := w.called(t); args != nil {
 		t.Fatalf("worker вызван в тени: %q", args)
-	}
-	cli := &shadowCapture{}
-	ctx = context.WithValue(hookctx.WithRequest(context.Background(), request), shadowCaptureKey{}, cli)
-	if got := checkMasterCap(ctx, input, capConfig(), logger); got != (masterCap{}) || cli.masterCap == nil {
-		t.Fatalf("CLI не записал ответ: %+v %+v", got, cli.masterCap)
 	}
 }

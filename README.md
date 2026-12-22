@@ -135,7 +135,7 @@ graft install
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Agent|Monitor",
         "hooks": [{ "type": "command", "command": "$HOME/bin/chooks pre-tool-use", "timeout": 15 }]
       }
     ],

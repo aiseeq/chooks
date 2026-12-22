@@ -42,7 +42,7 @@ const hookStatusLine = "statusline"
 // таймаута в settings нет: 5 с. Подкоманды вне таблицы демон не обслуживает —
 // «в CLI»
 var hookTimeouts = map[string]time.Duration{
-	hookPreToolUse:       3 * time.Second,
+	hookPreToolUse:       15 * time.Second,
 	hookNoPrompt:         5 * time.Second,
 	hookWebFetchFallback: 60 * time.Second,
 	hookUserPromptSubmit: 3 * time.Second,

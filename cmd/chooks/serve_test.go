@@ -716,7 +716,7 @@ func lines(text string) []string {
 }
 
 // Сценарий 1, короткий хук: обработчик, который сам не кончается, отменён
-// сроком запроса — таймаут pre-tool-use 3 с минус запас от старта прокси, —
+// сроком запроса — таймаут post-tool-batch 3 с минус запас от старта прокси, —
 // и прокси отдаёт ответ до 3 с, без запасного пути
 func TestProxyShortHookWithinTimeout(t *testing.T) {
 	ts := startServer(t, func(ctx context.Context, request hookctx.Context, hookType string) int {
@@ -728,7 +728,7 @@ func TestProxyShortHookWithinTimeout(t *testing.T) {
 	runs := filepath.Join(dir, "cli-runs")
 	env := proxyEnv(t, absoluteEnv(dir), ts.path, runs)
 	for attempt := 1; ; attempt++ {
-		run := runBinary(t, proxyHelper, []string{hookPreToolUse}, env, dir, []byte(`{}`))
+		run := runBinary(t, proxyHelper, []string{hookPostToolBatch}, env, dir, []byte(`{}`))
 		if fallbacks := lines(readFile(t, runs)); len(fallbacks) > 0 {
 			if attempt == 3 {
 				t.Fatalf("proxy went to CLI 3 times: %v", fallbacks)
@@ -739,8 +739,8 @@ func TestProxyShortHookWithinTimeout(t *testing.T) {
 		if run.code != exitError || !strings.Contains(run.stderr, "deadline exceeded") {
 			t.Fatalf("code %d stderr %q", run.code, run.stderr)
 		}
-		if run.elapsed >= hookTimeouts[hookPreToolUse] || run.elapsed < hookTimeouts[hookPreToolUse]-2*serveDeadlineMargin {
-			t.Fatalf("answered after %s, want within %s and not before the request deadline", run.elapsed, hookTimeouts[hookPreToolUse])
+		if run.elapsed >= hookTimeouts[hookPostToolBatch] || run.elapsed < hookTimeouts[hookPostToolBatch]-2*serveDeadlineMargin {
+			t.Fatalf("answered after %s, want within %s and not before the request deadline", run.elapsed, hookTimeouts[hookPostToolBatch])
 		}
 		t.Logf("answered after %s", run.elapsed.Round(time.Millisecond))
 		return

@@ -284,6 +284,8 @@ func runClaimOutbound(ctx context.Context, input *core.ToolInput, sends []tools.
 		Name:           sessionNameOf(ctx, logger),
 		TranscriptPath: input.TranscriptPath,
 		ToolUseID:      input.ToolUseID,
+		ToolName:       input.ToolName,
+		ToolInput:      input.ToolInput,
 		Channel:        strings.Join(channels, ", "),
 		Text:           text,
 	})

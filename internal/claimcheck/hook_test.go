@@ -693,7 +693,7 @@ func TestWaitLinePassesCancellationToBuild(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.waitLine(ctx, path, "", false, func(r *row) bool { return messageText(r.Blocks) == "ответ" })
+		_, err := h.waitLine(ctx, path, nil, false, func(r *row) bool { return messageText(r.Blocks) == "ответ" })
 		done <- err
 	}()
 	<-started
@@ -759,7 +759,7 @@ func TestWaitLineLatestDropsEarlierMatch(t *testing.T) {
 	h.Build = func(context.Context, string, int64, Options) (*Input, error) { builds.Add(1); return &Input{}, nil }
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	_, err := h.waitLine(ctx, path, "", true, func(r *row) bool { return messageText(r.Blocks) == "ранний ответ" })
+	_, err := h.waitLine(ctx, path, nil, true, func(r *row) bool { return messageText(r.Blocks) == "ранний ответ" })
 	if err == nil {
 		t.Fatal("waitLine accepted an earlier answer after a newer one")
 	}
@@ -777,7 +777,7 @@ func (expiredLiveContext) Value(any) any               { return nil }
 
 func TestWaitLineNonPositiveWaitReturnsDeadlineError(t *testing.T) {
 	path := fixture(t)
-	_, err := (Hook{}).waitLine(expiredLiveContext{}, path, "", false, func(*row) bool { return false })
+	_, err := (Hook{}).waitLine(expiredLiveContext{}, path, nil, false, func(*row) bool { return false })
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("waitLine error = %v, want deadline exceeded", err)
 	}

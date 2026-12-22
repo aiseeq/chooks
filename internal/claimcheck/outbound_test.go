@@ -173,16 +173,18 @@ func TestOutboundJudgesCallMissingFromTranscript(t *testing.T) {
 	}}
 	h := testHook(t, judge)
 	h.Prompt = PromptOutbound
+	h.Budget = time.Minute // ожидание урезается до трети бюджета
 	path := outboundTranscript(t, "curl -X POST $J/rest/api/3/issue/PROJ-2628/comment -d @/tmp/c.json")
 	started := time.Now()
-	got := h.Outbound(context.Background(), OutboundEvent{SessionID: "s1", TranscriptPath: path, ToolUseID: "not-written-yet", Channel: "jira", Text: "PROJ-2628 ждёт ответа Олега"})
+	got := h.Outbound(context.Background(), OutboundEvent{SessionID: "s1", TranscriptPath: path, ToolUseID: "not-written-yet", ToolName: "Bash",
+		ToolInput: json.RawMessage(`{"command":"curl -X POST $J/rest/api/3/issue/PROJ-2628/transitions -d @/tmp/t.json"}`), Channel: "jira", Text: "PROJ-2628 ждёт ответа Олега"})
 	if !got.Block || got.Result != OutcomeDeny {
 		t.Fatalf("got %+v", got)
 	}
 	if spent := time.Since(started); spent > outboundWait+3*time.Second {
 		t.Errorf("hook waited %s", spent)
 	}
-	for _, want := range []string{"отпиши в PROJ-2628", "rest/api/3/issue/PROJ-2628", "In Progress", "пришли две премии"} {
+	for _, want := range []string{"отпиши в PROJ-2628", "rest/api/3/issue/PROJ-2628", "In Progress", "пришли две премии", "PROJ-2628/transitions"} {
 		if !strings.Contains(judge.body, want) {
 			t.Errorf("judge does not see %q: %s", want, judge.body)
 		}

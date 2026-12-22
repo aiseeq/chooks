@@ -154,9 +154,22 @@ type Options struct {
 	// Answer — текст действия наружу (событие outbound): судья видит его
 	// вместо ответа, ход — тот, в котором стоит вызов на строке входа
 	Answer string
-	// Pending — записи вызова в транскрипте ещё нет: смещение указывает на
-	// конец беседы, известной хуку; только вместе с Answer
-	Pending bool
+	// Pending — вызов, записи о котором в транскрипте ещё нет: смещение
+	// указывает на конец беседы, известной хуку; только вместе с Answer
+	Pending *PendingCall
+}
+
+// PendingCall — вызов из входа хука вместо записи транскрипта
+type PendingCall struct {
+	ID, Name string
+	Input    json.RawMessage
+	Time     string
+}
+
+// row — запись, которую Claude Code сделает об этом вызове
+func (c *PendingCall) row(offset int64) row {
+	return row{Line: 1, Offset: offset, E: event{Type: "assistant", Timestamp: c.Time},
+		Blocks: []block{{Type: "tool_use", ID: c.ID, Name: c.Name, Input: c.Input}}}
 }
 
 const (
@@ -289,11 +302,11 @@ func readTailRows(ctx context.Context, path string, targetOffset int64, options 
 	if err != nil {
 		return nil, row{}, fmt.Errorf("stat transcript: %w", err)
 	}
-	rows := []row{{Line: 1, Offset: targetOffset, E: event{Type: "assistant"}}}
-	if !options.Pending {
-		if rows, err = readTargetRow(ctx, f, info.Size(), targetOffset); err != nil {
-			return nil, row{}, err
-		}
+	var rows []row
+	if options.Pending != nil {
+		rows = []row{options.Pending.row(targetOffset)}
+	} else if rows, err = readTargetRow(ctx, f, info.Size(), targetOffset); err != nil {
+		return nil, row{}, err
 	}
 	left := targetOffset
 	partial := []byte(nil)

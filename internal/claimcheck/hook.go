@@ -198,8 +198,12 @@ type OutboundEvent struct {
 	Name           string
 	TranscriptPath string
 	ToolUseID      string
-	Channel        string
-	Text           string
+	// ToolName и ToolInput — сам вызов: судья видит его, даже когда записи о
+	// нём в транскрипте ещё нет
+	ToolName  string
+	ToolInput json.RawMessage
+	Channel   string
+	Text      string
 }
 
 // JournalPath — журнал хука в каталоге состояния
@@ -434,7 +438,7 @@ func (h Hook) Outbound(ctx context.Context, event OutboundEvent) Outcome {
 		return h.fail(entry, started, FailState, err)
 	}
 	statePath = strings.TrimSuffix(statePath, ".json") + ".outbound.json"
-	input, err := h.waitLine(ctx, event.TranscriptPath, event.Text, false, func(r *row) bool {
+	input, err := h.waitLine(ctx, event.TranscriptPath, &event, false, func(r *row) bool {
 		for i := range r.Blocks {
 			if b := &r.Blocks[i]; b.Type == "tool_use" && b.ID == event.ToolUseID {
 				return true
@@ -741,7 +745,7 @@ func failReason(ctx context.Context, err error) string {
 // входа Stop: ждём, пока последний ответ в нём совпадёт с last_assistant_message
 func (h Hook) stopInput(ctx context.Context, event StopEvent) (*Input, error) {
 	want := normalizeSpace(event.LastMessage)
-	return h.waitLine(ctx, event.TranscriptPath, "", true, func(r *row) bool {
+	return h.waitLine(ctx, event.TranscriptPath, nil, true, func(r *row) bool {
 		got := normalizeSpace(messageText(r.Blocks))
 		return got != "" && (strings.Contains(want, got) || strings.Contains(got, want))
 	})
@@ -749,7 +753,7 @@ func (h Hook) stopInput(ctx context.Context, event StopEvent) (*Input, error) {
 
 // sendInput — вход судьи на вызове письма: строка с tool_use этого вызова
 func (h Hook) sendInput(ctx context.Context, event SendEvent) (*Input, error) {
-	return h.waitLine(ctx, event.TranscriptPath, "", false, func(r *row) bool {
+	return h.waitLine(ctx, event.TranscriptPath, nil, false, func(r *row) bool {
 		for i := range r.Blocks {
 			b := &r.Blocks[i]
 			if b.Type != "tool_use" || !isSend(b.Name) {
@@ -769,13 +773,14 @@ func (h Hook) sendInput(ctx context.Context, event SendEvent) (*Input, error) {
 }
 
 // waitLine ждёт в транскрипте запись find и строит на ней вход судьи;
-// answer — текст действия наружу вместо ответа хода (пусто — ответ хода)
-func (h Hook) waitLine(ctx context.Context, path, answer string, latest bool, find func(*row) bool) (*Input, error) {
+// outbound — действие наружу: судится его текст, а не ответ хода (nil — ответ
+// хода)
+func (h Hook) waitLine(ctx context.Context, path string, outbound *OutboundEvent, latest bool, find func(*row) bool) (*Input, error) {
 	if path == "" {
 		return nil, errors.New("no transcript path in hook input")
 	}
 	wait := transcriptWait
-	if answer != "" {
+	if outbound != nil {
 		wait = outboundWait
 	}
 	if deadline, ok := ctx.Deadline(); ok {
@@ -820,11 +825,13 @@ func (h Hook) waitLine(ctx context.Context, path, answer string, latest bool, fi
 			continue
 		}
 		if found >= 0 {
-			return h.buildAt(ctx, path, found, answer, false)
+			return h.buildAt(ctx, path, found, h.buildOptions(outbound))
 		}
 		if time.Now().After(deadline) {
-			if answer != "" && !cursor.lineStartUnknown {
-				return h.buildAt(ctx, path, cursor.offset, answer, true)
+			if outbound != nil && !cursor.lineStartUnknown {
+				options := h.buildOptions(outbound)
+				options.Pending = &PendingCall{ID: outbound.ToolUseID, Name: outbound.ToolName, Input: outbound.ToolInput, Time: h.now().UTC().Format(time.RFC3339Nano)}
+				return h.buildAt(ctx, path, cursor.offset, options)
 			}
 			return nil, fmt.Errorf("transcript %s has no matching event yet (last candidate line %d)", path, lastLine)
 		}
@@ -836,10 +843,19 @@ func (h Hook) waitLine(ctx context.Context, path, answer string, latest bool, fi
 	}
 }
 
-// buildAt строит вход судьи на записи по смещению offset (pending — записи
-// ещё нет, беседа берётся до offset); отмена ctx возвращает сразу, не
+// buildOptions — настройки входа судьи по промпту хука и действию наружу
+func (h Hook) buildOptions(outbound *OutboundEvent) Options {
+	options := Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt), NoContext: NoContext(h.Prompt)}
+	if outbound != nil {
+		options.Answer = outbound.Text
+	}
+	return options
+}
+
+// buildAt строит вход судьи на записи по смещению offset (options.Pending —
+// записи ещё нет, беседа берётся до offset); отмена ctx возвращает сразу, не
 // дожидаясь разбора транскрипта
-func (h Hook) buildAt(ctx context.Context, path string, offset int64, answer string, pending bool) (*Input, error) {
+func (h Hook) buildAt(ctx context.Context, path string, offset int64, options Options) (*Input, error) {
 	build := h.Build
 	if build == nil {
 		build = BuildInputAtOffset
@@ -850,7 +866,7 @@ func (h Hook) buildAt(ctx context.Context, path string, offset int64, answer str
 	}
 	done := make(chan result, 1)
 	go func() {
-		input, err := build(ctx, path, offset, Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt), NoContext: NoContext(h.Prompt), Answer: answer, Pending: pending})
+		input, err := build(ctx, path, offset, options)
 		done <- result{input, err}
 	}()
 	select {

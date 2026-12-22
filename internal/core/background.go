@@ -128,7 +128,7 @@ func LoadBackgroundIn(runtimeDir, sessionID string) (Background, error) {
 	if err != nil {
 		return Background{}, fmt.Errorf("cannot read background tasks: %w", err)
 	}
-	var tasks []TrackedTask
+	tasks := make([]TrackedTask, 0, len(background.Tasks))
 	for _, task := range background.Tasks {
 		tasks = append(tasks, TrackedTask(task))
 	}

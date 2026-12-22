@@ -105,6 +105,9 @@ var agentReaders = sync.OnceValue(func() []string {
 		"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "diff", "cmp", "stat", "realpath",
 		"readlink", "basename", "dirname", "sha256sum", "sha1sum", "md5sum", "du", "echo", "ls", "jq",
 		"cut", "pwd",
+		// фильтры: пишут только в stdout; sort и uniq — с оговорками
+		// sortWrites и uniqWrites
+		"tr", "nl", "tac", "rev", "paste", "comm", "fold", "column", "sort", "uniq",
 	}
 })
 
@@ -516,8 +519,30 @@ func readerOptionWrites(name, value string) bool {
 		return fileOptionWrites(value, short, long)
 	case "test", "[":
 		return testOptionWrites(value)
+	case "sort":
+		return sortWrites(value, short)
+	case "uniq":
+		return uniqWrites(value)
 	}
 	return false
+}
+
+// expandingWord — bash подставит на место слова другое: переменную, глоб,
+// скобки, тильду; `\` прячет опцию от сравнения по тексту
+func expandingWord(value string) bool {
+	return strings.ContainsAny(value, "$`\\*?[{") || strings.HasPrefix(value, "~")
+}
+
+// sortWrites — sort -o (и в кластере) пишет файл, --compress-program
+// запускает программу; длинные опции бывают сокращены
+func sortWrites(value string, short bool) bool {
+	return expandingWord(value) || short && strings.Contains(value, "o") ||
+		strings.HasPrefix(value, "--o") || strings.HasPrefix(value, "--co")
+}
+
+// uniqWrites — второй операнд uniq — файл вывода: без операндов он фильтр
+func uniqWrites(value string) bool {
+	return expandingWord(value) || !strings.HasPrefix(value, "-")
 }
 
 func treeOptionWrites(value string, short bool) bool {

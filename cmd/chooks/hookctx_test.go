@@ -385,7 +385,7 @@ func TestHookCommandsParallel(t *testing.T) {
 func TestPreToolCommandsParallel(t *testing.T) {
 	const count = 50
 	root := t.TempDir()
-	configText := "logger:\n  level: error\ntools:\n  kill_guard: {enabled: true}\n  rm_guard: {enabled: true}\n  model_guard: {enabled: true}\n  jira_style: {enabled: true}\n  wide_search_hint: {enabled: false}\n"
+	configText := "logger:\n  level: error\ntools:\n  kill_guard: {enabled: true}\n  rm_guard: {enabled: true}\n  model_guard: {enabled: true}\n  jira_style: {enabled: true}\n  wide_search_hint: {enabled: false}\n  master_cap: {enabled: false}\n"
 	for i := range count {
 		dir := filepath.Join(root, fmt.Sprint(i))
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -507,7 +507,7 @@ func TestRequestRelativeDirectoriesParallel(t *testing.T) {
 		_ = child.Wait()
 	})
 	pid := child.Process.Pid
-	const config = "logger:\n  level: error\ntools:\n  jira_style: {enabled: true}\n  wide_search_hint: {enabled: false}\n"
+	const config = "logger:\n  level: error\ntools:\n  jira_style: {enabled: true}\n  wide_search_hint: {enabled: false}\n  master_cap: {enabled: false}\n"
 	for i := range count {
 		dir := filepath.Join(root, fmt.Sprint(i))
 		if err := os.MkdirAll(filepath.Join(dir, "work"), 0700); err != nil {

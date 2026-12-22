@@ -451,7 +451,12 @@ func readsOnly(call *syntax.CallExpr, commands, gitSubcommands []string) bool {
 		return sedPrints(call.Args)
 	}
 	for _, arg := range args {
-		if readerOptionWrites(name, wordOwnText(arg)) {
+		value := wordOwnText(arg)
+		if (name == "sort" || name == "uniq") && !literalWord(arg) {
+			// на месте слова bash подставит другое: опцию записи или операнд
+			return false
+		}
+		if readerOptionWrites(name, value) {
 			return false
 		}
 	}
@@ -527,22 +532,17 @@ func readerOptionWrites(name, value string) bool {
 	return false
 }
 
-// expandingWord — bash подставит на место слова другое: переменную, глоб,
-// скобки, тильду; `\` прячет опцию от сравнения по тексту
-func expandingWord(value string) bool {
-	return strings.ContainsAny(value, "$`\\*?[{") || strings.HasPrefix(value, "~")
-}
-
 // sortWrites — sort -o (и в кластере) пишет файл, --compress-program
 // запускает программу; длинные опции бывают сокращены
 func sortWrites(value string, short bool) bool {
-	return expandingWord(value) || short && strings.Contains(value, "o") ||
+	return short && strings.Contains(value, "o") ||
 		strings.HasPrefix(value, "--o") || strings.HasPrefix(value, "--co")
 }
 
-// uniqWrites — второй операнд uniq — файл вывода: без операндов он фильтр
+// uniqWrites — второй операнд uniq — файл вывода: без операндов он фильтр.
+// «-» — операнд, а после «--» операндом станет и слово на «-»
 func uniqWrites(value string) bool {
-	return expandingWord(value) || !strings.HasPrefix(value, "-")
+	return !strings.HasPrefix(value, "-") || value == "-" || value == "--"
 }
 
 func treeOptionWrites(value string, short bool) bool {

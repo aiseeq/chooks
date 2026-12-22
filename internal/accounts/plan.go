@@ -1,9 +1,11 @@
 package accounts
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/aiseeq/akit/v2/rates"
@@ -67,12 +69,12 @@ func RatesFile() (string, error) {
 	return filepath.Join(home, ".claude", "improve", "rates.tsv"), nil
 }
 
-// PlanUnit — перевод для учёток хранилища: цена плана — из действующей
-// строки поставщика в файле курсов. Тарифы учёток разные — одной цены у них
-// нет, перевода нет. Колонка tier в курсах — rateLimitTier учёток, на
-// которых мерили строку: тариф учёток не известен или не совпал — цена не
-// подтверждена, перевода нет. Колонки нет — тариф не сверяется (план в
-// курсах назван иначе)
+// PlanUnit — перевод для учёток хранилища: цена плана — из последней строки
+// курсов, которую мерили на тарифе этих учёток (колонка tier, rateLimitTier).
+// Какой замер курса действует, на цену не влияет: открытый замер без tier или
+// строка другого тарифа её не меняет (пользователь 21.12, tl 0feabd7d:18524).
+// Тарифы учёток разные, тариф не известен или его строк нет — перевода нет.
+// Колонки tier нет — цена из действующей строки: сверить её не с чем
 func (s *Store) PlanUnit(now time.Time) Unit {
 	path, err := RatesFile()
 	return s.planUnit(now, path, err)
@@ -93,49 +95,43 @@ func (s *Store) planUnit(now time.Time, path string, pathErr error) Unit {
 	if pathErr != nil {
 		return Unit{Why: pathErr.Error()}
 	}
-	plan, err := planPrice(path, ratesProvider, now)
+	usd, err := planPrice(path, ratesProvider, s.Tier(), now)
 	if err != nil {
 		return Unit{Why: err.Error()}
 	}
-	if tier := s.Tier(); plan.tierKnown && (tier == "" || plan.tier != tier) {
-		if tier == "" {
-			tier = "не известен"
-		}
-		return Unit{Why: fmt.Sprintf("тариф учёток %s, а цена плана в курсах — для %s", tier, plan.tier)}
-	}
-	return Unit{Scale: plan.usd / UnitPlanUSD}
+	return Unit{Scale: usd / UnitPlanUSD}
 }
 
-// ratePlan — цена плана из действующей строки курсов и тариф учёток, на
-// которых её мерили (tierKnown — в шапке есть колонка tier)
-type ratePlan struct {
-	usd       float64
-	tier      string
-	tierKnown bool
-}
-
-// planPrice — plan_usd_month и tier поставщика по файлу курсов: действует
-// самая поздняя строка (при равных — последняя в файле). Испорченная строка мешает, только если она и есть действующая:
-// строки задним числом не правятся, и старая порча не должна ломать перевод
-// навсегда
-func planPrice(path, provider string, now time.Time) (ratePlan, error) {
+// planPrice — plan_usd_month последней строки поставщика с этим tier (при
+// равных датах — последней в файле). Испорченная строка мешает, только если
+// она и выбрана: строки задним числом не правятся, и старая порча не должна
+// ломать перевод навсегда
+func planPrice(path, provider, tier string, now time.Time) (float64, error) {
 	table, err := rates.Read(path, now)
 	if err != nil {
-		return ratePlan{}, fmt.Errorf("цены плана нет: %w", err)
+		return 0, fmt.Errorf("цены плана нет: %w", err)
 	}
 	if !table.HasColumn("plan_usd_month") {
-		return ratePlan{}, fmt.Errorf("цены плана нет: в шапке %s нет plan_usd_month", path)
+		return 0, fmt.Errorf("цены плана нет: в шапке %s нет plan_usd_month", path)
+	}
+	if table.HasColumn("tier") {
+		if tier == "" {
+			return 0, errors.New("цены плана нет: тариф учёток не известен")
+		}
+		table.Rows = slices.DeleteFunc(table.Rows, func(r rates.Rate) bool {
+			cell, _ := r.Cell("tier")
+			return cell != tier
+		})
 	}
 	row, ok := table.Latest(provider, "")
 	if !ok {
-		return ratePlan{}, fmt.Errorf("цены плана нет: в %s нет действующей строки %s", path, provider)
+		if table.HasColumn("tier") {
+			return 0, fmt.Errorf("цены плана нет: в %s нет строки %s, где тариф учёток %s", path, provider, tier)
+		}
+		return 0, fmt.Errorf("цены плана нет: в %s нет действующей строки %s", path, provider)
 	}
 	if row.InvalidPlan != nil {
-		return ratePlan{}, fmt.Errorf("цены плана нет: %w", row.InvalidPlan)
+		return 0, fmt.Errorf("цены плана нет: %w", row.InvalidPlan)
 	}
-	plan := ratePlan{usd: row.PlanUSDMonth, tierKnown: table.HasColumn("tier")}
-	if plan.tierKnown {
-		plan.tier, _ = row.Cell("tier")
-	}
-	return plan, nil
+	return row.PlanUSDMonth, nil
 }

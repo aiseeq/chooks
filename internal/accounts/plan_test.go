@@ -61,19 +61,19 @@ func TestPlanPrice(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := planPrice(homeRates(t, tt.body), ratesProvider, now)
+			got, err := planPrice(homeRates(t, tt.body), ratesProvider, "", now)
 			if tt.want == 0 {
 				if err == nil {
-					t.Errorf("ожидалась ошибка, цена %v", got.usd)
+					t.Errorf("ожидалась ошибка, цена %v", got)
 				}
 				return
 			}
-			if err != nil || got.usd != tt.want {
-				t.Errorf("цена %v, ошибка %v; ожидалось %v", got.usd, err, tt.want)
+			if err != nil || got != tt.want {
+				t.Errorf("цена %v, ошибка %v; ожидалось %v", got, err, tt.want)
 			}
 		})
 	}
-	if _, err := planPrice(filepath.Join(t.TempDir(), "none.tsv"), ratesProvider, now); err == nil {
+	if _, err := planPrice(filepath.Join(t.TempDir(), "none.tsv"), ratesProvider, "", now); err == nil {
 		t.Error("нет файла — ожидалась ошибка")
 	}
 }
@@ -132,9 +132,9 @@ func TestChooseReasonUnit(t *testing.T) {
 // которых мерили строку
 const ratesTierHead = "valid_from\tprovider\tplan\tplan_usd_month\tapi_usd_week\ttier\n"
 
-// Тариф учёток сверяется с tier действующей строки: учётки max_5x при
-// строке $200 для max_20x — не удвоенные доли, а пометка «уч»; tier строки
-// «-» тоже не подтверждает цену; без колонки tier — как прежде
+// Цена плана — из последней строки с tier учёток: новая строка без tier или с
+// другим tier её не меняет (plan-price-not-from-rate-row-1222). Строки с
+// тарифом учёток нет — пометка «уч»; без колонки tier — как прежде
 func TestPlanUnitTier(t *testing.T) {
 	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.Local)
 	five := &Store{Accounts: []Account{tiered(t, "a", "default_claude_max_5x", now), tiered(t, "b", "default_claude_max_5x", now)}}
@@ -149,9 +149,24 @@ func TestPlanUnitTier(t *testing.T) {
 		{"тариф совпал", ratesTierHead +
 			"2026-01-01\tanthropic\tmax-5x\t100\t800\tdefault_claude_max_5x\n" +
 			"2026-03-01\tanthropic\tultra\t200\t1600\tdefault_claude_max_20x\n", twenty, "146%"},
-		{"совпал тариф старой, а действует другая", ratesTierHead +
+		{"новее строка другого тарифа", ratesTierHead +
 			"2026-01-01\tanthropic\tmax-5x\t100\t800\tdefault_claude_max_5x\n" +
-			"2026-03-01\tanthropic\tultra\t200\t1600\tdefault_claude_max_20x\n", five, "73%" + OtherUnitMark},
+			"2026-03-01\tanthropic\tultra\t200\t1600\tdefault_claude_max_20x\n", five, "73%"},
+		{"новее открытый замер без tier", ratesTierHead +
+			"2026-03-01\tanthropic\tultra\t200\t1600\tdefault_claude_max_20x\n" +
+			"2026-03-02\tanthropic\tultra\t100\t1974\t-\n", twenty, "146%"},
+		{"той же даты строка с пустым tier", ratesTierHead +
+			"2026-03-01\tanthropic\tultra\t200\t1600\tdefault_claude_max_20x\n" +
+			"2026-03-01\tanthropic\tultra\t100\t1974\t\n", twenty, "146%"},
+		{"новее испорченная цена другого тарифа", ratesTierHead +
+			"2026-03-01\tanthropic\tultra\t200\t1600\tdefault_claude_max_20x\n" +
+			"2026-03-02\tanthropic\tultra\t?\t1974\t-\n", twenty, "146%"},
+		{"цена своего тарифа сменилась", ratesTierHead +
+			"2026-01-01\tanthropic\tultra\t100\t1600\tdefault_claude_max_20x\n" +
+			"2026-03-01\tanthropic\tultra\t200\t1600\tdefault_claude_max_20x\n", twenty, "146%"},
+		{"тариф есть только у чужого поставщика", ratesTierHead +
+			"2026-03-01\topenai\tultra\t200\t1600\tdefault_claude_max_20x\n" +
+			"2026-03-01\tanthropic\tultra\t200\t1600\t-\n", twenty, "73%" + OtherUnitMark},
 		{"tier строки не указан", ratesTierHead +
 			"2026-03-01\tanthropic\tultra\t200\t1600\t-\n", twenty, "73%" + OtherUnitMark},
 		{"колонки tier нет", ratesHead + "2026-03-01\tanthropic\tultra\t200\t1600\n", five, "146%"},
@@ -205,12 +220,12 @@ func TestPlanPriceDateInLocalLocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 3, 1, 0, 30, 0, 0, time.Local)
-	plan, err := planPrice(path, ratesProvider, now)
+	plan, err := planPrice(path, ratesProvider, "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.usd != 200 {
-		t.Errorf("plan_usd_month %v, want 200 from the row valid since midnight local time", plan.usd)
+	if plan != 200 {
+		t.Errorf("plan_usd_month %v, want 200 from the row valid since midnight local time", plan)
 	}
 }
 
@@ -224,12 +239,12 @@ func TestPlanPriceDateInRequestLocation(t *testing.T) {
 	}
 	t.Setenv("TZ", "UTC")
 	tokyo := time.FixedZone("UTC+9", 9*3600)
-	plan, err := planPrice(path, ratesProvider, time.Date(2026, 3, 1, 0, 30, 0, 0, tokyo))
+	plan, err := planPrice(path, ratesProvider, "", time.Date(2026, 3, 1, 0, 30, 0, 0, tokyo))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.usd != 200 {
-		t.Errorf("plan_usd_month %v, want 200: 1 марта 00:30 в поясе запроса", plan.usd)
+	if plan != 200 {
+		t.Errorf("plan_usd_month %v, want 200: 1 марта 00:30 в поясе запроса", plan)
 	}
 }
 
@@ -239,11 +254,11 @@ func TestPlanPriceWithoutWeekColumn(t *testing.T) {
 	if err := os.WriteFile(path, []byte("valid_from\tprovider\tplan_usd_month\n2026-01-01\tanthropic\t200\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := planPrice(path, ratesProvider, time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC))
+	plan, err := planPrice(path, ratesProvider, "", time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.usd != 200 {
-		t.Errorf("plan_usd_month %v, want 200", plan.usd)
+	if plan != 200 {
+		t.Errorf("plan_usd_month %v, want 200", plan)
 	}
 }

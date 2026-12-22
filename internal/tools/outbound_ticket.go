@@ -29,7 +29,7 @@ func (p *commandPlan) transferID(i int) (id string, ok bool) {
 		return "", false
 	}
 	if ids := ticketWords(c.Args[1:]); len(ids) > 0 {
-		if strings.Contains(ids[0], "{}") {
+		if strings.ContainsAny(ids[0], "{}%@") { // место для имени у xargs -I
 			return "", true
 		}
 		return ids[0], true
@@ -197,7 +197,8 @@ func (p *commandPlan) newTicketText(i int) string {
 }
 
 // heredocQuoted — ограничитель heredoc в кавычках: в теле нет подстановок. Имя
-// ограничителя — строка после тела; не найти его — подстановки возможны
+// ограничителя — строка после тела; одно имя бывает у нескольких heredoc, свой —
+// последний перед телом. Не найти его — подстановки возможны
 func (p *commandPlan) heredocQuoted(r shellcmd.Redir) bool {
 	if r.BodyStart < 0 || r.BodyStart+len(r.Body) > len(p.command) {
 		return false
@@ -206,7 +207,8 @@ func (p *commandPlan) heredocQuoted(r shellcmd.Redir) bool {
 	if end = strings.TrimSpace(end); end == "" {
 		return false
 	}
-	return regexp.MustCompile(`<<-?\s*['"\\]` + regexp.QuoteMeta(end) + `(?:['"\s;&|)>]|$)`).MatchString(p.command[:r.BodyStart])
+	marks := regexp.MustCompile(`(?m)<<-?\s*(['"\\]?)`+regexp.QuoteMeta(end)+`(?:['"\s;&|)>]|$)`).FindAllStringSubmatch(p.command[:r.BodyStart], -1)
+	return len(marks) > 0 && marks[len(marks)-1][1] != ""
 }
 
 // readTicket — текст тикета id для людей. Папка тикетов — как у tk: дерево

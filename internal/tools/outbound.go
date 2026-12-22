@@ -84,7 +84,11 @@ var workspaceWrite = sync.OnceValue(func() *regexp.Regexp {
 // людям ничего не пишет. home — домашний каталог для ~; пусто — пути ~ не
 // раскрыть, такие файлы уходят в Unreadable
 func OutboundTexts(command, cwd, home string) []Outbound {
-	if !outboundCandidate(command) {
+	return outboundTexts(command, cwd, home, scriptDepth)
+}
+
+func outboundTexts(command, cwd, home string, depth int) []Outbound {
+	if !outboundCandidate(command) && !scriptCandidate(command) {
 		return nil
 	}
 	calls, err := shellcmd.Calls(command)
@@ -117,6 +121,14 @@ func OutboundTexts(command, cwd, home string) []Outbound {
 		if channel, files, args := callOutbound(&plan.calls[i]); channel != "" {
 			text, unreadable := plan.callText(i, channel, files, args)
 			add(channel, text, unreadable)
+		}
+	}
+	if depth > 0 {
+		for i := range plan.calls {
+			for _, o := range plan.scriptOutbound(i, depth-1) {
+				plan.rebuilt = o.Rebuilt
+				add(o.Channel, o.Text, o.Unreadable)
+			}
 		}
 	}
 	// Запись без текста людям (связь задач, переход без комментария) судье
@@ -259,11 +271,11 @@ func (p *commandPlan) builderText(send *commentSend, functions map[string]bool) 
 			continue
 		}
 		texts = append(texts, outboundHeredocs(p.calls[i:i+1]))
+		if by := p.changesText(i); by != "" && p.feeds(i) {
+			p.rebuilt = append(p.rebuilt, Rebuilt{By: by})
+		}
 		switch name := filepath.Base(c.Name); {
 		case name == "jq" || strings.HasPrefix(name, "python"):
-			if by := p.hiddenInput(i); by != "" && p.feeds(i) {
-				p.rebuilt = append(p.rebuilt, Rebuilt{By: by})
-			}
 			texts = append(texts, proseAndLinks(codeStrings(c.Args)))
 		case (name == "printf" || name == "echo") && p.feeds(i):
 			texts = append(texts, proseAndLinks(c.Args))
@@ -464,7 +476,7 @@ func proseFile(path string) bool {
 
 // outboundBase — адрес API в переменной: J=$URL/rest/api/3; curl "$J/issue"
 var outboundBase = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?s)(?:\brest/api|api\.bitbucket\.org).*(?:/issue|pull-?requests/)`)
+	return regexp.MustCompile(`(?s)(?:\brest/api|api\.bitbucket\.org).*(?:[/"' ]issue|pull-?requests/)`)
 })
 
 // addressOf — адрес, который получается из raw при каких-то значениях его

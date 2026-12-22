@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -239,6 +240,9 @@ func planSends(command, cwd, home string, calls []shellcmd.Call, match func(stri
 			}
 			if req := parseCurl(c.Args, expand, match); req.url && req.write && !(outbound && req.onlyReads(c.Args)) {
 				plan.sends = append(plan.sends, commentSend{index: i, call: c, req: req, cwd: here})
+			}
+			if outbound {
+				plan.varsErr = errors.Join(plan.varsErr, plan.addGluedSends(i, here, expand, match))
 			}
 		}
 	}

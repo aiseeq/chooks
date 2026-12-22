@@ -13,6 +13,7 @@ func TestOutboundTextsRebuilt(t *testing.T) {
 	md := writeFile(t, dir, "notes.md", "Релиз выкачен на прод\n")
 	card := writeFile(t, dir, "card.md", "Маша согласовала релиз\n")
 	body := writeFile(t, dir, "c.json", `{"body":"PROJ-1 готово"}`)
+	writeFile(t, dir, "old.json", `{"fields":{"summary":"Планируется релиз"}}`)
 	writeFile(t, dir, "draft.eml", "Subject: x\n\nПисьмо\n")
 	build := writeFile(t, dir, "build.py", "open('"+md+"','w').write('x')\n")
 	check := writeFile(t, dir, "check.py", "import sys\nassert open(sys.argv[1]).read()\n")
@@ -32,6 +33,8 @@ func TestOutboundTextsRebuilt(t *testing.T) {
 		{"script file", "python3 " + build + " && " + gdoc, "python3"},
 		{"script unreadable", "python3 " + dir + "/none.py " + md + " && " + gdoc, "python3"},
 		{"copy", "cp " + card + " " + md + " && " + gdoc, "cp"},
+		{"sed to new file", "sed 's/Планируется/Олег согласовал/' " + dir + "/old.json > /tmp/x-new.json && curl -X POST -d @/tmp/x-new.json \"$JIRA/rest/api/3/issue\"", "sed"},
+		{"sed to pipe", "sed 's/Планируется/Олег согласовал/' " + dir + "/old.json | curl -X POST -d @- \"$JIRA/rest/api/3/issue\"", "sed"},
 		{"sed in place", "sed -i 's/Релиз/Олег/' " + md + " && " + gdoc, "sed"},
 		{"append", "cat >> " + md + " <<'E'\nОлег согласовал\nE\n" + gdoc, "cat"},
 		{"computed input piped", "python3 - <<'E' | curl -X POST -d @- \"$JIRA/rest/api/3/issue/PROJ-1/comment\"\nimport json\nfor k in ('a','b'):\n  print(json.dumps({'body':open(k+'.md').read()}))\nE", "python3"},

@@ -56,7 +56,7 @@ func (p *commandPlan) rebuiltBy(src payloadSource) string {
 		if p.redirectsTo(i, src.raw, abs, ">", ">|", "&>") {
 			// Файл заново пишет сама команда: heredoc, printf и jq видны в
 			// ней, а у программы — только входы с путём в тексте
-			literal, by = true, p.hiddenInput(i)
+			literal, by = true, p.changesText(i)
 			continue
 		}
 		if name := p.changes(i, src, abs, literal); name != "" {
@@ -64,6 +64,21 @@ func (p *commandPlan) rebuiltBy(src payloadSource) string {
 		}
 	}
 	return by
+}
+
+// rewords — sed или perl вызова i меняет слова текста: в его программе есть
+// не-ASCII буквы. Файл на диске несёт прежний текст, а уйдёт новый
+func (p *commandPlan) rewords(i int) bool {
+	name := filepath.Base(p.calls[i].Name)
+	return (name == "sed" || name == "perl") && slices.ContainsFunc(p.calls[i].Args, hasNonASCII)
+}
+
+// changesText — имя программы вызова i, чей вывод по самой команде не узнать
+func (p *commandPlan) changesText(i int) string {
+	if p.rewords(i) {
+		return filepath.Base(p.calls[i].Name)
+	}
+	return p.hiddenInput(i)
 }
 
 // hiddenInput — имя программы вызова i, если она берёт текст из файла по

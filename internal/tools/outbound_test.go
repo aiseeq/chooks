@@ -25,6 +25,7 @@ func TestOutboundTexts(t *testing.T) {
 	bb := writeFile(t, dir, "bb.json", `{"content":{"raw":"Поправил, тесты проходят"}}`)
 	writeFile(t, dir, "plain.txt", "Маша согласовала текст\n")
 	md := writeFile(t, dir, "notes.md", "# Итоги\nРелиз выкачен на прод 21.12.")
+	script := writeFile(t, dir, "post.sh", `curl -X POST "$JIRA/rest/api/3/issue/PROJ-1/comment" -d '{"body":"Маша согласовала"}'`)
 	eml := writeFile(t, dir, "d.eml", "Subject: x\n\nЮля, задача закрыта.")
 	for _, tc := range []struct {
 		name, command, channel, want string
@@ -77,6 +78,10 @@ func TestOutboundTexts(t *testing.T) {
 		{"write after next", `curl https://x.example --next -X POST -d '{"body":"Маша согласовала"}' "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", "Маша согласовала"},
 		{"base address through function", `J(){ curl -s -K <(printf 'user = "%s:%s"' "$U" "$P") "$@"; }; A="$JIRA_BASE_URL/rest/api/3"; J -X POST "$A/issue" --data '{"fields":{"summary":"Маша согласовала"}}'`, outboundIssue, "Маша согласовала"},
 		{"curl function", `J(){ curl -s -K <(printf 'user = "%s:%s"' "$U" "$P") "$@"; }; J -X POST -d '{"body":"Маша согласовала"}' "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", "Маша согласовала"},
+		{"address prefix in function", `J(){ curl -s "$JIRA_BASE_URL/rest/api/3/$@"; }; body=$(jq -n --arg t 'Маша согласовала' '{body:$t}'); J "issue/PROJ-1/comment" -X POST --data-binary "$body"`, "jira", "Маша согласовала"},
+		{"script in same command", "cat > /tmp/x-post.sh <<'EOF'\ncurl -X POST \"$JIRA/rest/api/3/issue/PROJ-1/comment\" -d '{\"body\":\"Маша согласовала\"}'\nEOF\nbash /tmp/x-post.sh", "jira", "Маша согласовала"},
+		{"script run by path", "cat > /tmp/x-post.sh <<'EOF'\ncurl -X POST \"$JIRA/rest/api/3/issue/$1/comment\" -d \"$(jq -n --arg t \"$2\" '{body:$t}')\"\nEOF\nchmod +x /tmp/x-post.sh && /tmp/x-post.sh PROJ-1 'Маша согласовала'", "jira", "Маша согласовала"},
+		{"script on disk", "bash " + script, "jira", "Маша согласовала"},
 		{"function argument", `C(){ curl -s "$@"; }; post(){ C -X POST "$JIRA/rest/api/3/issue/$1/comment" -d "$(jq -n --arg t "$2" '{body:$t}')"; }; post PROJ-1 'Маша согласовала'`, "jira", "Маша согласовала"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

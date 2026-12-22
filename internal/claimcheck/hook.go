@@ -710,9 +710,10 @@ var authRe = sync.OnceValue(func() *regexp.Regexp {
 // failReason — класс сбоя судьи для журнала и уведомления
 func failReason(ctx context.Context, err error) string {
 	msg := err.Error()
-	// Текст ошибки сокращён: признак отказа ищем в полном
+	// Текст ошибки сокращён, поэтому признак ищем и в полном отказе; причина из
+	// stderr есть только в тексте ошибки
 	if refusal, ok := errors.AsType[*oneshot.Refusal](err); ok {
-		msg = refusal.Message
+		msg += "\n" + refusal.Message
 	}
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):

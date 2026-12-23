@@ -490,7 +490,11 @@ var outboundBase = sync.OnceValue(func() *regexp.Regexp {
 // переменных из команды и подходит match; нет такого — raw. Переменная без
 // значения в команде ($JIRA_BASE_URL) остаётся именем
 func (p *commandPlan) addressOf(raw string, match func(string) string) string {
-	values := p.assignedValues()
+	return addressAmong(raw, p.assignedValues(), match)
+}
+
+// addressAmong — addressOf со значениями переменных values
+func addressAmong(raw string, values map[string][]string, match func(string) string) string {
 	pending := []string{raw}
 	for steps := 0; len(pending) > 0 && steps < 10*possiblePathsLimit; steps++ {
 		address := pending[0]
@@ -615,19 +619,45 @@ func (p *commandPlan) possiblePaths(raw string) []string {
 // и список for. Вычисляемые ($(…)) и ссылка на саму себя — не в счёт
 func (p *commandPlan) assignedValues() map[string][]string {
 	values := map[string][]string{"HOME": {p.home}}
+	p.eachAssigned(func(name, value string, known bool) {
+		if known && !slices.Contains(values[name], value) {
+			values[name] = append(values[name], value)
+		}
+	})
+	return values
+}
+
+// steadyValues — assignedValues без переменных, которые команда меняет:
+// U=$B/issue && U="$U/PROJ-1/comment"
+func (p *commandPlan) steadyValues() map[string][]string {
+	values, all := p.assignedValues(), map[string]map[string]bool{}
+	p.eachAssigned(func(name, value string, _ bool) {
+		if all[name] == nil {
+			all[name] = map[string]bool{}
+		}
+		all[name][value] = true
+	})
+	for name, seen := range all {
+		if len(seen) > 1 {
+			delete(values, name)
+		}
+	}
+	return values
+}
+
+// eachAssigned перечисляет присваивания команды; known — значение не зависит
+// от подстановки и от прежнего значения той же переменной
+func (p *commandPlan) eachAssigned(visit func(name, value string, known bool)) {
 	file, err := syntax.NewParser().Parse(strings.NewReader(p.command), "")
 	if err != nil { //nolint:silent-error-handling команду, которую не разобрать, уже не разобрал shellcmd.Calls: сюда она не доходит, а путь остаётся в Unreadable
-		return values
+		return
 	}
 	add := func(name string, word *syntax.Word) {
 		value := normalizeShellPath(p.command[word.Pos().Offset():word.End().Offset()])
 		if rest, ok := strings.CutPrefix(value, "~/"); ok {
 			value = p.home + "/" + rest
 		}
-		if strings.Contains(value, "$(") || strings.Contains(value, "`") || refersTo(value, name) || slices.Contains(values[name], value) {
-			return
-		}
-		values[name] = append(values[name], value)
+		visit(name, value, !strings.Contains(value, "$(") && !strings.Contains(value, "`") && !refersTo(value, name))
 	}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		switch n := node.(type) {
@@ -642,7 +672,6 @@ func (p *commandPlan) assignedValues() map[string][]string {
 		}
 		return true
 	})
-	return values
 }
 
 // refersTo — в значении есть ссылка на переменную name: $J, но не $JIRA

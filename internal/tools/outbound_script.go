@@ -41,23 +41,9 @@ func (p *commandPlan) scriptOutbound(i, depth int) []Outbound {
 // не разовый скрипт агента. Скрипты репозиториев (выкатка, перенос тикета)
 // пишут людям по своему шаблону: его судить по этой сессии нельзя
 func (p *commandPlan) shellScript(i int) (string, error) {
-	c, words := &p.calls[i], p.words(i)
-	raw := c.Name
-	if first, _, _ := strings.Cut(c.Raw, " "); filepath.Base(first) == c.Name {
-		raw = first // разбор оставляет в имени вызова только последнюю часть пути
-	}
-	switch filepath.Base(c.Name) {
-	case "bash", "sh", "zsh", "source", ".":
-		at := firstOperandIndex(c.Args)
-		if at < 0 || slices.Contains(c.Args[:at], "-c") {
-			return "", nil
-		}
-		raw = words[at]
-	default:
-		if !strings.HasSuffix(raw, ".sh") {
-			return "", nil
-		}
-		raw = p.path(raw, i, 0)
+	raw := p.scriptPath(i)
+	if raw == "" {
+		return "", nil
 	}
 	abs := absPath(raw, p.cwds[i])
 	for j := i - 1; j >= 0; j-- {
@@ -82,6 +68,51 @@ func (p *commandPlan) shellScript(i int) (string, error) {
 		return "", fmt.Errorf("скрипт отправки: %w", err)
 	}
 	return string(body), nil
+}
+
+// scriptPath — путь скрипта, который запускает вызов i; "" — не скрипт.
+// bash -n только проверяет синтаксис
+func (p *commandPlan) scriptPath(i int) string {
+	c, words := &p.calls[i], p.words(i)
+	raw := c.Name
+	if first, _, _ := strings.Cut(c.Raw, " "); filepath.Base(first) == c.Name {
+		raw = first // разбор оставляет в имени вызова только последнюю часть пути
+	}
+	switch filepath.Base(c.Name) {
+	case "bash", "sh", "zsh", "source", ".":
+		at := shellScriptIndex(c.Args)
+		if at < 0 {
+			return ""
+		}
+		raw = words[at]
+	default:
+		if !strings.HasSuffix(raw, ".sh") {
+			return ""
+		}
+		raw = p.path(raw, i, 0)
+	}
+	return raw
+}
+
+// shellScriptIndex — место файла скрипта в словах оболочки: bash -euo pipefail
+// post.sh. -1 — файла нет, или он не исполнится: -c, -n
+func shellScriptIndex(args []string) int {
+	for i := 0; i < len(args); i++ {
+		option, ok := strings.CutPrefix(args[i], "-")
+		if !ok {
+			return i
+		}
+		if strings.HasPrefix(option, "-") {
+			continue
+		}
+		if strings.ContainsAny(option, "cn") {
+			return -1
+		}
+		if strings.ContainsAny(option, "oO") {
+			i++ // имя режима: pipefail
+		}
+	}
+	return -1
 }
 
 // agentFile — временный файл агента: scratchpad, /tmp, папка тикета

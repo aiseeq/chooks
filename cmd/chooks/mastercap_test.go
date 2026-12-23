@@ -231,3 +231,19 @@ func TestMasterCapShadow(t *testing.T) {
 		t.Fatalf("worker вызван в тени: %q", args)
 	}
 }
+
+// Отказ в прямом создании задачи Jira называет команду-замену в том, что
+// видит агент: stderr хука (jira-create-through-check-1222)
+func TestJiraCreateRefusalNamesCommand(t *testing.T) {
+	input := map[string]any{"session_id": "jc-test", "tool_name": "Bash", "tool_use_id": "toolu_jc1",
+		"tool_input": map[string]any{"command": `curl -s -d @b.json "$JIRA_BASE_URL/rest/api/3/issue"`}}
+	run := runCapHook(t, "/usr/bin:/bin", input, &core.Config{Tools: map[string]core.ToolConfig{"jira_create": {Enabled: true}}})
+	if run.code != exitBlocked {
+		t.Fatalf("code = %d, stderr %q", run.code, run.stderr)
+	}
+	for _, want := range []string{"jira-new ТЕЛО.json", "--despite", "Urgent", "ADF"} {
+		if !strings.Contains(run.stderr, want) {
+			t.Errorf("no %q in stderr: %s", want, run.stderr)
+		}
+	}
+}

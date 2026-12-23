@@ -37,9 +37,10 @@ type curlRequest struct {
 	url   bool       // в аргументах вне тела есть адрес отправки
 	// endpoint — найденный адрес отправки (часть слова по match)
 	endpoint string
-	get      bool // -G, --get: данные идут строкой запроса
-	method   bool // -X POST/PUT/PATCH: запись и при -G
-	read     bool // последний -X — не запись (GET, DELETE): тело не текст людям
+	get      bool   // -G, --get: данные идут строкой запроса
+	method   bool   // -X POST/PUT/PATCH: запись и при -G
+	read     bool   // последний -X — не запись (GET, DELETE): тело не текст людям
+	verb     string // последний -X как в команде; "" — метод выбирает сам curl
 }
 
 // curlData значение опции тела: литерал - значение слова, иначе его
@@ -128,7 +129,7 @@ func (req *curlRequest) longOption(arg string, i int) {
 // setMethod — метод из -X: запись при POST/PUT/PATCH, и при переменной
 // ($METHOD) решает тело. Действует последний
 func (req *curlRequest) setMethod(method string) {
-	req.read = false
+	req.read, req.verb = false, method
 	switch {
 	case curlWriteMethods()[strings.ToUpper(method)]:
 		req.write, req.method = true, true

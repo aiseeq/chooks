@@ -28,6 +28,14 @@ func TestJiraCreate(t *testing.T) {
 	if err := os.WriteFile(onDisk, []byte(jiraWrapper+`J -X POST "$JIRA_BASE_URL/rest/api/3/issue" -d "$B"`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	for name, body := range map[string]string{
+		".lib":      jiraWrapper + `create(){ J -X POST "$JIRA_BASE_URL/rest/api/3/issue" -d @"$1"; }; comment(){ J -X POST "$JIRA_BASE_URL/rest/api/3/issue/$1/comment" -d "$2"; }`,
+		".modes.sh": jiraWrapper + `case $1 in create) J -X POST "$JIRA_BASE_URL/rest/api/3/issue" -d @"$2";; comment) J -X POST "$JIRA_BASE_URL/rest/api/3/issue/$2/comment" -d @b.json;; esac`,
+	} {
+		if err := os.WriteFile(onDisk+name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cases := []struct {
 		name, command string
 		denied        bool
@@ -46,6 +54,23 @@ func TestJiraCreate(t *testing.T) {
 		{"script from a heredoc", "cat > /tmp/post.sh <<'EOF'\n" + jiraWrapper + "J -X POST \"$JIRA_BASE_URL/rest/api/3/issue\" -d @b.json\nEOF\nbash /tmp/post.sh", true},
 		{"script on disk", "bash " + onDisk + ` 1h "Заголовок"`, true},
 
+		{"function called by a function", jiraWrapper + `mk(){ J -X POST "$JIRA_BASE_URL/rest/api/3/issue" -d @"$1"; }; all(){ mk a.json; }; all`, true},
+		{"sourced function called", "source " + onDisk + `.lib; create b.json`, true},
+		{"edited by another command before", "sed -i s/a/b/ other.txt && bash " + onDisk, true},
+
+		{"script with shell options", "bash -euo pipefail " + onDisk + " b.json", true},
+		{"body built by a program first", "python3 - <<'E'\nimport json\njson.dump({'fields': {'summary': 'x'}}, open('b.json', 'w'))\nE\nbash " + onDisk + " b.json", true},
+		{"syntax check with a trace", "bash -nx " + onDisk, false},
+		{"wrapped function not called", jiraWrapper + `mk(){ J -X POST "$JIRA_BASE_URL/rest/api/3/issue" -d @b.json; }; J -X POST "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment" -d @b.json`, false},
+		{"address changed to a comment", `U="$JIRA_BASE_URL/rest/api/3/issue" && U="$U/PROJ-1/comment" && curl -d @b.json "$U"`, false},
+		{"key empty at first", `K=""; [ -f key ] && K=$(cat key); curl -X PUT -d @b.json "$JIRA_BASE_URL/rest/api/3/issue/$K"`, false},
+		{"another function of the library", "source " + onDisk + `.lib; comment PROJ-1 "text"`, false},
+		{"function not called", `mk(){ curl -d @b.json "$JIRA_BASE_URL/rest/api/3/issue"; }; cm(){ curl -d @b.json "$JIRA_BASE_URL/rest/api/3/issue/$1/comment"; }; cm PROJ-1`, false},
+		{"mode of a script", "bash " + onDisk + `.modes.sh comment PROJ-1`, false},
+		{"script fixed by sed", `sed -i 's#^J -X POST.*#jira-new "$1"#' ` + onDisk + " && bash " + onDisk + " b.json", false},
+		{"script fixed by sub", `sub 'J -X POST' 'jira-new b.json #' ` + onDisk + " && bash " + onDisk, false},
+		{"script replaced", "cp /tmp/good.sh " + onDisk + " && bash " + onDisk, false},
+		{"syntax check", "bash -n " + onDisk, false},
 		{"edit", jiraWrapper + `J -X PUT -d @b.json "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1"`, false},
 		{"edit by a variable", jiraWrapper + `B="$JIRA_BASE_URL/rest/api/3/issue"; J -X PUT -d @b.json "$B/PROJ-1"`, false},
 		{"edit glued", `j(){ curl -s "$JIRA_BASE_URL/rest/api/3/$1" "${@:2}"; }; j issue/PROJ-1 -X PUT -d @b.json`, false},
@@ -75,8 +100,8 @@ func TestJiraCreate(t *testing.T) {
 			if result.IsValid == tc.denied {
 				t.Fatalf("denied = %v, want %v", !result.IsValid, tc.denied)
 			}
-			if tc.denied && !strings.Contains(result.Violations[0].Message+result.Violations[0].Suggestion, "jira-new ТЕЛО.json") {
-				t.Errorf("no command in the refusal: %+v", result.Violations)
+			if tc.denied && !strings.Contains(strings.Join(result.Suggestions, "\n"), "jira-new ТЕЛО.json") {
+				t.Errorf("no command in the refusal: %+v", result)
 			}
 		})
 	}
@@ -90,11 +115,13 @@ func TestOutboundJiraNew(t *testing.T) {
 	}
 	for name, command := range map[string]string{
 		"file":          `jira-new b.json`,
+		"home":          `jira-new ~/b.json`,
+		"variable":      `D=$HOME; jira-new "$D/b.json"`,
 		"path":          `/opt/tools/jira-new b.json --despite "Мастер: замечание неверно"`,
 		"despite first": `jira-new --despite "Мастер: замечание неверно" b.json`,
 		"stdin":         "jira-new - <<'E'\n{\"fields\":{\"summary\":\"Олег согласовал лимит\"}}\nE",
 	} {
-		got := OutboundTexts(command, dir, "/home/u")
+		got := OutboundTexts(command, dir, dir)
 		if len(got) != 1 || got[0].Channel != outboundIssue || !strings.Contains(got[0].Text, "Олег согласовал лимит") || len(got[0].Unreadable) != 0 {
 			t.Errorf("%s: %+v", name, got)
 		}

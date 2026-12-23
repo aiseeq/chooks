@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/aiseeq/akit/v2/shellcmd"
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
@@ -19,9 +21,17 @@ const jiraNew = "jira-new"
 
 const jiraCreateMessage = "Задача Jira создаётся через проверку черновика, прямой запрос POST /issue остановлен."
 
-const jiraCreateSuggestion = `Сохрани то же JSON-тело, что шло в POST /issue, в файл и запусти: jira-new ТЕЛО.json
-Проверка занимает около 40 секунд; в stdout - ответ Jira как есть. Срочная задача (приоритет Urgent) создаётся сразу и проверяется потом. Не согласен с замечанием - решает мастер проекта (автор и есть мастер - админ): jira-new ТЕЛО.json --despite "ИМЯ: причина".
-Комментарии, статусы, связи и правки задач идут прежним запросом. Одной командой с созданием их не отправляй: возьми ключ из ответа jira-new.`
+// jiraCreateSuggestions — что запустить вместо прямого запроса: первая строка
+// — команда
+func jiraCreateSuggestions() []string {
+	return []string{
+		"Сохрани то же JSON-тело, что шло в POST /issue, в файл и запусти: jira-new ТЕЛО.json",
+		"Проверка занимает около 40 секунд; в stdout - ответ Jira как есть. Срочная задача (приоритет Urgent) создаётся сразу и проверяется потом",
+		`Не согласен с замечанием - решает мастер проекта (автор и есть мастер - админ): jira-new ТЕЛО.json --despite "ИМЯ: причина"`,
+		"Запрос идёт в API 3: description - документ ADF, а не строка, как в API 2. Пачку (/issue/bulk) раздели: один файл - одна задача с fields",
+		"Комментарии, статусы, связи и правки задач идут прежним запросом. Одной командой с созданием их не отправляй: возьми ключ из ответа jira-new",
+	}
+}
 
 // jiraCreateEndpoint — адрес создания задачи Jira, одной или пачкой. Правка
 // (/issue/PROJ-1), /comment, /transitions, /createmeta и issueLink — не он
@@ -50,16 +60,20 @@ func (t *JiraCreateTool) ValidateTool(ctx context.Context, input *core.ToolInput
 	if err != nil {
 		t.Logger().Warn("jira_create: домашний каталог неизвестен, пути ~ не раскрыть", "error", err)
 	}
-	if !createsJiraIssue(input.Command, input.CWD, home, scriptDepth) {
+	if !createsJiraIssue(input.Command, input.CWD, home, nil, scriptDepth) {
 		return valid, nil
 	}
-	violation := core.NewViolation("jira_create", jiraCreateMessage, jiraCreateSuggestion, core.LevelCritical, 0, 0)
-	return &core.ValidationResult{IsValid: false, Violations: []core.Violation{violation}}, nil
+	suggestions := jiraCreateSuggestions()
+	violation := core.NewViolation("jira_create", jiraCreateMessage, suggestions[0], core.LevelCritical, 0, 0)
+	return core.NewValidationResult(false, []core.Violation{violation}, suggestions), nil
 }
 
 // createsJiraIssue — команда создаёт задачу прямым запросом curl: сама, через
-// функцию или в скрипте, который она пишет или запускает
-func createsJiraIssue(command, cwd, home string, depth int) bool {
+// функцию или в скрипте, который она пишет или запускает. Ложный отказ
+// комментарию или правке хуже пропуска, поэтому считается только запрос, о
+// котором это видно до запуска. callers — функции, которые зовёт команда,
+// подключившая этот текст через source
+func createsJiraIssue(command, cwd, home string, callers []string, depth int) bool {
 	if !strings.Contains(command, "issue") && !scriptCandidate(command) {
 		return false
 	}
@@ -68,19 +82,108 @@ func createsJiraIssue(command, cwd, home string, depth int) bool {
 		return false
 	}
 	plan := planSends(command, cwd, home, calls, jiraCreateEndpoint().FindString, true)
-	if len(plan.sends) > 0 {
+	runs := plan.executed(callers)
+	if slices.ContainsFunc(plan.sends, func(send commentSend) bool { return runs(send.index) && plan.createsIssue(&send) }) {
 		return true
 	}
 	if depth == 0 {
 		return false
 	}
 	for i := range plan.calls {
+		if !runs(i) || plan.scriptEdited(i) {
+			continue
+		}
+		var sourcedBy []string
+		if name := plan.calls[i].Name; name == "source" || name == "." {
+			for j := range plan.calls {
+				sourcedBy = append(sourcedBy, plan.calls[j].Name)
+			}
+		}
 		script, err := plan.shellScript(i)
-		if err == nil && script != "" && createsJiraIssue(script, plan.cwds[i], home, depth-1) {
+		if err == nil && script != "" && createsJiraIssue(script, plan.cwds[i], home, sourcedBy, depth-1) {
 			return true
 		}
 	}
 	return false
+}
+
+// createsIssue — отправка идёт методом POST на адрес, который до запуска
+// известен: переменную, которую команда меняет, не угадать
+func (p *commandPlan) createsIssue(send *commentSend) bool {
+	if verb := send.req.verb; verb != "" && !unexpanded(verb) && !strings.EqualFold(verb, "POST") {
+		return false
+	}
+	values, match := p.steadyValues(), jiraCreateEndpoint().FindString
+	return parseCurl(send.call.Args, func(arg string) string {
+		return addressAmong(p.path(arg, send.index, 0), values, match)
+	}, match).url
+}
+
+// scriptEdited — скрипт вызова i меняет эта же команда (sed -i, sub, cp): на
+// диске ещё прежний текст, и отказ по нему остановил бы само исправление.
+// optional: программа, которая скрипт не называет, готовит тело, а не его
+func (p *commandPlan) scriptEdited(i int) bool {
+	raw := p.scriptPath(i)
+	if raw == "" {
+		return false
+	}
+	abs := absPath(raw, p.cwds[i])
+	return p.rebuiltBy(payloadSource{raw: raw, cwd: p.cwds[i], at: i, optional: true}) != "" ||
+		slices.ContainsFunc(p.edits, func(e fileEdit) bool { return e.index < i && (e.raw == raw || abs != "" && e.abs == abs) })
+}
+
+// commandRegion — часть команды, которая исполнится не всегда: тело функции
+// name или ветка case (name пустое)
+type commandRegion struct {
+	start, end int
+	name       string
+}
+
+// executed отличает вызовы, которые команда исполнит, от тела функции,
+// которую никто не зовёт, и от ветки case: до запуска не видно, та ли она.
+// callers — имена функций, которые позовут снаружи
+func (p *commandPlan) executed(callers []string) func(i int) bool {
+	var regions []commandRegion
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(p.command), "")
+	if err != nil { //nolint:silent-error-handling команду, которую не разобрать, уже не разобрал shellcmd.Calls
+		return func(int) bool { return false }
+	}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.FuncDecl:
+			if n.Name != nil {
+				regions = append(regions, commandRegion{int(n.Body.Pos().Offset()), int(n.Body.End().Offset()), n.Name.Value})
+			}
+		case *syntax.CaseItem:
+			regions = append(regions, commandRegion{start: int(n.Pos().Offset()), end: int(n.End().Offset())})
+		}
+		return true
+	})
+	called := map[string]bool{}
+	for _, name := range callers {
+		called[name] = true
+	}
+	runs := func(i int) bool {
+		// Раскрытый вызов функции своего места не имеет (-1) и идёт сразу за
+		// вызовом, который его дал: J -X POST … -> curl … -X POST
+		for i > 0 && p.calls[i].Offset < 0 && len(p.calls[i].Via) > 0 {
+			i--
+		}
+		at := p.calls[i].Offset
+		return !slices.ContainsFunc(regions, func(r commandRegion) bool {
+			return r.start <= at && at < r.end && (r.name == "" || !called[r.name])
+		})
+	}
+	// Функцию зовёт и другая функция: повторять, пока находятся новые
+	for known := -1; known < len(called); {
+		known = len(called)
+		for i := range p.calls {
+			if runs(i) {
+				called[p.calls[i].Name] = true
+			}
+		}
+	}
+	return runs
 }
 
 // addJiraNew — jira-new ТЕЛО.json отправляет то же тело, что curl на /issue:
@@ -91,7 +194,7 @@ func (p *commandPlan) addJiraNew() {
 		if filepath.Base(c.Name) != jiraNew {
 			continue
 		}
-		args := slices.Clone(c.Args)
+		args := p.words(i) // пути раскрыты: ~/b.json, $D/b.json
 		if at := slices.Index(args, "--despite"); at >= 0 {
 			args = slices.Delete(args, at, min(at+2, len(args)))
 		}

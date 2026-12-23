@@ -147,6 +147,7 @@ type agentWriteScan struct {
 	events   []agentWriteEvent
 	writers  map[*syntax.Stmt]bool
 	shadow   bool
+	renamed  []string // имена, за которыми эта команда ставит другую программу
 	unknown  bool
 	reason   string
 	readOnly bool
@@ -584,9 +585,60 @@ func (s *agentWriteScan) visit(node syntax.Node) {
 		}
 	case *syntax.CallExpr:
 		s.shadow = s.shadow || callShadowsCat(n)
+		s.renamed = append(s.renamed, renamedCommands(n)...)
 	case *syntax.Stmt:
 		s.scanStatementWrites(n)
 	}
+}
+
+// anyCommand — имя подменяемой команды до запуска не известно: любая
+const anyCommand = ""
+
+// renamedCommands — имена, за которыми вызов ставит другую программу:
+// hash -p /usr/bin/tee head, enable -f lib.so head, alias head=tee. Программа
+// с таким именем больше не читатель (model-guard-hash-shadow-1222). Функции
+// раскрыты до этого разбора
+func renamedCommands(call *syntax.CallExpr) []string {
+	args := call.Args
+	for len(args) > 1 && slices.Contains([]string{"builtin", "command"}, wordOwnText(args[0])) {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	// Опция, без которой команда имени не подменяет: hash -r, enable -n; за ней
+	// идёт файл программы, а не имя. alias подменяет и без опций
+	program, _ := literalValue(args[0])
+	letter, known := map[string]string{"hash": "p", "enable": "f", "alias": ""}[program]
+	if !known {
+		return nil
+	}
+	var names []string
+	substitutes, file := letter == "", false
+	for _, arg := range args[1:] {
+		value, literal := literalValue(arg)
+		if file {
+			file = false
+			continue
+		}
+		if option := wordOwnText(arg); letter != "" && strings.HasPrefix(option, "-") {
+			if at := strings.Index(option, letter); at >= 0 {
+				substitutes, file = true, literal && at == len(option)-1
+				continue
+			}
+		}
+		switch {
+		case !literal:
+			names = append(names, anyCommand)
+		case !strings.HasPrefix(value, "-"):
+			name, _, _ := strings.Cut(value, "=")
+			names = append(names, name)
+		}
+	}
+	if !substitutes {
+		return nil
+	}
+	return names
 }
 
 func shadowsCat(decl *syntax.FuncDecl) bool {
@@ -850,7 +902,8 @@ func (s *agentWriteScan) callAccountsWord(call *syntax.CallExpr, word *syntax.Wo
 	if s.safeReader(call) {
 		return s.harmless(call)
 	}
-	return copySource(call, word)
+	name, ok := readerProgram(call)
+	return ok && !s.replaced(name) && copySource(call, word)
 }
 
 // copySource — слово — источник cp/mv/install: назначение — последний
@@ -879,8 +932,14 @@ func copySource(call *syntax.CallExpr, word *syntax.Word) bool {
 	return ok && (previous == "--" || !strings.HasPrefix(previous, "-"))
 }
 
+// replaced — за именем программы команда поставила другую (renamedCommands)
+func (s *agentWriteScan) replaced(name string) bool {
+	return slices.Contains(s.renamed, anyCommand) || slices.Contains(s.renamed, name)
+}
+
 func (s *agentWriteScan) safeReader(call *syntax.CallExpr) bool {
-	return readsOnly(call, agentSafeCommands(), agentSafeGitSubcommands())
+	name, ok := readerProgram(call)
+	return ok && !s.replaced(name) && readsOnly(call, agentSafeCommands(), agentSafeGitSubcommands())
 }
 
 // modelClient — вызов клиента модели, в том числе за env, timeout и т. п.

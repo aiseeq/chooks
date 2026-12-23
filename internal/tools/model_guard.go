@@ -1349,8 +1349,11 @@ func inlinedModelCandidatesAt(command, functionUnknown, initialCWD, home string,
 		if resolved != nil {
 			call = resolved
 		}
+		if informationalClientCall(call) {
+			continue
+		}
 		callFound, isClaude := modelCallCandidates(call, cwd, home, cwdCandidates, homes, configs, files, settingsAt, agentAt)
-		found = append(found, callFound...)
+		found = append(found, knownModels(command, callFound)...)
 		claude = claude || isClaude
 	}
 	found = append(found, writtenHookSettingsCandidates(command)...)
@@ -1388,6 +1391,35 @@ func inlinedModelCandidatesAt(command, functionUnknown, initialCWD, home string,
 		return found
 	}
 	return append(found, withoutRepeats(stdinFound, found)...)
+}
+
+// informationalClientCall — справка, версия и список сессий модель не запускают; внутри ssh отказ прежний
+func informationalClientCall(call *shellcmd.Call) bool {
+	dialect, args, _ := clientCallWords(call)
+	return dialect == "claude" && len(args) > 0 && !afterXargs(*call) && !slices.Contains(call.Via, "ssh") && (call.Name == "cl" && args[0].text == "--cl-ls" ||
+		len(args) == 1 && slices.Contains([]string{"-h", "--help", "-v", "--version"}, args[0].text))
+}
+
+// knownModels — переменная цикла (for m in luna terra) заменена её значениями
+func knownModels(command string, candidates []modelCandidate) []modelCandidate {
+	v, parseErr := parseShellValues(command)
+	var found []modelCandidate
+	for _, candidate := range candidates {
+		var values []string
+		if parseErr == nil && candidate.dynamic {
+			loop, _ := forLoopValues(v.file, strings.Trim(candidate.value, `"${}`))
+			if all, err := v.word(candidate.value); err == nil && len(loop) > 0 {
+				values = all
+			}
+		}
+		if values == nil {
+			found = append(found, candidate)
+		}
+		for _, value := range values {
+			found = append(found, modelCandidate{value: value})
+		}
+	}
+	return found
 }
 
 // partlyParsedCandidates — вызовы найдены не все (err от shellcmd):

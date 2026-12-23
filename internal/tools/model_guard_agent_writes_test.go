@@ -903,7 +903,6 @@ func TestModelGuardReviewRoundEightForms(t *testing.T) {
 		{"echo hi | claude -p", cd + "echo hi | claude -p"},
 		{"cl -p", cd + "echo hi | cl -p"},
 		{"claude --verbose", cd + "claude --verbose"},
-		{"claude --version", cd + "claude --version"},
 		// LOW-1: `mcp list` с лишними словами
 		{"M2 mcp list --debug", cd + "claude mcp list --debug"},
 		{"M3 -p-mcp-config= mcp list", cd + "claude -p-mcp-config=/tmp/m.json mcp list"},
@@ -922,6 +921,7 @@ func TestModelGuardReviewRoundEightForms(t *testing.T) {
 	pass := []struct{ name, command string }{
 		{"cd claude", cd + "claude"},
 		{"cl alone", cd + "cl"},
+		{"claude --version", cd + "claude --version"},
 		{"claude mcp list", cd + "claude mcp list"},
 		{"mc3 claude mcp list", "cd ~/.claude && jq -c '{deniedMcpServers, skillOverrides}' settings.json | cut -c1-600; claude mcp list 2>/dev/null | cut -c1-120 | head"},
 	}

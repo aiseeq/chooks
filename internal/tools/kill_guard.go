@@ -272,9 +272,10 @@ func scriptCommandArgs(args []string) ([]string, bool) {
 // (K=kill; $K), $'kill', тела функций и coproc. Ошибка разбора — отказ:
 // вызывается только для команд со словом kill, а kill за ошибкой (глубже
 // предела вложенности akit, в неразобранном вложенном скрипте) не виден
+// — кроме не разобранной целиком команды, где kill — часть слова (skills)
 func (s *killScan) parsedCalls() error {
 	calls, err := shellcmd.Calls(s.command)
-	if err != nil && s.killText {
+	if err != nil && s.killText && (calls != nil || s.signalMention()) {
 		s.tool.Logger().Warn("kill_guard: shellcmd не разобрал команду со словом kill, отказ", "error", err)
 		s.addReason("разбор оболочки не прошёл (" + err.Error() + "): проверить сигналы в команде нельзя")
 	}
@@ -286,6 +287,12 @@ func (s *killScan) parsedCalls() error {
 		}
 	}
 	return nil
+}
+
+// signalMention — в тексте есть слово сигнала или средство с ним (systemctl kill)
+func (s *killScan) signalMention() bool {
+	text := unquoted(s.command)
+	return s.signalWord || sessionToolWordRe().MatchString(text) || run0WordRe().MatchString(text) || strings.Contains(text, cgroupRoot)
 }
 
 // call проверяет один вызов из разбора оболочки; calls — все вызовы
@@ -341,6 +348,16 @@ func (s *killScan) callNested(calls, feed []shellcmd.Call) error {
 
 func (s *killScan) checkScriptCall(c shellcmd.Call, calls []shellcmd.Call, script []string, runner bool) error {
 	fed := s.fedScriptInput(c, calls, runner)
+	if fed == "" && !c.ScriptInput && shellcmd.IsShell(c.Name) && slices.ContainsFunc(script, computedArg) {
+		if texts, err := s.knownScripts(c, script[0]); err == nil {
+			for _, text := range texts {
+				if err := s.elevated(c, text); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
 	switch {
 	case c.ScriptInput:
 		if harmlessImplicitXargsScriptInput(c, s) {
@@ -733,7 +750,12 @@ func (s *killScan) signal(c shellcmd.Call, calls []shellcmd.Call) error {
 	if err := s.sessionTool(c, args, via); err != nil {
 		return err
 	}
-	return s.check(c.Name, args, via)
+	for _, variant := range s.signalArgs(c, args) {
+		if err := s.check(c.Name, variant, via); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // paramOperatorRe начало раскрытия с операндом: ${X:-, ${X-, ${X:=, ${X+, ${X?

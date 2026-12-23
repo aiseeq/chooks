@@ -118,7 +118,6 @@ func execute(ctx context.Context, request hookctx.Context) int {
 		newDeliverAlertCmd(),
 		newSkillReloadCleanupCmd(),
 		newServeCmd(),
-		newShadowReportCmd(&exitCode),
 	)
 
 	if err := rootCmd.Execute(); err != nil {
@@ -454,22 +453,8 @@ func runHook(ctx context.Context, hookType string) (code int, err error) {
 		return lostCode, lostErr
 	}
 
-	// Тень: CLI, исполняющий хук сам (не запасной путь прокси), шлёт демону
-	// запись для сравнения (этап 2б-3а)
-	var shadow *shadowSession
-	if reason, _ := ctx.Value(fallbackReasonKey{}).(string); cli && reason == "" && config.Daemon.Shadow {
-		if hook, covered := shadowHooks[hookType]; covered {
-			ctx, request, shadow = beginShadow(ctx, hook, hookType, data, session, config, logger, request)
-		}
-	}
-
 	timer.stage("work")
-	code, err = dispatchHook(ctx, hookType, data, config, logger, timer, request)
-	if shadow != nil {
-		timer.stage("shadow")
-		shadow.send(code, err)
-	}
-	return code, err
+	return dispatchHook(ctx, hookType, data, config, logger, timer, request)
 }
 
 // daemonQueue — очередь строк демона; nil у CLI
@@ -545,8 +530,7 @@ func lostPreToolUseResult(lost bool, hookType string, logger core.Logger, code i
 	return exitBlocked, fmt.Errorf("проверка прервана, повтори команду: %w", err)
 }
 
-// dispatchHook — работа подкоманды хука после конфига и лога: её же зовёт
-// теневое исполнение демона (shadowDispatch) для сравниваемых подкоманд
+// dispatchHook — работа подкоманды хука после конфига и лога
 func dispatchHook(ctx context.Context, hookType string, data []byte, config *core.Config, logger core.Logger, timer *hookTimer, request hookctx.Context) (int, error) {
 	switch hookType {
 	case hookPreToolUse:
@@ -577,13 +561,7 @@ func dispatchHook(ctx context.Context, hookType string, data []byte, config *cor
 		prewarmReddySent(ctx, request, logger)
 		return exitAllowed, nil
 	case hookStop, hookStopFailure, hookNotification:
-		capture := shadowCaptureFrom(ctx)
-		decision := runSessionEventForRequest(ctx, sessionEvents[hookType], data, config, logger, &request, capture)
-		if capture != nil {
-			capture.mu.Lock()
-			capture.decision = &decision
-			capture.mu.Unlock()
-		}
+		runSessionEventForRequest(ctx, sessionEvents[hookType], data, config, logger, &request)
 		return exitAllowed, nil
 
 	case hookUnderstandCheck:
@@ -728,9 +706,6 @@ func runPreToolUse(ctx context.Context, data []byte, config *core.Config, logger
 			response.Action, response.Level, response.Message = core.HookActionBlock, core.LevelCritical, limit.Deny
 		}
 	}
-	if capture := shadowCaptureFrom(ctx); capture != nil {
-		capture.action, capture.message = string(response.Action), response.Message
-	}
 
 	printResponse(logger, input, response, request.Stderr, request.Verbose)
 
@@ -747,9 +722,8 @@ func runPreToolUse(ctx context.Context, data []byte, config *core.Config, logger
 // в отдельный процесс, поэтому хук укладывается в миллисекунды. Сбои здесь
 // только логируются: событие сессии нечего блокировать, а ошибка хука
 // показалась бы человеку в интерфейсе на каждой остановке
-// capture — тень (этап 2б-3а), nil — без тени
-func runSessionEventForRequest(ctx context.Context, eventName string, data []byte, config *core.Config, logger core.Logger, request *hookctx.Context, capture *shadowCapture) notifier.Decision {
-	return announceSessionEventWith(ctx, eventName, parseSessionInputForRequest(logger, eventName, data, request), config, logger, request, capture)
+func runSessionEventForRequest(ctx context.Context, eventName string, data []byte, config *core.Config, logger core.Logger, request *hookctx.Context) {
+	announceSessionEvent(ctx, eventName, parseSessionInputForRequest(logger, eventName, data, request), config, logger, request)
 }
 
 // sessionEvents — событие сессии подкоманды
@@ -762,12 +736,6 @@ var sessionEvents = map[string]string{
 // announceSessionEvent решает по событию сессии, запоминает состояние и зовёт
 // человека
 func announceSessionEvent(ctx context.Context, eventName string, input *core.ToolInput, config *core.Config, logger core.Logger, request *hookctx.Context) notifier.Decision {
-	return announceSessionEventWith(ctx, eventName, input, config, logger, request, nil)
-}
-
-// announceSessionEventWith — announceSessionEvent под тенью: эффекты
-// уведомления записываются в capture, у демона — без исполнения
-func announceSessionEventWith(ctx context.Context, eventName string, input *core.ToolInput, config *core.Config, logger core.Logger, request *hookctx.Context, capture *shadowCapture) notifier.Decision {
 	// Неинтерактивную сессию человек не ждёт вовсе — ни её остановку, ни её
 	// вопросы: ответить в неё всё равно некому
 	if request == nil {
@@ -821,19 +789,12 @@ func announceSessionEventWith(ctx context.Context, eventName string, input *core
 	if decision.State != "" {
 		saveStateIn(ctx, logger, request.RuntimeDir(), input.SessionID, decision.State)
 	}
-	if capture != nil {
-		capture.snapshotAfter(*request)
-	}
 
 	toolConfig, exists := config.Tools["notifier"]
 	if !exists || !toolConfig.Enabled {
 		return decision
 	}
-	tool := notifier.NewForRequest(toolConfig, logger, *request)
-	if capture != nil {
-		tool = tool.WithEffects(capture.notifierEffects(realNotifierEffects()))
-	}
-	if err := tool.Announce(ctx, eventName, input, decision); err != nil {
+	if err := notifier.NewForRequest(toolConfig, logger, *request).Announce(ctx, eventName, input, decision); err != nil {
 		logger.Warn("failed to deliver alert", "hook", eventName, "error", err)
 	}
 	return decision

@@ -206,16 +206,6 @@ func (s Store) Sweep(now time.Time) error {
 	return errors.Join(errs...)
 }
 
-// RecordName — имя файла записи сессии в Dir; ошибка — негодный
-// идентификатор
-func RecordName(sessionID string) (string, error) {
-	path, err := Store{}.path(sessionID)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Base(path), nil
-}
-
 // path — файл записи сессии. Имя сессии приходит извне и в путь попадать не
 // должно
 func (s Store) path(sessionID string) (string, error) {

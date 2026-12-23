@@ -93,8 +93,7 @@ type hookRunner func(ctx context.Context, request hookctx.Context, hookType stri
 // server — демон chooks serve: принимает запросы прокси по unix-сокету
 type server struct {
 	logger core.Logger
-	// queue — очередь строк лога и длительностей запросов (журнал тени — мимо
-	// неё); nil — запись сразу
+	// queue — очередь строк лога и длительностей запросов; nil — запись сразу
 	queue    *core.LineQueue
 	run      hookRunner
 	sem      chan struct{}
@@ -114,22 +113,11 @@ type server struct {
 	served, refused, stuck atomic.Int64
 	// handling — обработчиков handle идёт сейчас (без отказов «upgrade»)
 	handling atomic.Int64
-	// Тень (этап 2б-3а): журнал сравнений, его ротация, слоты теневых
-	// исполнений и исполнитель записи CLI (executeShadow; тест подставляет
-	// свой). Пустой журнал — теневые записи читаются и отбрасываются
-	shadowLog   string
-	shadowMaxMB int
-	shadowSem   chan struct{}
-	shadowRun   func(hookwire.Request, shadowRecord) (shadowOutcome, error)
 }
 
 func newServer(logger core.Logger) *server {
 	s := &server{logger: logger, run: executeHook, sem: make(chan struct{}, serveMaxInFlight), uid: os.Getuid(), start: processStartPID,
-		commitTimeout: serveCommitTimeout, stuckGrace: serveStuckGrace, statsEvery: serveStatsEvery, started: time.Now(),
-		shadowSem: make(chan struct{}, shadowSlots)}
-	s.shadowRun = func(wire hookwire.Request, record shadowRecord) (shadowOutcome, error) {
-		return executeShadow(wire, record, logger)
-	}
+		commitTimeout: serveCommitTimeout, stuckGrace: serveStuckGrace, statsEvery: serveStatsEvery, started: time.Now()}
 	if exe, err := newExeWatch(); err != nil {
 		logger.Warn("daemon: own executable unreadable, update after install not detected", "error", err)
 	} else {
@@ -204,9 +192,6 @@ SIGINT: перестать принимать, дообслужить идущи
 			logger.Info("daemon: serving", "socket", where, "pid", os.Getpid(), "version", Version)
 			srv := newServer(logger)
 			srv.queue = queue
-			if config.Logger.Output == "file" && config.Logger.LogFile != "" {
-				srv.shadowLog, srv.shadowMaxMB = filepath.Join(filepath.Dir(config.Logger.LogFile), shadowJournalFile), config.Logger.MaxSizeMB
-			}
 			err = srv.serve(ctx, listener)
 			logger.Info("daemon: stopped", "socket", where, "version", Version, "error", err)
 			return err
@@ -395,15 +380,7 @@ func (s *server) handle(conn *net.UnixConn) {
 		s.logger.Debug("daemon: request read deadline not set", "error", err)
 		return
 	}
-	frame, err := hookwire.ReadFrame(conn)
-	if err == nil && frame.Shadow {
-		// Теневая запись CLI: ответа нет, исполнение — без эффектов, без
-		// проверок живого отправителя (pid, ppid, cwd и время — из записи)
-		_ = conn.Close()
-		s.handleShadow(frame)
-		return
-	}
-	wire := frame.Request
+	wire, err := hookwire.ReadRequest(conn)
 	if err != nil {
 		reason := "read: " + err.Error()
 		switch {

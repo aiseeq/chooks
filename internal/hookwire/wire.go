@@ -22,12 +22,6 @@
 // обрыв — код 1. Любое чтение демона после 'C' (обрыв, 'T', лишние байты)
 // отменяет запрос.
 //
-// Теневая запись (ShadowMagic) — отдельное соединение от CLI, исполнившего
-// хук сам (этап 2б-3а): "CHS1", u32 длина тела, тело запроса как у
-// EncodeRequest, затем u32 длина и запись CLI (JSON, её разбирает демон).
-// Ответа нет: CLI пишет кадр и закрывает соединение, «принято» и 'C' в
-// теневом обмене не бывает, и демон по нему ничего не исполняет с эффектами.
-//
 // Числа — big-endian. Строка — u32 длина и байты.
 package hookwire
 
@@ -40,9 +34,6 @@ import (
 
 // Magic — начало запроса и версия протокола
 const Magic = "CHK1"
-
-// ShadowMagic — начало теневой записи CLI
-const ShadowMagic = "CHS1"
 
 // Байты кадров
 const (
@@ -106,15 +97,6 @@ func appendString(b []byte, s string) []byte {
 // проверяет демон: прокси шлёт как есть, а большой stdin до кадра не доходит
 // (прокси уходит в CLI сам)
 func EncodeRequest(r Request) []byte {
-	return encodeFrame(Magic, r, nil)
-}
-
-// EncodeShadow — теневая запись: запрос и запись CLI (record)
-func EncodeShadow(r Request, record []byte) []byte {
-	return encodeFrame(ShadowMagic, r, record)
-}
-
-func encodeFrame(magic string, r Request, record []byte) []byte {
 	size := 4 + 4 + 4 + len(r.Subcommand) + 4 + 4 + len(r.Cwd) + 8 + 4 + len(r.Stdin)
 	for _, a := range r.Args {
 		size += 4 + len(a)
@@ -122,11 +104,8 @@ func encodeFrame(magic string, r Request, record []byte) []byte {
 	for _, e := range r.Env {
 		size += 4 + len(e)
 	}
-	if magic == ShadowMagic {
-		size += 4 + len(record)
-	}
 	b := make([]byte, 0, size+8)
-	b = append(b, magic...)
+	b = append(b, Magic...)
 	b = appendU32(b, 0)
 	b = appendString(b, r.Subcommand)
 	b = appendU32(b, uint32(len(r.Args)))
@@ -142,10 +121,6 @@ func encodeFrame(magic string, r Request, record []byte) []byte {
 	b = appendU32(b, uint32(r.PPID))
 	b = appendU32(b, uint32(len(r.Stdin)))
 	b = append(b, r.Stdin...)
-	if magic == ShadowMagic {
-		b = appendU32(b, uint32(len(record)))
-		b = append(b, record...)
-	}
 	body := uint32(len(b) - 8)
 	b[4], b[5], b[6], b[7] = byte(body>>24), byte(body>>16), byte(body>>8), byte(body)
 	return b
@@ -156,61 +131,22 @@ func encodeFrame(magic string, r Request, record []byte) []byte {
 // тела растёт по мере чтения: заголовок с большой длиной без тела не
 // занимает память демона (ревью 2б-1, п. 6)
 func ReadRequest(r io.Reader) (Request, error) {
-	frame, err := ReadFrame(r)
-	if err != nil {
-		return Request{}, err
-	}
-	if frame.Shadow {
-		return Request{}, ErrMagic
-	}
-	return frame.Request, nil
-}
-
-// Frame — прочитанный кадр: запрос прокси или теневая запись CLI
-type Frame struct {
-	Request Request
-	// Shadow — кадр теневой записи (ShadowMagic), Record — запись CLI
-	Shadow bool
-	Record []byte
-}
-
-// ReadFrame читает запрос или теневую запись — по началу кадра. Пределы и
-// ошибки — как у ReadRequest
-func ReadFrame(r io.Reader) (Frame, error) {
 	var head [8]byte
 	if _, err := io.ReadFull(r, head[:]); err != nil {
-		return Frame{}, fmt.Errorf("read frame header: %w", err)
+		return Request{}, fmt.Errorf("read frame header: %w", err)
 	}
-	shadow := false
-	switch string(head[:4]) {
-	case Magic:
-	case ShadowMagic:
-		shadow = true
-	default:
-		return Frame{}, ErrMagic
+	if string(head[:4]) != Magic {
+		return Request{}, ErrMagic
 	}
 	size := u32(head[4:])
 	if size > MaxRequest {
-		return Frame{}, ErrTooLarge
+		return Request{}, ErrTooLarge
 	}
 	body, err := readBody(r, int(size))
 	if err != nil {
-		return Frame{}, err
+		return Request{}, err
 	}
-	if !shadow {
-		request, err := DecodeRequest(body)
-		return Frame{Request: request}, err
-	}
-	d := &decoder{b: body}
-	request := d.request()
-	record := d.bytes(MaxRequest)
-	if d.err != nil {
-		return Frame{}, d.err
-	}
-	if len(d.b) != 0 {
-		return Frame{}, ErrMalformed
-	}
-	return Frame{Request: request, Shadow: true, Record: record}, nil
+	return DecodeRequest(body)
 }
 
 // readBody читает ровно size байт, наращивая буфер не больше чем вдвое от

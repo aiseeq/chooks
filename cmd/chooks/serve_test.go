@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -42,6 +43,23 @@ const (
 	panicHelper   = "CHOOKS_TEST_PANIC"
 )
 
+// cliTimeEnv — время запроса у CLI теста (RFC 3339); без него — time.Now
+const cliTimeEnv = "CHOOKS_TEST_TIME"
+
+// runCLIAt — runCLI со временем запроса at
+func runCLIAt(at string) int {
+	moment, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil {
+		panic(err)
+	}
+	request, err := hookctx.FromProcess()
+	if err != nil {
+		panic(err)
+	}
+	request.Time = moment
+	return execute(context.WithValue(context.Background(), cliTerminationKey{}, (func(int))(os.Exit)), request)
+}
+
 func runServeHelper() (int, bool) {
 	switch {
 	// Уведомление (desktop.DeliverInBackgroundForRequest): бинарь тестов не
@@ -55,6 +73,9 @@ func runServeHelper() (int, bool) {
 		_ = os.Unsetenv(argvCLIHelper)
 		if os.Getenv("CHOOKS_TEST_NIGHT_LOCKED") == "1" {
 			nightProbes.locked = func(context.Context) (bool, error) { return true, nil }
+		}
+		if at := os.Getenv(cliTimeEnv); at != "" {
+			return runCLIAt(at), true
 		}
 		return runCLI(), true
 	case os.Getenv(proxyHelper) == "1":
@@ -1107,10 +1128,117 @@ func TestProxyInterleavedFixturesMatchCLI(t *testing.T) {
 	}
 }
 
-// TestDaemonOutsideShadowHooksMatchCLI covers the three hooks whose decisions
-// are not part of shadow-mode parity. The fixture's claude executable is a
-// deterministic local stub; no model process is started.
-func TestDaemonOutsideShadowHooksMatchCLI(t *testing.T) {
+// sessionConfig — включены уведомления и ночная подсказка: их решения
+// сравнивает TestDaemonSessionHooksMatchCLI
+const sessionConfig = `logger:
+  level: debug
+  output: file
+  file: ~/.claude/logs/chooks.log
+tools:
+  notifier: {enabled: true, desktop: true, sound: false}
+  skill_reload: {enabled: false}
+  night_hint: {enabled: true}
+`
+
+// TestDaemonSessionHooksMatchCLI — демон через прокси даёт тот же код, вывод,
+// файлы и уведомления, что отдельный процесс CLI, у хуков состояния сессии.
+// Время запроса у обоих одно — последняя миллисекунда суток в поясе фикстуры:
+// от него зависят ночь и возраст фоновых задач
+func TestDaemonSessionHooksMatchCLI(t *testing.T) {
+	at := time.Date(2026, 11, 22, 23, 59, 59, 999_000_000, time.FixedZone("JST", 9*3600))
+	savedLocked := nightProbes.locked
+	nightProbes.locked = func(context.Context) (bool, error) { return true, nil }
+	t.Cleanup(func() { nightProbes.locked = savedLocked })
+	const state, tasks = "home/run/chooks/sessions/s6", "home/run/chooks/sessions/s6.tasks"
+	transcript := `{"type":"user","sessionId":"s6","uuid":"user-1","timestamp":"2026-11-22T14:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"Continue the fixture task."}}` + "\n"
+
+	tests := []struct {
+		name, command string
+		fields        map[string]any
+		// stdout и files — признаки, что хук решал, а не вышел рано: без них
+		// равны были бы и два пустых исхода
+		stdout string
+		files  map[string]string
+		alert  bool
+	}{
+		{name: "stop with a live task", command: hookStop, fields: map[string]any{"hook_event_name": "Stop", "session_crons": []any{},
+			"background_tasks": []any{map[string]string{"id": "t1", "type": "shell", "description": "old"}, map[string]string{"id": "t2", "type": "shell", "description": "new"}}},
+			files: map[string]string{state: string(core.StatePaused), tasks: `"t2"`}},
+		{name: "stop", command: hookStop, fields: map[string]any{"hook_event_name": "Stop", "session_crons": []any{}, "background_tasks": []any{}},
+			files: map[string]string{state: string(core.StateDone)}, alert: true},
+		{name: "stop-failure", command: hookStopFailure, fields: map[string]any{"hook_event_name": "StopFailure", "error": "rate_limit"},
+			files: map[string]string{state: string(core.StateError)}, alert: true},
+		{name: "notification", command: hookNotification, fields: map[string]any{"hook_event_name": "Notification", "notification_type": "permission_prompt", "message": "нужен ответ"},
+			files: map[string]string{state: string(core.StateWaiting)}, alert: true},
+		{name: "night-hint", command: hookNightHint, fields: map[string]any{"hook_event_name": "SessionStart", "source": "startup"},
+			stdout: "Сейчас ночь (23:59)", files: map[string]string{"home/state/chooks/night-hint/s6.json": `"night"`}},
+		{name: "no-prompt", command: hookNoPrompt, fields: map[string]any{"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": map[string]string{"command": "ls"}},
+			stdout: `"deny"`},
+		{name: "unsent-check", command: hookUnsentCheck, fields: map[string]any{"hook_event_name": "Stop", "last_assistant_message": "Ещё не отправлено: ответ Оле."},
+			stdout: `"block"`},
+		{name: "statusline", command: hookStatusLine, fields: map[string]any{"model": map[string]string{"id": "claude-opus-9-1", "display_name": "Opus"},
+			"context_window": map[string]int{"context_window_size": 200000, "used_percentage": 40}},
+			stdout: "Opus"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := startServer(t, func(ctx context.Context, request hookctx.Context, hookType string) int {
+				request.Time = at
+				return executeHook(ctx, request, hookType)
+			})
+			runs := filepath.Join(t.TempDir(), "cli-runs")
+			call := func(helper string) (fixtureOutcome, string) {
+				f := newFixture(t, "A")
+				writeFiles(t, f.root, map[string]string{
+					"home/.config/chooks/config.yaml": sessionConfig,
+					state:                             string(core.StateWorking),
+					// t1 замечена за 3 ч до запроса: к нему она уже брошена
+					tasks:                   fmt.Sprintf(`{"tasks":[{"id":"t1","type":"shell","description":"old","since":%q}],"crons":0}`, at.Add(-3*time.Hour).Format(time.RFC3339Nano)),
+					"work/transcript.jsonl": transcript,
+				})
+				fields := map[string]any{"session_id": "s6", "cwd": f.work, "transcript_path": filepath.Join(f.work, "transcript.jsonl")}
+				maps.Copy(fields, tc.fields)
+				input, err := json.Marshal(fields)
+				if err != nil {
+					t.Fatal(err)
+				}
+				alerts := filepath.Join(t.TempDir(), "alerts")
+				env := append(proxyEnv(t, f.env, ts.path, runs), alertLogEnv+"="+alerts, "CLAUDE_PID="+fmt.Sprint(os.Getpid()),
+					"CHOOKS_TEST_NIGHT_LOCKED=1", cliTimeEnv+"="+at.Format(time.RFC3339Nano))
+				run := runBinary(t, helper, []string{tc.command}, env, f.work, input)
+				// Уведомление пишет отдельный процесс, хук его не ждёт
+				if tc.alert && !waitFor(t, 10*time.Second, func() bool { return strings.HasSuffix(readFile(t, alerts), "\n") }) {
+					t.Errorf("%s: no alert; code %d stderr %q", helper, run.code, run.stderr)
+				}
+				return outcomeOf(t, f, run), normalizeFixture(readFile(t, alerts), f.root, run.pid)
+			}
+			cli, cliAlert := call(argvCLIHelper)
+			daemon, daemonAlert := call(proxyHelper)
+			if fallback := lines(readFile(t, runs)); len(fallback) != 0 {
+				t.Fatalf("proxy fell back to CLI: %q", fallback)
+			}
+			if diff := diffOutcome(cli, daemon); diff != "" {
+				t.Fatalf("daemon differs from CLI: %s", diff)
+			}
+			if cliAlert != daemonAlert {
+				t.Fatalf("alert differs: cli %q, daemon %q", cliAlert, daemonAlert)
+			}
+			if !strings.Contains(cli.stdout, tc.stdout) {
+				t.Fatalf("stdout %q, want %q", cli.stdout, tc.stdout)
+			}
+			for name, want := range tc.files {
+				if !strings.Contains(cli.tree[name], want) {
+					t.Fatalf("file %s = %q, want %q", name, cli.tree[name], want)
+				}
+			}
+		})
+	}
+}
+
+// TestDaemonJudgeAndContextHooksMatchCLI covers understand-check, post-tool-batch
+// and user-prompt-submit. The fixture's claude executable is a deterministic
+// local stub; no model process is started.
+func TestDaemonJudgeAndContextHooksMatchCLI(t *testing.T) {
 	encode := func(v any) []byte {
 		data, err := json.Marshal(v)
 		if err != nil {
@@ -1206,7 +1334,7 @@ func TestDaemonOutsideShadowHooksMatchCLI(t *testing.T) {
 			writeFiles(t, proxyFixture.root, map[string]string{"work/transcript.jsonl": proxyTranscriptData})
 			cliInput, proxyInput := tc.input(cliFixture, transcript(cliFixture)), tc.input(proxyFixture, transcript(proxyFixture))
 			// Use a separate daemon process here, just like `chooks serve`: the
-			// process boundary is part of these outside-shadow parity decisions.
+			// process boundary is part of these parity decisions.
 			sv := startSupervised(t, testBinary(t), cliFixture.root)
 			if tc.command == hookPostToolBatch {
 				config = strings.Replace(config, "skill_reload: {enabled: false}", "skill_reload: {enabled: true}", 1)

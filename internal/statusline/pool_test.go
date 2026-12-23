@@ -285,7 +285,7 @@ func TestSharedPoolPace(t *testing.T) {
 			if err := os.WriteFile(limitsHistory(limits), []byte(history), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			store := &accounts.Store{Active: "work@example.com", Accounts: []accounts.Account{{Email: "work@example.com"}}}
+			store := &accounts.Store{Active: "u-work", Accounts: []accounts.Account{{UUID: "u-work", Email: "work@example.com"}}}
 			raw := []byte(tt.raw)
 			if tt.saved != nil {
 				saved := savedPoolPace{At: now, Active: store.ActiveEmail(), History: int64(len(history)), Pace: planted}

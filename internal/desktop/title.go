@@ -34,26 +34,6 @@ const (
 // путём прочих терминалов, OSC в stderr: вкладку родителя он не трогает.
 // Окружение, дерево процессов (от PID) и stderr — запроса
 func SetTerminalTitleForRequest(ctx context.Context, title string, request hookctx.Context) error {
-	return SetTerminalTitleWith(ctx, title, request, SetKonsoleTitle)
-}
-
-// KonsoleTitler ставит заголовок вкладки Konsole по адресу сессии D-Bus
-type KonsoleTitler func(ctx context.Context, service, session, title string, request hookctx.Context) error
-
-// SetKonsoleTitle — заголовок вкладки Konsole через шину сессии запроса
-func SetKonsoleTitle(ctx context.Context, service, session, title string, request hookctx.Context) error {
-	conn, err := requestSessionBus(context.WithoutCancel(ctx), request)
-	if err != nil {
-		return fmt.Errorf("session bus unavailable: %w", err)
-	}
-	defer conn.Close()
-	return setKonsoleTitleOn(conn, service, session, title)
-}
-
-// SetTerminalTitleWith — SetTerminalTitleForRequest, где вкладку Konsole
-// ставит konsole: тень демона подставляет запись вместо вызова D-Bus. Дерево
-// процессов читается через ProcFS запроса
-func SetTerminalTitleWith(ctx context.Context, title string, request hookctx.Context, konsole KonsoleTitler) error {
 	title = sanitizeTitle(title)
 	if title == "" {
 		return nil
@@ -66,11 +46,21 @@ func SetTerminalTitleWith(ctx context.Context, title string, request hookctx.Con
 			return fmt.Errorf("konsole tab owner unknown: %w", err)
 		}
 		if ownsKonsoleTab(names) {
-			return konsole(ctx, service, session, title, request)
+			return setKonsoleTitle(ctx, service, session, title, request)
 		}
 	}
 	fmt.Fprintf(request.Stderr, "\033]0;%s\007", title)
 	return nil
+}
+
+// setKonsoleTitle — заголовок вкладки Konsole через шину сессии запроса
+func setKonsoleTitle(ctx context.Context, service, session, title string, request hookctx.Context) error {
+	conn, err := requestSessionBus(context.WithoutCancel(ctx), request)
+	if err != nil {
+		return fmt.Errorf("session bus unavailable: %w", err)
+	}
+	defer conn.Close()
+	return setKonsoleTitleOn(conn, service, session, title)
 }
 
 // konsoleSession сообщает адрес D-Bus сессии Konsole, из которой запущен

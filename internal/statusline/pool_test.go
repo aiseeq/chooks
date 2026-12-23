@@ -251,3 +251,66 @@ func TestReadRecentStepsPoolRateMatchesFull(t *testing.T) {
 		})
 	}
 }
+
+// Класс прогноза один на все отрисовки минуты: пересчитывается по сроку, новой
+// записи журнала и смене учётки; битый файл и часы, ушедшие назад, — тоже
+func TestSharedPoolPace(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	resets := now.Add(5 * 24 * time.Hour)
+	line := func(ago time.Duration, used int) string {
+		return fmt.Sprintf(`{"at":%q,"sevenDayResetsAt":%q,"sevenDayUsedPercentage":%d}`+"\n",
+			now.Add(-ago).Format(time.RFC3339), resets.Format(time.RFC3339), used)
+	}
+	// Подложенный класс отличим от посчитанного: по журналу запас есть
+	const planted, counted = accounts.PaceOver, accounts.PaceSafe
+	for _, tt := range []struct {
+		name  string
+		saved func(*savedPoolPace)
+		raw   string
+		want  accounts.Pace
+	}{
+		{name: "свежий", saved: func(s *savedPoolPace) { s.At = now.Add(-poolPaceFresh + 2*time.Second) }, want: planted},
+		{name: "срок вышел", saved: func(s *savedPoolPace) { s.At = now.Add(-poolPaceFresh) }, want: counted},
+		{name: "из будущего", saved: func(s *savedPoolPace) { s.At = now.Add(time.Second) }, want: counted},
+		{name: "журнал вырос", saved: func(s *savedPoolPace) { s.History-- }, want: counted},
+		{name: "другая учётка", saved: func(s *savedPoolPace) { s.Active = "personal@example.com" }, want: counted},
+		{name: "битый файл", raw: "{", want: counted},
+		{name: "класс не числом", raw: fmt.Sprintf(`{"at":%q,"active":"work@example.com","historyBytes":%d,"pace":"over"}`,
+			now.Format(time.RFC3339), len(line(10*time.Hour, 10)+line(time.Hour, 11))), want: counted},
+		{name: "файла нет", want: counted},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			limits := filepath.Join(t.TempDir(), "limits.json")
+			history := line(10*time.Hour, 10) + line(time.Hour, 11)
+			if err := os.WriteFile(limitsHistory(limits), []byte(history), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			store := &accounts.Store{Active: "u-work", Accounts: []accounts.Account{{UUID: "u-work", Email: "work@example.com"}}}
+			raw := []byte(tt.raw)
+			if tt.saved != nil {
+				saved := savedPoolPace{At: now, Active: store.ActiveEmail(), History: int64(len(history)), Pace: planted}
+				tt.saved(&saved)
+				var err error
+				if raw, err = json.Marshal(saved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(raw) > 0 {
+				if err := os.WriteFile(poolPaceFile(limits), raw, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			snapshot := &limitsSnapshot{}
+			got, saveErr, err := sharedPoolPace(store, snapshot, limits, now)
+			if err != nil || saveErr != nil || got != tt.want {
+				t.Fatalf("класс %v (%v, %v), ожидался %v", got, saveErr, err, tt.want)
+			}
+			// Следующая отрисовка берёт класс из файла, а не считает заново
+			next := savedPoolPace{At: now.Add(time.Second), Active: store.ActiveEmail(), History: int64(len(history))}
+			var kept savedPoolPace
+			if data, err := os.ReadFile(poolPaceFile(limits)); err != nil || json.Unmarshal(data, &kept) != nil || !kept.covers(next) || kept.Pace != got {
+				t.Errorf("сохранено %+v (%v), следующей отрисовке не годится", kept, err)
+			}
+		})
+	}
+}

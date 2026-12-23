@@ -4,14 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
-
-	"github.com/spf13/cobra"
 
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -239,41 +234,4 @@ func finishSkillCheck(eventName string, input *core.ToolInput, logger core.Logge
 		return
 	}
 	logger.Info("skill reload notified", "hook", eventName, "session", input.SessionID, "agent", input.AgentID, "files", names, "diffs", diffs)
-}
-
-func newSkillScanCmd() *cobra.Command {
-	var days int
-	cmd := &cobra.Command{
-		Use:   "skill-scan [--days N] [корень транскриптов]",
-		Short: "Сухой прогон выдачи правок скиллов и CLAUDE.md, сделанных после загрузки в контекст",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			root := ""
-			if len(args) > 0 {
-				root = args[0]
-			} else {
-				home, err := os.UserHomeDir()
-				if err != nil {
-					return err
-				}
-				root = filepath.Join(home, ".claude", "projects")
-			}
-			now := time.Now()
-			result, err := skillreload.DryRun(cmd.Context(), root, days, now)
-			if err != nil {
-				return err
-			}
-			skillreload.WriteDryRun(cmd.OutOrStdout(), result)
-
-			preview, err := skillreload.PreviewInstall(root, now.Add(-24*time.Hour))
-			if err != nil {
-				return err
-			}
-			fmt.Fprintln(cmd.OutOrStdout())
-			skillreload.WritePreview(cmd.OutOrStdout(), preview)
-			return nil
-		},
-	}
-	cmd.Flags().IntVar(&days, "days", 7, "сколько последних дней включить")
-	return cmd
 }

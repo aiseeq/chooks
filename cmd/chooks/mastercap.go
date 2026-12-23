@@ -39,19 +39,12 @@ type masterCap struct{ Deny, Warn string }
 // Хук идёт в демоне chooks serve: worker получает env запроса и владельца
 // по CLAUDE_PID, а не по своим предкам. Сбой проверки (нет worker, иной
 // код, срок) вызов не останавливает: второй предел —
-// CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS. Тень worker не зовёт: он бронирует
-// место, это внешний эффект
+// CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS
 func checkMasterCap(ctx context.Context, input *core.ToolInput, config *core.Config, logger core.Logger) masterCap {
 	if tool, exists := config.Tools[masterCapTool]; exists && !tool.Enabled {
 		return masterCap{}
 	}
 	if input.ToolName != "Agent" {
-		return masterCap{}
-	}
-	if capture := shadowCaptureFrom(ctx); capture != nil && capture.dry {
-		capture.mu.Lock()
-		defer capture.mu.Unlock()
-		capture.missing = append(capture.missing, "master cap")
 		return masterCap{}
 	}
 	return askMasterCap(ctx, input, logger)

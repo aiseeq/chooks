@@ -111,18 +111,12 @@ const (
 // на каждый запуск (порядка 100 тыс. в сутки) вытеснила бы остальное
 const durationsFile = "chooks-hooks.tsv"
 
-// requestTimer — таймер запроса без отсчёта: вывод, пояс и путь
-// settings.json берутся из запроса, отсчёт ставит вызывающий
-func requestTimer(hook string, request hookctx.Context) *hookTimer {
-	return &hookTimer{hook: hook, stderr: request.Stderr, now: time.Now, loc: request.Location(), settingsPath: func() (string, error) {
-		return settingsPathFor(request)
-	}}
-}
-
 // newHookTimerForRequest начинает отсчёт со старта процесса: запуск бинаря
 // под свопом — тоже часть таймаута
 func newHookTimerForRequest(hook string, request hookctx.Context) *hookTimer {
-	t := requestTimer(hook, request)
+	t := &hookTimer{hook: hook, stderr: request.Stderr, now: time.Now, loc: request.Location(), settingsPath: func() (string, error) {
+		return settingsPathFor(request)
+	}}
 	t.mark = t.now()
 	start, err := processStartPID(request.PID)
 	if err != nil {

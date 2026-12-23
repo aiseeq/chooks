@@ -216,22 +216,6 @@ func TestMasterCapNotAsked(t *testing.T) {
 	}
 }
 
-// Тень worker не зовёт и помечает, что ответа для сверки нет
-func TestMasterCapShadow(t *testing.T) {
-	w := newFakeWorker(t, "exit 5")
-	input := &core.ToolInput{ToolName: "Agent", ToolInput: json.RawMessage(`{"subagent_type":"fighter"}`)}
-	logger, _ := fileLogger(t)
-	request := hookctx.New(strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, []string{"PATH=" + w.dir, "CLAUDE_PID=4242"}, t.TempDir(), 1, 1)
-	capture := &shadowCapture{dry: true}
-	ctx := context.WithValue(hookctx.WithRequest(context.Background(), request), shadowCaptureKey{}, capture)
-	if got := checkMasterCap(ctx, input, capConfig(), logger); got != (masterCap{}) || len(capture.missing) != 1 {
-		t.Fatalf("shadow %+v missing %v", got, capture.missing)
-	}
-	if args := w.called(t); args != nil {
-		t.Fatalf("worker вызван в тени: %q", args)
-	}
-}
-
 // Отказ в прямом создании задачи Jira называет команду-замену в том, что
 // видит агент: stderr хука (jira-create-through-check-1222)
 func TestJiraCreateRefusalNamesCommand(t *testing.T) {

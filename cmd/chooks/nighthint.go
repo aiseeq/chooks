@@ -40,8 +40,8 @@ type nightHintEvent struct {
 // autonomousSkillCalled)
 const skillStateWait = time.Second
 
-// nightProbes — признаки «спит» от logind; тест тени подменяет их
-// заглушками, чтобы CLI записал ночную метку и вызов заглушки был виден
+// nightProbes — признаки «спит» от logind; тест подменяет их, чтобы ночная
+// ветка не зависела от экрана машины
 var nightProbes = struct {
 	locked, lidClosed func(context.Context) (bool, error)
 }{nighthint.ScreenLocked, nighthint.LidClosed}
@@ -260,11 +260,6 @@ func defaultNightHint(ctx context.Context, data []byte, config *core.Config, log
 	if err != nil {
 		logger.Warn("night hint state dir unavailable", "error", err)
 		return
-	}
-	// Тень: CLI записывает ответы logind и записи skill-reload, демон
-	// отвечает записанными
-	if capture := shadowCaptureFrom(ctx); capture != nil {
-		deps = capture.nightDeps(deps)
 	}
 	runNightHint(ctx, data, config, logger, request.Stdout, deps)
 }

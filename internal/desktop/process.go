@@ -25,7 +25,7 @@ func ProcessAncestors(pid int) ([]int, error) {
 }
 
 // ProcessAncestorsIn — ProcessAncestors по /proc из proc: запрос хука
-// читает его через hookctx.Context.ProcFS (тень демона — ответы записи CLI)
+// читает его через hookctx.Context.ProcFS
 func ProcessAncestorsIn(proc procfs.FS, pid int) ([]int, error) {
 	ancestors := make([]int, 0, maxAncestors)
 	seen := make(map[int]bool, maxAncestors)

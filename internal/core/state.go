@@ -227,22 +227,3 @@ func cleanupStaleStates(dir string) error {
 	}
 	return errors.Join(errs...)
 }
-
-// SessionStateFiles — файлы состояния сессии относительно RuntimeDir
-// запроса: запись состояния и учёт фоновых задач. Их пишут Stop,
-// StopFailure и Notification; тень сравнивает их содержимое у CLI и у
-// демона. Пустой или негодный идентификатор — файлов нет
-func SessionStateFiles(sessionID string) []string {
-	if sessionID == "" {
-		return nil
-	}
-	path, err := hookstate.StatePath("sessions", sessionID)
-	if err != nil { //nolint:silent-error-handling // некорректный ID по контракту означает отсутствие файлов состояния
-		return nil
-	}
-	tasks, err := hookstate.BackgroundPath("sessions", sessionID)
-	if err != nil { //nolint:silent-error-handling // то же правило, что у StatePath выше
-		return nil
-	}
-	return []string{path, tasks}
-}

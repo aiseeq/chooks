@@ -7,13 +7,6 @@ import (
 	"path/filepath"
 )
 
-// Вердикты в журнале
-const (
-	VerdictPass  = "pass"
-	VerdictBlock = "block"
-	VerdictError = "error"
-)
-
 // AppendJSONL дописывает запись строкой JSON в журнал, создавая каталог
 func AppendJSONL(path string, entry any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

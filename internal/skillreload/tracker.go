@@ -289,15 +289,6 @@ func (t tracker) deliver(candidates []candidate, now time.Time) []Notice {
 	return notices
 }
 
-// rawSize — размер выдачи всех правок целиком, без укладки в бюджет
-func rawSize(candidates []candidate) int {
-	parts := make([]Notice, 0, len(candidates))
-	for i := range candidates {
-		parts = append(parts, candidates[i].notice)
-	}
-	return core.UTF16Len(Format(parts))
-}
-
 // fitBudget укладывает правки в выдачу не больше budget символов: меньшие
 // целиком, пока остаётся место под перечень остальных, остальные — перечнем
 // разделов с пометкой Overflow. Правка, которая и одна больше бюджета, —

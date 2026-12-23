@@ -969,7 +969,7 @@ func (a *claudeArg) unknownPart(b *strings.Builder, quoted bool) {
 // слова цикла for, env запроса. Значение с `\` не известно: присваивание
 // отдаёт его до снятия экранирования (o=\--bare)
 func simpleParamValues(p *syntax.ParamExp, values func(string) ([]string, bool)) []string {
-	if values == nil || p.Param == nil || p.Excl || p.Length || p.Width || p.Index != nil || p.Slice != nil || p.Repl != nil || p.Exp != nil || p.Names != 0 || p.NestedParam != nil {
+	if values == nil || simpleParam(p) == "" {
 		return nil
 	}
 	found, known := values(p.Param.Value)
@@ -1593,10 +1593,11 @@ var claudeClientWord = sync.OnceValue(func() *regexp.Regexp { return regexp.Must
 
 // unparsedClientCandidates — команда (или вложенный скрипт) не разобрана, а
 // в тексте есть запуск claude: его опции и окружение не проверить. Слово в
-// echo/printf — текст, не запуск
+// echo/printf — текст, не запуск, как и каталог claude/ (кроме claude/versions/2.1.332)
 func unparsedClientCandidates(text string) []modelCandidate {
 	for _, match := range claudeClientWord().FindAllStringSubmatchIndex(text, -1) {
-		if !printedMention(text, match[4]) {
+		directory := strings.HasPrefix(text[match[5]:], "/") && !strings.HasPrefix(text[match[5]:], "/versions/")
+		if !directory && !printedMention(text, match[4]) {
 			return []modelCandidate{clientOptionCandidate("команда с клиентом claude не разобрана: его опции и окружение не проверить")}
 		}
 	}

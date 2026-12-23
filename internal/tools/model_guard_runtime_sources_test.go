@@ -346,8 +346,10 @@ func TestModelGuardComputedClientEnvironment(t *testing.T) {
 	runClientOptionCases(t, tool, []clientOptionCase{
 		{"variable from substitution", `B=$(readlink -f "$(command -v claude)"); $B -p --model opus hi`, true, ""},
 		{"substitution", `"$(command -v claude)" -p --model opus hi`, true, ""},
+		// список сессий модель не запускает
+		{"path with variable", "S=/tmp/claude-tmp/x; $S/cl --cl-ls > $S/o; for p in $(jq -r .pid /tmp/claude-tmp/s.json); do kill -0 $p; done; $S/cl --cl-ls --under x", true, ""},
 		// путь с переменной — не имя из подстановки: неизвестная программа
 		// может менять окружение, как и до computedClientWord
-		{"path with variable", "S=/tmp/claude-tmp/x; $S/cl --cl-ls > $S/o; for p in $(jq -r .pid /tmp/claude-tmp/s.json); do kill -0 $p; done; $S/cl --cl-ls --under x", false, "после неизвестной команды"},
+		{"launch after path with variable", "S=/tmp/claude-tmp/x; $S/cl --cl-ls > $S/o; claude -p --model opus hi", false, "после неизвестной команды"},
 	})
 }

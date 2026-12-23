@@ -525,7 +525,11 @@ func poolPace(ctx context.Context, store *accounts.Store, snapshot *limitsSnapsh
 	}
 	var forecastPace accounts.Pace
 	if err == nil {
-		forecastPace, err = forecastPoolPace(store, snapshot, limitsHistory(path), now)
+		var saveErr error
+		forecastPace, saveErr, err = sharedPoolPace(store, snapshot, path, now)
+		if saveErr != nil {
+			logger.Warn("pool pace not saved, the next render counts it again", "error", saveErr)
+		}
 	}
 	if err != nil {
 		logger.Info("pool forecast unavailable, weekly bar colored by the active week", "error", err)

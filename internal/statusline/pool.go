@@ -9,10 +9,12 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
 	"time"
 
 	"github.com/aiseeq/chooks/internal/accounts"
+	"github.com/aiseeq/chooks/internal/atomicfile"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
 
@@ -214,6 +216,59 @@ func forecastPoolPace(store *accounts.Store, snapshot *limitsSnapshot, historyPa
 		return accounts.PaceSafe, err
 	}
 	return store.ForecastPace(accountUsage(snapshot, now), rate, now), nil
+}
+
+// poolPaceFresh — сколько отрисовки всех сессий берут готовый класс прогноза:
+// строку статуса зовут тысячи раз в час, а класс меняется раз в сутки, и сама
+// модель шагает по 10 минут
+const poolPaceFresh = time.Minute
+
+// savedPoolPace — класс прогноза пула рядом со снимком лимитов. Годен, пока
+// прежние активная учётка и размер журнала шагов и не вышел poolPaceFresh
+type savedPoolPace struct {
+	At      time.Time     `json:"at"`
+	Active  string        `json:"active"`
+	History int64         `json:"historyBytes"`
+	Pace    accounts.Pace `json:"pace"`
+}
+
+func poolPaceFile(snapshot string) string {
+	return filepath.Join(filepath.Dir(snapshot), "pool-pace.json")
+}
+
+// sharedPoolPace отдаёт сохранённый класс прогноза, а устаревший считает
+// заново и сохраняет. Сбой сохранения класс не отменяет: он возвращается
+// вместе с ошибкой записи
+func sharedPoolPace(store *accounts.Store, snapshot *limitsSnapshot, limitsPath string, now time.Time) (p accounts.Pace, saveErr, err error) {
+	history := limitsHistory(limitsPath)
+	want := savedPoolPace{At: now, Active: store.ActiveEmail()}
+	if info, err := os.Stat(history); err == nil {
+		want.History = info.Size()
+	}
+	path := poolPaceFile(limitsPath)
+	// Нет файла или он не разобран — класс считается заново и файл заменяется
+	if data, err := os.ReadFile(path); err == nil {
+		var saved savedPoolPace
+		if json.Unmarshal(data, &saved) == nil && saved.covers(want) {
+			return saved.Pace, nil, nil
+		}
+	}
+	want.Pace, err = forecastPoolPace(store, snapshot, history, now)
+	if err != nil {
+		return want.Pace, nil, err
+	}
+	data, err := json.Marshal(want)
+	if err != nil {
+		return want.Pace, fmt.Errorf("failed to encode the pool pace: %w", err), nil
+	}
+	return want.Pace, atomicfile.Write(path, data, 0o644), nil
+}
+
+// covers — годен ли сохранённый класс для отрисовки want; запись из будущего
+// (часы перевели назад) не годится
+func (s savedPoolPace) covers(want savedPoolPace) bool {
+	age := want.At.Sub(s.At)
+	return s.Active == want.Active && s.History == want.History && age >= 0 && age < poolPaceFresh
 }
 
 // poolText — прогноз пула строкой сводки

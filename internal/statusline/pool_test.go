@@ -275,6 +275,8 @@ func TestSharedPoolPace(t *testing.T) {
 		{name: "журнал вырос", saved: func(s *savedPoolPace) { s.History-- }, want: counted},
 		{name: "другая учётка", saved: func(s *savedPoolPace) { s.Active = "personal@example.com" }, want: counted},
 		{name: "битый файл", raw: "{", want: counted},
+		{name: "класс не числом", raw: fmt.Sprintf(`{"at":%q,"active":"work@example.com","historyBytes":%d,"pace":"over"}`,
+			now.Format(time.RFC3339), len(line(10*time.Hour, 10)+line(time.Hour, 11))), want: counted},
 		{name: "файла нет", want: counted},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -303,8 +305,11 @@ func TestSharedPoolPace(t *testing.T) {
 			if err != nil || saveErr != nil || got != tt.want {
 				t.Fatalf("класс %v (%v, %v), ожидался %v", got, saveErr, err, tt.want)
 			}
-			if again, _, err := sharedPoolPace(store, snapshot, limits, now.Add(time.Second)); err != nil || again != got {
-				t.Errorf("следующая отрисовка: %v, %v", again, err)
+			// Следующая отрисовка берёт класс из файла, а не считает заново
+			next := savedPoolPace{At: now.Add(time.Second), Active: store.ActiveEmail(), History: int64(len(history))}
+			var kept savedPoolPace
+			if data, err := os.ReadFile(poolPaceFile(limits)); err != nil || json.Unmarshal(data, &kept) != nil || !kept.covers(next) || kept.Pace != got {
+				t.Errorf("сохранено %+v (%v), следующей отрисовке не годится", kept, err)
 			}
 		})
 	}

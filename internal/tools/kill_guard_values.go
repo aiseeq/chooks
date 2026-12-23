@@ -2,6 +2,7 @@ package tools
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -193,7 +194,8 @@ func (v *shellValues) values(name string, depth int) ([]string, bool) {
 			if n.Name == nil || n.Name.Value != name || n.Naked {
 				break
 			}
-			if known = known && !n.Append && n.Index == nil && n.Array == nil; n.Value != nil {
+			known = known && plainAssign(n)
+			if n.Value != nil {
 				add(n.Value)
 			}
 		case *syntax.ForClause:
@@ -204,15 +206,27 @@ func (v *shellValues) values(name string, depth int) ([]string, bool) {
 				}
 			}
 		case *syntax.CallExpr:
-			if command, ok := shellEffectiveCommand(n.Args); ok && known {
-				known = !slices.Contains(environmentSourcing(), command) && !(shellVariableWriter(command) &&
-					slices.ContainsFunc(n.Args, func(w *syntax.Word) bool { return w.Lit() == name }))
-			}
+			known = known && !writesVariable(n, name)
 		}
 		return known
 	})
 	slices.Sort(out)
 	return slices.Compact(out), known && len(out) > 0
+}
+
+// plainAssign — X=значение целиком: не X+=…, не X[i]=… и не массив
+func plainAssign(a *syntax.Assign) bool {
+	return !a.Append && a.Index == nil && a.Array == nil
+}
+
+// writesVariable — вызов пишет name сам (read, unset) или исполняет чужой текст (eval, source)
+func writesVariable(call *syntax.CallExpr, name string) bool {
+	command, ok := shellEffectiveCommand(call.Args)
+	if !ok {
+		return false
+	}
+	return slices.Contains(environmentSourcing(), command) || shellVariableWriter(command) &&
+		slices.ContainsFunc(call.Args, func(w *syntax.Word) bool { return w.Lit() == name })
 }
 
 // knownScripts — тексты скрипта sh -c со значениями вместо переменных и словом
@@ -227,12 +241,12 @@ func (s *killScan) knownScripts(c shellcmd.Call, arg string) ([]string, error) {
 	for _, text := range texts {
 		calls, err := shellcmd.Calls(text)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("разбор скрипта с подставленными значениями: %w", err)
 		}
-		if slices.ContainsFunc(calls, func(inner shellcmd.Call) bool {
-			return inner.Name == "" || strings.ContainsAny(inner.Name, "${}")
-		}) {
-			return nil, errUnknownValue
+		for i := range calls {
+			if name := calls[i].Name; name == "" || strings.ContainsAny(name, "${}") {
+				return nil, errUnknownValue
+			}
 		}
 	}
 	return texts, err

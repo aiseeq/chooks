@@ -1349,9 +1349,6 @@ func inlinedModelCandidatesAt(command, functionUnknown, initialCWD, home string,
 		if resolved != nil {
 			call = resolved
 		}
-		if informationalClientCall(call) {
-			continue
-		}
 		callFound, isClaude := modelCallCandidates(call, cwd, home, cwdCandidates, homes, configs, files, settingsAt, agentAt)
 		found = append(found, knownModels(command, callFound)...)
 		claude = claude || isClaude
@@ -1762,7 +1759,7 @@ func shellCallArgumentMetadata(target *shellcmd.Call) ([]bool, []ansiWord) {
 
 func modelCallCandidates(call *shellcmd.Call, cwd, home string, cwdCandidates []string, homes, configs pathSet, files modelFiles, settingsAt func(string, bool) []modelCandidate, agentAt func(string, string, []string) []modelCandidate) ([]modelCandidate, bool) {
 	dialect, args, ok := clientCallWords(call)
-	if !ok {
+	if !ok || informationalClientCall(call) {
 		return nil, false
 	}
 	callExtraDirs := []string{}

@@ -110,17 +110,17 @@ func TestBoundToolsKeepsLastNotices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shown := ""
+	var shown strings.Builder
 	for _, tool := range got {
-		shown += tool.Input + "|" + tool.Output + "\n"
+		shown.WriteString(tool.Input + "|" + tool.Output + "\n")
 	}
 	for i := range lastTurnNoticesKept {
-		if !strings.Contains(shown, notice(i)) {
+		if !strings.Contains(shown.String(), notice(i)) {
 			t.Errorf("notification %d is not whole in turnTools", i)
 		}
 	}
 	for i := range lastTurnToolsKept {
-		if want := fmt.Sprintf("last %d|журнал", i); !strings.Contains(shown, want) {
+		if want := fmt.Sprintf("last %d|журнал", i); !strings.Contains(shown.String(), want) {
 			t.Errorf("call %q is not in turnTools with its output", want)
 		}
 	}

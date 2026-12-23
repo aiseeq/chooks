@@ -70,7 +70,7 @@ WebFetch представляется сайтам как Claude-User, и час
 
 ### Окна, ждущие ввода человека
 
-Подкоманда `no-prompt` отказывает окнам, на которых агент стоит до ответа человека (пользователь 28.10, `~/.claude/decisions.md` no-blocking-prompts). Событие берётся из `hook_event_name`:
+Подкоманда `no-prompt` отказывает окнам, на которых агент стоит до ответа человека (пользователь 28.10.2026, `tl 2dc3ff44:11092`). Событие берётся из `hook_event_name`:
 
 - PermissionRequest — `decision.behavior: deny` с `message` агенту, `interrupt: false`: ход идёт дальше.
 - Elicitation — `action: decline`, MCP-сервер получает отказ.

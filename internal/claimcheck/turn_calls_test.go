@@ -89,8 +89,8 @@ func TestTurnKeepsLastCallsAmongDeliveries(t *testing.T) {
 	}
 }
 
-// Итог фоновой задачи без слов ответа остаётся во входе, даже если вызовов со
-// словами ответа хватает на весь бюджет
+// Итог фоновой задачи без слов ответа остаётся во входе целиком, даже если
+// вызовов со словами ответа хватает на весь бюджет
 func TestBoundToolsKeepsLastNotices(t *testing.T) {
 	add := func(tools []Tool, name, input, output string) []Tool {
 		return append(tools, Tool{Time: "2026-01-01T00:00:00Z", Name: name, Input: input, fullInput: input, Output: output, fullOutput: output, notice: name == "task-notification", relevant: name == "task-notification"})
@@ -102,8 +102,9 @@ func TestBoundToolsKeepsLastNotices(t *testing.T) {
 	for i := range lastTurnToolsKept {
 		tools = add(tools, "Bash", fmt.Sprintf("last %d", i), strings.Repeat("журнал ", 300))
 	}
+	notice := func(i int) string { return fmt.Sprintf("итог %d ", i) + strings.Repeat("готово ", 130) }
 	for i := range lastTurnNoticesKept {
-		tools = add(tools, "task-notification", "", fmt.Sprintf("итог %d ", i)+strings.Repeat("готово ", 40))
+		tools = add(tools, "task-notification", "", notice(i))
 	}
 	got, err := boundToolsContext(context.Background(), tools, "склад", shortAnswerTurnToolsLimit)
 	if err != nil {
@@ -114,8 +115,8 @@ func TestBoundToolsKeepsLastNotices(t *testing.T) {
 		shown += tool.Input + "|" + tool.Output + "\n"
 	}
 	for i := range lastTurnNoticesKept {
-		if want := fmt.Sprintf("итог %d ", i); !strings.Contains(shown, want) {
-			t.Errorf("notification %q is not in turnTools", want)
+		if !strings.Contains(shown, notice(i)) {
+			t.Errorf("notification %d is not whole in turnTools", i)
 		}
 	}
 	for i := range lastTurnToolsKept {

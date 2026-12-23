@@ -208,8 +208,8 @@ func TestSkillDiffOncePerEditFromDeliveredText(t *testing.T) {
 	if n.Name != "demo" || n.Kind != kindSkill {
 		t.Errorf("выдача не о скилле demo: %+v", n)
 	}
-	if !strings.Contains(Format([]Notice{n}), "перечитывать не нужно") {
-		t.Errorf("текст выдачи с diff просит перечитать: %s", Format([]Notice{n}))
+	if !strings.Contains(FormatIn([]Notice{n}, time.Local), "перечитывать не нужно") {
+		t.Errorf("текст выдачи с diff просит перечитать: %s", FormatIn([]Notice{n}, time.Local))
 	}
 
 	if got := f.check(Event{}); len(got) != 0 {
@@ -350,7 +350,7 @@ func TestLargeEditGivesChangedSectionsInFull(t *testing.T) {
 	if strings.Join(n.Dropped, ",") != "Лишнее" {
 		t.Errorf("удалённые разделы %v, ждали [Лишнее]", n.Dropped)
 	}
-	out := Format(got)
+	out := FormatIn(got, time.Local)
 	for _, want := range []string{"разделы целиком", "Раздел «Шаги»:\n````markdown\n# Шаги\n" + long + "\n````", "Раздел «Лишнее» удалён.", "перечитывать не нужно"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("в выдаче нет %q:\n%s", want, out)
@@ -382,7 +382,7 @@ func TestHugeEditFallsBackToReload(t *testing.T) {
 	if strings.Join(got[0].Sections, ",") != "Шаги" {
 		t.Errorf("изменённые разделы %v, ждали [Шаги]", got[0].Sections)
 	}
-	text := Format(got)
+	text := FormatIn(got, time.Local)
 	for _, want := range []string{"правка большая", "«Шаги»", "Вызови Skill demo заново"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("в выдаче нет %q: %s", want, text)
@@ -467,7 +467,7 @@ func TestCompactionRestoresOldSnapshot(t *testing.T) {
 	// Сессия 7ec55eed 01.11 04:24: в выдаче «текст в контексте от» стояло время
 	// прошлой выдачи (позже правки), хотя в контексте снова текст вызова
 	if loaded := got[0].LoadedAt; loaded.Sub(base.Add(time.Minute)).Abs() > time.Second {
-		t.Fatalf("текст в контексте — снимок вызова %s, а в выдаче %s", localTime(base.Add(time.Minute)), localTime(loaded))
+		t.Fatalf("текст в контексте — снимок вызова %s, а в выдаче %s", timeIn(base.Add(time.Minute), time.Local), timeIn(loaded, time.Local))
 	}
 }
 
@@ -537,8 +537,8 @@ func TestMemoryFirstEditLeftToClaudeCode(t *testing.T) {
 	// После своей заметки Claude Code файл не отслеживает: правку несёт хук
 	f.writeFile(f.memory, "Раздел\n- правило 3\n", base.Add(10*time.Minute))
 	n := wantDiff(t, f.check(Event{}), []string{"-- правило 2", "+- правило 3", "@@ -2 +2 @@ Раздел"}, []string{"правило 1"})
-	if n.Kind != kindMemory || !strings.Contains(Format([]Notice{n}), "Файл инструкций "+f.memory) {
-		t.Errorf("выдача не о файле инструкций: %s", Format([]Notice{n}))
+	if n.Kind != kindMemory || !strings.Contains(FormatIn([]Notice{n}, time.Local), "Файл инструкций "+f.memory) {
+		t.Errorf("выдача не о файле инструкций: %s", FormatIn([]Notice{n}, time.Local))
 	}
 }
 
@@ -830,7 +830,7 @@ func TestLostBaseAsksToReload(t *testing.T) {
 	}
 	f.writeSkill("Два.", base.Add(2*time.Minute))
 	got := f.check(Event{})
-	if len(got) != 1 || !got[0].Lost || !strings.Contains(Format(got), "Вызови Skill demo заново") {
+	if len(got) != 1 || !got[0].Lost || !strings.Contains(FormatIn(got, time.Local), "Вызови Skill demo заново") {
 		t.Fatalf("текст в контексте потерян: ждали просьбу вызвать заново, получили %+v", got)
 	}
 }
@@ -861,46 +861,6 @@ func TestLineDiffSections(t *testing.T) {
 		if !strings.Contains(diff, want) {
 			t.Errorf("в diff нет %q:\n%s", want, diff)
 		}
-	}
-}
-
-func TestDryRunReplaysHook(t *testing.T) {
-	f := newFixture(t)
-	base := time.Now().Add(-2 * time.Hour)
-	f.writeSkill("Тело 1.", base)
-	hook := func(at time.Time) string {
-		return jsonLine(t, map[string]any{"type": "user", "timestamp": stamp(at), "message": map[string]any{"content": "ход"}})
-	}
-	// Вызов, затем ход после правки, которую видел другой транскрипт
-	f.appendTranscript(snapshotLine(t, f.skillDir, "Тело 1.", base.Add(time.Minute)), hook(base.Add(2*time.Minute)), hook(base.Add(40*time.Minute)), hook(base.Add(50*time.Minute)))
-	other := filepath.Join(filepath.Dir(f.transcript), "sess-2.jsonl")
-	if err := os.WriteFile(other, []byte(snapshotLine(t, f.skillDir, "Тело 2.", base.Add(30*time.Minute))), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.writeSkill("Тело 2.", base.Add(20*time.Minute))
-	// Третий транскрипт получил из кеша Claude Code прежний текст: это не
-	// откат файла, сессии первого транскрипта правки он не даёт
-	stale := filepath.Join(filepath.Dir(f.transcript), "sess-3.jsonl")
-	if err := os.WriteFile(stale, []byte(snapshotLine(t, f.skillDir, "Тело 1.", base.Add(45*time.Minute))), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := DryRun(context.Background(), filepath.Dir(filepath.Dir(f.transcript)), 1, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for i := range result.Notices {
-		n := &result.Notices[i]
-		got = append(got, filepath.Base(n.Transcript)+": "+strings.ReplaceAll(n.Notice.Diff, "\n", " | "))
-	}
-	// sess-1: правка 1→2 одна; sess-3: в контексте прежний текст, ему diff 1→2
-	if len(got) != 2 || !strings.HasPrefix(got[0], "sess-1.jsonl") || !strings.Contains(got[0], "+Тело 2.") ||
-		!strings.HasPrefix(got[1], "sess-3.jsonl") || !strings.Contains(got[1], "+Тело 2.") {
-		t.Fatalf("ждали по выдаче 1→2 в sess-1 и sess-3, получили %q", got)
-	}
-	if len(result.RenderMismatch) != 1 || !result.RenderMismatch[0].Stale {
-		t.Fatalf("загрузка прежнего текста не опознана: %+v", result.RenderMismatch)
 	}
 }
 
@@ -949,7 +909,7 @@ func TestReinvocationWithArgumentsIsNotAnEdit(t *testing.T) {
 	rendered := strings.NewReplacer("$1", "страницы", "$ARGUMENTS сразу", args+" сразу", "\\$2", "$2").Replace(body)
 	f.appendTranscript(reinvocationLine(t, base.Add(10*time.Minute)), snapshotLine(t, f.skillDir, rendered, base.Add(10*time.Minute)))
 	if got := f.check(Event{}); len(got) != 0 {
-		t.Fatalf("повторный вызов с аргументами: файл не менялся, а выдача %s", Format(got))
+		t.Fatalf("повторный вызов с аргументами: файл не менялся, а выдача %s", FormatIn(got, time.Local))
 	}
 
 	// Настоящая правка после вызова — diff по тексту файла, без подстановок
@@ -972,7 +932,7 @@ func TestTruncatedReinjectIsNotAnEdit(t *testing.T) {
 		"skills": []map[string]string{{"name": "demo", "path": "userSettings:demo", "content": loadHeader + f.skillDir + "\n\n" + body[:100] + "\n\n" + truncatedMarker}},
 	}))
 	if got := f.check(Event{}); len(got) != 0 {
-		t.Fatalf("урезанная сжатием копия — не правка файла, а выдача %s", Format(got))
+		t.Fatalf("урезанная сжатием копия — не правка файла, а выдача %s", FormatIn(got, time.Local))
 	}
 }
 
@@ -1006,7 +966,7 @@ func TestEventOutputFitsClaudeCodeLimit(t *testing.T) {
 		f.writeFile(path, fmt.Sprintf("Раздел %d\n", i)+strings.Repeat(fmt.Sprintf("- новое правило %d, длинная строка\n", i), 110), base.Add(10*time.Minute))
 	}
 	first := f.check(Event{})
-	text := Format(first)
+	text := FormatIn(first, time.Local)
 	if n := core.UTF16Len(text); n > outputBudget {
 		t.Fatalf("выдача %d символов больше бюджета %d", n, outputBudget)
 	}

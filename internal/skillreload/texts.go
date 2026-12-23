@@ -77,23 +77,6 @@ func (s dirStore) get(hash string) (string, error) {
 	return string(data), nil
 }
 
-// memStore — тексты в памяти: сухой прогон
-type memStore map[string]string
-
-func (s memStore) put(text string) (string, error) {
-	hash := textHash(text)
-	s[hash] = text
-	return hash, nil
-}
-
-func (s memStore) get(hash string) (string, error) {
-	text, ok := s[hash]
-	if !ok {
-		return "", fmt.Errorf("%s: %w", hash, errTextLost)
-	}
-	return text, nil
-}
-
 // textHash — хеш текста в виде, в каком его видит агент
 func textHash(text string) string {
 	return contentHash([]byte(text))

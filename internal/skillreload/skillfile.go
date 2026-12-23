@@ -38,12 +38,6 @@ func pathFor(abs func(string) string, path string) string {
 	return abs(path)
 }
 
-// diskView читает отслеживаемый файл с диска. Отсутствующий файл — не ошибка:
-// скилл удалён или лежал во временном каталоге, показывать нечего
-func diskView(kind, path string) (fileView, error) {
-	return diskViewAt(kind, path, path)
-}
-
 // diskViewAt открывает файл по openPath, а рендерит по path из записи:
 // ${CLAUDE_SKILL_DIR} в контексте сессии — каталог, каким его записал
 // Claude Code, а openPath — тот же путь, разрешённый от cwd запроса

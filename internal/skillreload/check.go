@@ -277,14 +277,9 @@ func transcriptFor(event Event) string {
 	return core.AgentTranscript(event.TranscriptPath, event.AgentID)
 }
 
-// Format — текст для контекста агента, по абзацу на файл; время — в поясе
-// машины (time.Local)
-func Format(notices []Notice) string {
-	return FormatIn(notices, time.Local)
-}
-
-// FormatIn — Format со временем в поясе loc: у хука — пояс запроса
-// (hookctx.Context.Location), а не процесса, который его обслуживает
+// FormatIn — текст для контекста агента, по абзацу на файл; время — в поясе
+// loc: у хука — пояс запроса (hookctx.Context.Location), а не процесса,
+// который его обслуживает
 func FormatIn(notices []Notice, loc *time.Location) string {
 	parts := make([]string, 0, len(notices))
 	for i := range notices {
@@ -355,11 +350,6 @@ func (n *Notice) formatSections(subject string) string {
 		fmt.Fprintf(&out, "\n\nРаздел «%s» удалён.", title)
 	}
 	return out.String()
-}
-
-// localTime — время в поясе машины с его именем
-func localTime(t time.Time) string {
-	return timeIn(t, time.Local)
 }
 
 // timeIn — время в поясе loc с его именем

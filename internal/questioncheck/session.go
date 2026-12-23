@@ -32,9 +32,3 @@ func SessionName(claudeDir, pid string) (string, error) {
 	}
 	return info.Name, nil
 }
-
-// ProjectDirName — имя каталога проекта в ~/.claude/projects: путь, в
-// котором Claude Code заменяет «/» и «.» на «-»
-func ProjectDirName(dir string) string {
-	return strings.NewReplacer("/", "-", ".", "-").Replace(filepath.Clean(dir))
-}

@@ -105,16 +105,11 @@ func execute(ctx context.Context, request hookctx.Context) int {
 		newConfigCmd(),
 		newVersionCmd(),
 		newStyleCmd(&exitCode),
-		newModelScanCmd(),
-		newSkillScanCmd(),
 
-		newSaidBenchCmd(),
 		newClaimCheckInputCmd(),
 		newClaimCheckBenchCmd(),
-		newMarksDryRunCmd(),
 		newUnderstandCasesCmd(),
 		newUnderstandBenchCmd(),
-		newCorpusSweepCmd(),
 		newDeliverAlertCmd(),
 		newSkillReloadCleanupCmd(),
 		newServeCmd(),
@@ -179,49 +174,6 @@ func newSkillReloadCleanupCmd() *cobra.Command {
 	flags.StringVar(&textsDir, "texts-dir", "", "каталог текстов skill-reload")
 	flags.StringVar(&nowArg, "now", "", "время чистки в RFC3339Nano")
 	flags.StringVar(&logFile, "log-file", "", "журнал процесса, запустившего чистку")
-	return cmd
-}
-
-func newModelScanCmd() *cobra.Command {
-	var days int
-	cmd := &cobra.Command{
-		Use:   "model-scan [--days N] <корень транскриптов>",
-		Short: "Проверить недавние вызовы моделей в транскриптах",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			root := ""
-			if len(args) > 0 {
-				root = args[0]
-			} else {
-				home, err := os.UserHomeDir()
-				if err != nil {
-					return err
-				}
-				root = filepath.Join(home, ".claude", "projects")
-			}
-			logger, err := core.NewLogger(core.DefaultLoggerConfig())
-			if err != nil {
-				return err
-			}
-			config, err := core.LoadConfig(commandConfigPath(cmd))
-			if err != nil {
-				return fmt.Errorf("failed to load config: %w", err)
-			}
-			guard := config.Tools["model_guard"]
-			guard.Enabled = true
-			validator, err := tools.NewModelGuardTool(guard, logger)
-			if err != nil {
-				return err
-			}
-			result, err := tools.ScanModelTranscripts(cmd.Context(), root, days, validator)
-			if err != nil {
-				return err
-			}
-			tools.WriteModelScan(cmd.OutOrStdout(), result)
-			return nil
-		},
-	}
-	cmd.Flags().IntVar(&days, "days", 7, "сколько последних дней включить")
 	return cmd
 }
 

@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"time"
-
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
 
@@ -29,24 +27,6 @@ func assertNoSecret(t *testing.T, where, text string) {
 	}
 }
 
-// straddling — ключ стоит так, что срез на limit приходится на его начало
-func straddling(limit int) string {
-	return strings.Repeat("я", limit-len("sk_live_Qz")) + fakeKey() + " хвост"
-}
-
-func TestSaidInputHidesSecrets(t *testing.T) {
-	quotes := []SaidQuote{{Time: "t", Text: Excerpt(straddling(saidQuoteRunes), saidQuoteRunes)}}
-	for name, input := range map[string]SaidCase{
-		"реплика":   {Human: straddling(humanReplyRunes), Quotes: quotes},
-		"сообщение": {Message: straddling(answerRunes), Quotes: quotes},
-		"ход":       {Turn: straddling(turnRunes), Quotes: quotes},
-	} {
-		assertNoSecret(t, name, input.Input())
-	}
-	record := SaidRecord{Time: time.Now(), Ref: "r", Kind: "rule", Quote: straddling(saidQuoteRunes)}
-	assertNoSecret(t, "запись said", record.AsQuote().Text)
-}
-
 // recordingCLI подменяет claude и codex в PATH: скрипт пишет stdin в файл и
 // отвечает как настоящий CLI
 type recordingCLI struct{}
@@ -64,7 +44,7 @@ func (*recordingCLI) capture(t *testing.T, model, input string) (string, string)
 	script("claude", `{"result":"{\"verdict\":\"pass\"}"}`)
 	script("codex", `{"type":"item.completed","item":{"type":"agent_message","text":"{\"verdict\":\"pass\"}"}}`)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	judge := CLIJudge{Name: model, Approved: approvedList(t), Effort: "high", Dir: bin, Prompt: SaidPrompt}
+	judge := CLIJudge{Name: model, Approved: approvedList(t), Effort: "high", Dir: bin, Prompt: "test"}
 	req, err := hookctx.FromProcess()
 	if err != nil {
 		t.Fatal(err)
@@ -80,12 +60,12 @@ func (*recordingCLI) capture(t *testing.T, model, input string) (string, string)
 	return string(sent), answer
 }
 
-// Вход, собранный мимо выдержек (цитаты бенча идут в судью как есть), всё
-// равно проходит дверь: обоим поставщикам значение не уходит
+// Вход, собранный мимо выдержек, всё равно проходит дверь: обоим поставщикам
+// значение не уходит
 func TestAskHidesSecretFromEveryProvider(t *testing.T) {
 	for _, model := range []string{"opus", "luna"} {
 		t.Run(model, func(t *testing.T) {
-			input := SaidCase{Quotes: []SaidQuote{{Time: "t", Text: "ключ " + fakeKey()}}, Message: "хвост входа"}.Input()
+			input := "ключ " + fakeKey() + "\nхвост входа"
 			sent, answer := (&recordingCLI{}).capture(t, model, input)
 			assertNoSecret(t, "stdin "+model, sent)
 			if !strings.Contains(sent, "хвост входа") {

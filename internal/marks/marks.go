@@ -1,6 +1,5 @@
-// Package marks — сухой прогон проверки меток времени «на ЧЧ:ММ» в итоговых
-// сообщениях агента: каждая метка сверяется с последним выводом date в том же
-// ходе и с временем записи сообщения. Без модели: только разбор транскрипта
+// Package marks — метки времени «на ЧЧ:ММ» в сообщениях агента: разбор, класс
+// и метки позже отправки сообщения (Late). Без модели: только разбор текста
 package marks
 
 import (
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 )
 
 // Классы меток. Сверяются статус и текст; остальные — не метка проверки и
@@ -233,13 +231,4 @@ func clockOf(first, second, third string) (a, b, c int, err error) {
 		return 0, 0, 0, fmt.Errorf("clock %s:%s:%s: %w", first, second, third, err)
 	}
 	return a, b, c, nil
-}
-
-// Short — строка в одну строку не длиннее width рун
-func Short(s string, width int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) <= width {
-		return s
-	}
-	return string([]rune(s)[:width]) + "…"
 }

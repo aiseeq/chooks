@@ -837,6 +837,43 @@ func TestOutboundFromAgent(t *testing.T) {
 	e.assertNoProcesses(t)
 }
 
+// inputAsker — судья, который запоминает вход
+type inputAsker struct{ input *string }
+
+func (a inputAsker) Model() string { return "stub/high" }
+func (a inputAsker) Ask(_ context.Context, _, input string) (string, questioncheck.Usage, error) {
+	*a.input = input
+	return `{"final":"","sourced":true,"evidence":"","marked":false}`, questioncheck.Usage{}, nil
+}
+
+// Записи вызова в транскрипте ещё нет: судья видит команду из события хука
+// (outbound-transcript-late-1222)
+func TestOutboundCallNotInTranscript(t *testing.T) {
+	e := newClaimEnv(t)
+	transcript := filepath.Join(e.root, "s.jsonl")
+	human := `{"type":"user","message":{"role":"user","content":"закрой PROJ-2628 и отпиши"},"uuid":"u1","timestamp":"2026-11-23T00:00:00Z","sessionId":"s"}`
+	if err := os.WriteFile(transcript, []byte(human+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := `curl -X POST "$JIRA/rest/api/3/issue/PROJ-2628/transitions" -d '{"transition":{"id":"31"}}' && curl -X POST "$JIRA/rest/api/3/issue/PROJ-2628/comment" -d '{"body":"PROJ-2628 закрыта"}'`
+	input, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "tool_name": "Bash",
+		"tool_use_id": "toolu_1", "tool_input": map[string]any{"command": command}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	var judged string
+	calls := 0
+	deps := claimDeps{judge: inputAsker{&judged}, understand: fixedUnderstandAsker{calls: &calls}, sendBudget: 10 * time.Second, understandBudget: 5 * time.Second,
+		notify: func(string, string) error { return nil }}
+	ctx := context.WithValue(hookctx.WithRequest(context.Background(), e.request(&stdout)), claimDepsKey{}, deps)
+	config, logger := silentConfig(t)
+	runUnderstandCheck(ctx, input, config, logger, &stdout)
+	if !strings.Contains(judged, "PROJ-2628 закрыта") || !strings.Contains(judged, "/transitions") {
+		t.Fatalf("judge input without the call: %q, stdout %q", judged, stdout.String())
+	}
+}
+
 // Файл отправки программа меняет в той же команде — отказ с просьбой
 // разделить её, без вызова судьи: он прочитал бы прежний текст
 func TestOutboundSplit(t *testing.T) {

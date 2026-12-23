@@ -80,21 +80,12 @@ func (t *KillGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 	}
 	text := unquoted(input.Command)
 	killText := strings.Contains(text, "kill")
-	if !killText && !sessionToolWordRe().MatchString(text) && !run0WordRe().MatchString(text) && !strings.Contains(text, cgroupRoot) {
+	if !killText && !sessionToolWordRe().MatchString(text) && !strings.Contains(text, cgroupRoot) {
 		return &core.ValidationResult{IsValid: true}, nil
 	}
 
-	command := input.Command
-	if strings.Contains(unquoted(command), "systemd-run") {
-		var err error
-		if command, err = rewriteSystemdRunShell(command); err != nil {
-			t.Logger().Warn("kill_guard: systemd-run --shell не переписан в тексте, проверен текстом systemdRunShellCommand", "error", err)
-		}
-	}
-	busAddress := requestSessionBusAddress(ctx)
-	scan := killScan{tool: t, command: command, source: input.Command, killText: killText, busAddress: busAddress,
-		signalWord: signalWordRe().MatchString(text),
-		anyBus:     busAddressRe().MatchString(text)}
+	scan := killScan{tool: t, command: input.Command, text: input.Command, killText: killText,
+		busAddress: requestSessionBusAddress(ctx), signalWord: signalWordRe().MatchString(text)}
 	if err := scan.parsedCalls(); err != nil {
 		return nil, err
 	}
@@ -139,13 +130,11 @@ func unquoted(command string) string {
 type killScan struct {
 	tool       *KillGuardTool
 	busAddress string
-	// command — команда целиком, где systemd-run --shell заменён на
-	// systemd-run --pipe bash (rewriteSystemdRunShell): её разбирают
-	// правила; source — как её прислал агент: этот текст стоит в cmdline
-	// оболочки, и pkill -f по нему убьёт эту оболочку
-	command, source string
-	procs           []procInfo
-	reasons         []string
+	// command — команда целиком; text — текст, к которому отнесены места
+	// вызовов: команда или скрипт sh -c со значениями переменных (knownScript)
+	command, text string
+	procs         []procInfo
+	reasons       []string
 	// groupReasons — те из reasons, что про сигнал группе процессов (kill -N)
 	groupReasons []string
 	// toolHints — подсказка к отказу на средство с узкой целью не PID
@@ -158,12 +147,6 @@ type killScan struct {
 	// killText — в команде без кавычек есть подстрока kill. Без неё сторож
 	// смотрит только loginctl, systemctl и fuser, и ошибка разбора — не отказ
 	killText bool
-	// anyBus — команда задаёт адрес шины D-Bus (busAddressRe): менеджер
-	// systemd у systemctl и вызовов D-Bus проверяется по обоим
-	anyBus bool
-	// stdin — ввод участков текста, к которому отнесены места вызовов
-	// (stdinOf): команды, а за pkexec — текста за обёрткой
-	stdin *stdinScope
 }
 
 // signalWordRe отдельное слово kill, pkill, killall, killall5
@@ -226,10 +209,6 @@ func scriptArgs(c shellcmd.Call) ([]string, bool) {
 	switch {
 	case slices.Contains(scriptRunners(), c.Name):
 		return c.Args, true
-	case (c.Name == "sudo" || c.Name == "doas") && privilegedInteractiveShell(c.Args):
-		return nil, true
-	case c.Name == "script":
-		return scriptCommandArgs(c.Args)
 	case c.Name == "env" && slices.ContainsFunc(c.Args, envSplitOption):
 		return c.Args, true
 	case shellcmd.IsShell(c.Name):
@@ -240,27 +219,6 @@ func scriptArgs(c shellcmd.Call) ([]string, bool) {
 			if (strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+")) && shellCommandOption(a) {
 				return nil, true
 			}
-		}
-	}
-	return nil, false
-}
-
-func scriptCommandArgs(args []string) ([]string, bool) {
-	for i, arg := range args {
-		if arg == "--command" || arg == "-c" || strings.HasPrefix(arg, "--command=") {
-			if strings.Contains(arg, "=") {
-				return []string{strings.SplitN(arg, "=", 2)[1]}, true
-			}
-			if i+1 < len(args) {
-				return []string{args[i+1]}, true
-			}
-			return nil, true
-		}
-		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.Contains(arg[1:], "c") {
-			if i+1 < len(args) {
-				return []string{args[i+1]}, true
-			}
-			return nil, true
 		}
 	}
 	return nil, false
@@ -279,79 +237,50 @@ func (s *killScan) parsedCalls() error {
 		s.tool.Logger().Warn("kill_guard: shellcmd не разобрал команду со словом kill, отказ", "error", err)
 		s.addReason("разбор оболочки не прошёл (" + err.Error() + "): проверить сигналы в команде нельзя")
 	}
-	calls = s.withWrappedFeeds(calls)
-	for i := range calls {
-		c := &calls[i]
-		if err := s.call(*c, calls); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.calls(calls)
 }
 
 // signalMention — в тексте есть слово сигнала или средство с ним (systemctl kill)
 func (s *killScan) signalMention() bool {
 	text := unquoted(s.command)
-	return s.signalWord || sessionToolWordRe().MatchString(text) || run0WordRe().MatchString(text) || strings.Contains(text, cgroupRoot)
+	return s.signalWord || sessionToolWordRe().MatchString(text) || strings.Contains(text, cgroupRoot)
 }
 
-// call проверяет один вызов из разбора оболочки; calls — все вызовы
-// команды: среди них ищется xargs, подающий ввод в скрипт вызова
-func (s *killScan) call(c shellcmd.Call, calls []shellcmd.Call) error {
-	if sudoAssignment(c, calls) {
-		return nil
-	}
-	if reason := s.depthReason(c, calls); reason != "" {
-		s.addToolReason(reason, depthHint, false)
-		return nil
-	}
-	if err := s.cgroupWrite(c); err != nil {
-		return err
-	}
-	if rewritten, err := s.rewrittenCall(c, calls); rewritten {
-		return err
-	}
-	if err := s.serviceCommands(c, calls); err != nil {
-		return err
-	}
-	feed := s.literalFeed(c, calls)
-	if reason, hint := s.systemdRunSignalReason(c, calls, feed != nil); reason != "" {
-		s.addToolReason(reason, hint, false)
-	}
-	if err := s.callNested(calls, feed); err != nil {
-		return err
-	}
-	if err := s.feedCall(c, calls); err != nil {
-		return err
-	}
-	if !s.signalWord {
-		if s.implicitElevatedScriptInput(c) {
-			s.addReason(scriptInputReason(c.Name))
-		}
-		return s.signal(c, calls)
-	}
-	script, runner := scriptArgs(c)
-	if err := s.checkScriptCall(c, calls, script, runner); err != nil {
-		return err
-	}
-	return s.signal(c, calls)
-}
-
-func (s *killScan) callNested(calls, feed []shellcmd.Call) error {
-	for i := range feed {
-		if err := s.call(feed[i], slices.Concat(calls, feed)); err != nil {
+// calls проверяет вызовы одного текста
+func (s *killScan) calls(calls []shellcmd.Call) error {
+	for i := range calls {
+		if err := s.call(calls[i], calls); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *killScan) checkScriptCall(c shellcmd.Call, calls []shellcmd.Call, script []string, runner bool) error {
-	fed := s.fedScriptInput(c, calls, runner)
-	if fed == "" && !c.ScriptInput && shellcmd.IsShell(c.Name) && slices.ContainsFunc(script, computedArg) {
+// call проверяет один вызов из разбора оболочки; calls — все вызовы
+// команды: среди них ищутся systemd-run и xargs над ним
+func (s *killScan) call(c shellcmd.Call, calls []shellcmd.Call) error {
+	if err := s.cgroupWrite(c); err != nil {
+		return err
+	}
+	reason, hint := systemdRunSignalReason(c, calls)
+	s.addToolReason(reason, hint, false)
+	if s.signalWord {
+		if err := s.checkScriptCall(c, calls); err != nil {
+			return err
+		}
+	}
+	return s.signal(c)
+}
+
+// checkScriptCall проверяет скрипт, который исполняет c: известный из текста
+// команды — по его вызовам, вычисляемый и приходящий из ввода — отказ
+func (s *killScan) checkScriptCall(c shellcmd.Call, calls []shellcmd.Call) error {
+	script, runner := scriptArgs(c)
+	fed, computed := runner && fedIntoScript(c, script, calls), slices.ContainsFunc(script, computedArg)
+	if computed && !fed && !c.ScriptInput && shellcmd.IsShell(c.Name) {
 		if texts, err := s.knownScripts(c, script[0]); err == nil {
 			for _, text := range texts {
-				if err := s.elevated(c, text); err != nil {
+				if err := s.knownScript(c, text); err != nil {
 					return err
 				}
 			}
@@ -360,348 +289,30 @@ func (s *killScan) checkScriptCall(c shellcmd.Call, calls []shellcmd.Call, scrip
 	}
 	switch {
 	case c.ScriptInput:
-		if harmlessImplicitXargsScriptInput(c, s) {
-			break
-		}
 		// оболочка исполняет текст из ввода или <(…) (bash <(…), source
 		// <(…), … | bash -): shellcmd его не читает, kill в нём не виден
-		s.addReason(scriptInputReason(c.Name))
-	case slices.ContainsFunc(script, computedArg):
+		s.addReason(c.Name + " читает скрипт из ввода (… | " + c.Name + " или <(…)): проверить его до запуска нельзя")
+	case computed:
 		s.addReason(c.Name + " исполняет скрипт с подстановкой $ или ` (eval \"$(…)\", sh -c \"$X\"): текст станет известен только при запуске, проверить его нельзя")
-	case fed != "":
-		s.addReason(c.Name + " получает скрипт из ввода через " + fed + " (-I, {}): проверить его до запуска нельзя")
+	case fed:
+		s.addReason(c.Name + " получает скрипт из ввода через xargs (-I, {}): проверить его до запуска нельзя")
 	}
 	return nil
 }
 
-func (s *killScan) fedScriptInput(c shellcmd.Call, calls []shellcmd.Call, runner bool) string {
-	fed := ""
-	if runner || (slices.Contains(c.Via, "xargs") || slices.Contains(c.Via, "parallel")) &&
-		slices.Contains(c.Via, "-c") && implicitShellArgRe().MatchString(c.Raw) {
-		fed = fedIntoScript(c, calls)
-		if fed == "xargs" && !slices.ContainsFunc(xargsOptions(c, calls), replaceOption) &&
-			harmlessImplicitXargsInput(c, s.inputOf(c)) {
-			fed = ""
-		}
-
-	}
-	return fed
-}
-
-// implicitElevatedScriptInput covers an unread argument stream that xargs or
-// parallel appends to a privileged -c invocation. A visible literal stream
-// is handled by the ordinary script check; unknown input fails closed.
-func (s *killScan) implicitElevatedScriptInput(c shellcmd.Call) bool {
-	usesInput := scriptCommandInput(c) && scriptUsesImplicitArgument(c)
-	if !afterXargs(c) || c.ScriptInput || !usesInput {
-		return false
-	}
-	in := s.inputOf(c)
-	if in.src != stdinPipe && in.src != stdinFile && in.src != stdinRedirect {
-		return false
-	}
-	if harmlessImplicitXargsInput(c, in) {
-		return false
-	}
-	if c.Name == "script" {
-		return true
-	}
-	for _, wrapper := range c.Via {
-		switch wrapper {
-		case "pkexec", "sudo", "doas", "su", "run0", "runuser", "systemd-run":
-			return true
-		}
-	}
-	return false
-}
-
-// knownHarmlessInput recognizes a literal echo/printf producer in the input
-// scope, so a known benign argument does not become a blanket refusal.
-func knownHarmlessInput(in stdinSpan) bool {
-	if in.feed == "" {
-		return false
-	}
-	calls, err := shellcmd.Calls(in.feed)
-	if err != nil || len(calls) == 0 {
-		return false
-	}
-	producer := calls[0]
-	if producer.Name != "echo" && producer.Name != "printf" {
-		return false
-	}
-	value := echoedValue(producer)
-	if value == "" || signalWordRe().MatchString(unquoted(value)) {
-		return false
-	}
-	return true
-}
-
-// harmlessImplicitXargsInput preserves the known xargs exception. With no
-// script operand, run0 and systemd-run still refuse even literal input as a
-// script; when -c already has a script, that same input is only $0/arguments.
-func harmlessImplicitXargsInput(c shellcmd.Call, in stdinSpan) bool {
-	if !knownHarmlessInput(in) {
-		return false
-	}
-	args, hasScript := scriptArgs(c)
-	if hasScript && len(args) > 0 {
-		return true
-	}
-	return !slices.Contains(c.Via, "run0") && !slices.Contains(c.Via, "systemd-run")
-}
-
-func harmlessImplicitXargsScriptInput(c shellcmd.Call, s *killScan) bool {
-	// This exception applies only to the current shell call. Looking through
-	// the whole call list lets a safe xargs sibling mask unrelated ScriptInput
-	// calls elsewhere in the command.
-	return afterXargs(c) && scriptCommandInput(c) && scriptUsesImplicitArgument(c) &&
-		knownHarmlessInput(s.inputOf(c))
-}
-
-func (s *killScan) rewrittenCall(c shellcmd.Call, _ []shellcmd.Call) (bool, error) {
-	inner, ok := rewrittenCommand(c)
-	if !ok {
-		return false, nil
-	}
-	if c.Name == "run0" {
-		if err := s.run0Service(c); err != nil {
-			return true, err
-		}
-	}
-	return true, s.elevated(c, inner)
-}
-
-// pkexecValues опции pkexec со значением отдельным словом
-var pkexecValues = sync.OnceValue(func() []string { return []string{"user"} })
-
-// elevatedCommand команда, которую pkexec и machinectl shell исполнят от
-// другого пользователя (как sudo, которое снимает разбор оболочки): слова
-// после их опций, собранные в текст для разбора. run0 разбор снимает сам,
-// как systemd-run
-func elevatedCommand(c shellcmd.Call) (string, bool) {
-	switch c.Name {
-	case "machinectl":
-		return machinectlCommand(c.Args)
-	case "pkexec":
-	case "doas":
-		return doasCommand(c.Args)
-	default:
-		return "", false
-	}
-	if c.Name == "doas" {
-		return "", false
-	}
-	i := 0
-	for ; i < len(c.Args); i++ {
-		a := c.Args[i]
-		if a == "--" {
-			i++
-			break
-		}
-		if !strings.HasPrefix(a, "-") {
-			break
-		}
-		name := strings.TrimLeft(a, "-")
-		if !strings.Contains(name, "=") && slices.Contains(pkexecValues(), name) {
-			i++
-		}
-	}
-	if i >= len(c.Args) {
-		return "", false
-	}
-	return shellWords(c.Args[i:]), true
-}
-
-func doasCommand(args []string) (string, bool) {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			args = args[i+1:]
-			break
-		}
-		if !strings.HasPrefix(a, "-") {
-			args = args[i:]
-			break
-		}
-		switch a {
-		case "-u", "--user", "-a", "--auth-type", "-C", "--config":
-			i++
-		}
-		if i == len(args)-1 {
-			return "", false
-		}
-	}
-	if len(args) == 0 {
-		return "", false
-	}
-	return shellWords(args), true
-}
-
-// shellWords слова команды текстом для разбора: слово с подстановкой — как
-// в исходнике, литеральное — в одинарных кавычках
-func shellWords(args []string) string {
-	quoted := make([]string, 0, len(args))
-	for _, a := range args {
-		if strings.ContainsAny(a, "$`") {
-			quoted = append(quoted, a)
-			continue
-		}
-		quoted = append(quoted, "'"+strings.ReplaceAll(a, "'", `'\''`)+"'")
-	}
-	return strings.Join(quoted, " ")
-}
-
-// machinectlValues опции machinectl со значением (getopt systemd v259
-// "-hp:P:als:H:M:qn:o:E:V" и длинные с required_argument)
-var machinectlValues = sync.OnceValue(func() []string {
-	return []string{
-		"p", "P", "s", "H", "M", "n", "o", "E",
-		"property", "kill-whom", "signal", "host", "machine", "lines", "output", "verify", "runner", "format", "uid",
-		"setenv", "max-addresses",
-	}
-})
-
-// machinectlCommand команда machinectl shell [[USER]@MACHINE [COMMAND …]] на
-// этой машине (MACHINE пусто или .host, без -H и -M к другой машине):
-// machined исполняет её слова без оболочки, как sudo. Опции после имени
-// машины — уже команды (machinectl не переставляет их за глаголом shell).
-// Без команды machinectl shell запускает оболочку, которая читает его ввод:
-// текст — sh
-func machinectlCommand(args []string) (string, bool) {
-	var pos []string
-	remote, done := false, false
-	for i := 0; i < len(args) && len(pos) < 2; i++ {
-		a := args[i]
-		switch {
-		case done || !strings.HasPrefix(a, "-") || a == "-":
-			pos = append(pos, a)
-		case a == "--":
-			done = true
-		default:
-			name, value := machinectlOption(args, &i)
-			remote = remote || name == "H" || name == "host" || (name == "M" || name == "machine") && !localMachine(value)
-		}
-		if len(pos) == 2 {
-			args = args[i+1:]
-		}
-	}
-	if len(pos) == 0 || pos[0] != "shell" || remote || len(pos) == 2 && !localMachine(pos[1]) {
-		return "", false
-	}
-	if len(pos) == 1 || len(args) == 0 {
-		return "sh", true
-	}
-	return shellWords(args), true
-}
-
-// machinectlOption опция machinectl в args[*i]: имя (длинное или буква со
-// значением) и значение; *i сдвигается за значение отдельным словом
-func machinectlOption(args []string, i *int) (name, value string) {
-	a := args[*i]
-	if strings.HasPrefix(a, "--") {
-		n, v, inline := strings.Cut(a[2:], "=")
-		if !inline && slices.Contains(machinectlValues(), n) && *i+1 < len(args) {
-			*i++
-			v = args[*i]
-		}
-		return n, v
-	}
-	letter, rest, next := shortValue(a, machinectlValues())
-	if next && *i+1 < len(args) {
-		*i++
-		rest = args[*i]
-	}
-	return letter, rest
-}
-
-// localMachine — машина machinectl ([USER@]MACHINE) — эта: .host или пусто
-func localMachine(spec string) bool {
-	_, machine, found := strings.Cut(spec, "@")
-	if !found {
-		machine = spec
-	}
-	return machine == "" || machine == ".host"
-}
-
-// elevated проверяет вызовы команды inner, которой проверяется вызов c
-// (rewrittenCommand: pkexec, оболочка script, machinectl shell, Exec-свойство
-// службы): Via у них — с c впереди. Перенаправления ввода c
-// разбираются вместе с inner (inputRedirs): тело heredoc и <<< оболочки за
-// обёрткой разбор читает как её скрипт. Ошибка разбора — как у всей команды
-func (s *killScan) elevated(c shellcmd.Call, inner string) error {
-	redirs, err := inputRedirs(c)
-	if err != nil {
-		s.tool.Logger().Warn("kill_guard: ввод вызова за обёрткой не перенесён в текст для разбора", "wrapper", c.Name, "error", err)
-		if s.killText {
-			s.addReason(c.Name + ": ввод за ним не переносится в текст для разбора (" + err.Error() + "): проверить сигналы в нём нельзя")
-		}
-	}
-	text := inner + redirs
+// knownScript проверяет вызовы скрипта text, который исполнит оболочка c
+func (s *killScan) knownScript(c shellcmd.Call, text string) error {
 	calls, err := shellcmd.Calls(text)
-	if err != nil && s.killText {
-		s.addReason(c.Name + ": разбор команды за ним не прошёл (" + err.Error() + "): проверить сигналы в ней нельзя")
-	}
-	calls = s.withWrappedFeeds(calls)
-	// Via у всех вызовов — с обёрткой впереди: вызовы ищут друг друга по Via
-	// (systemdRunRemote). Вызовы самой команды за обёрткой (их текст — весь
-	// inner) получают её ввод и перенаправления: разбор заново их не знает
-	// (… | pkexec bash)
-	src := s.stdinOf(c)
-	piped := src.src == stdinPipe || src.src == stdinFile
-	for i := range calls {
-		ic := &calls[i]
-		if ic.Raw == inner {
-			ic.ScriptInput = ic.ScriptInput || piped && inputTaker(*ic)
-			if len(ic.Redirs) == 0 {
-				ic.Redirs = c.Redirs
-			}
-		}
-		ic.Via = append(append(slices.Clone(c.Via), c.Name), ic.Via...)
-	}
-	// места вызовов за обёрткой — в её тексте, ввод текста — её ввод
-	outer := s.stdinScopeOf()
-	defer func() { s.stdin = outer }()
-	s.stdin = &stdinScope{text: text, in: src}
-	if spans, err := stdinSpans(s.tool.Logger(), text, 0, 4); err == nil {
-		s.stdin.spans = spans
-	} else {
-		s.tool.Logger().Warn("kill_guard: ввод вызовов за обёрткой не проверен, разбор bash не прошёл", "wrapper", c.Name, "error", err)
+	if err != nil {
+		return fmt.Errorf("разбор скрипта %s -c: %w", c.Name, err)
 	}
 	for i := range calls {
-		ic := &calls[i]
-		if err := s.call(*ic, calls); err != nil {
-			return err
-		}
+		calls[i].Via = slices.Concat(c.Via, []string{c.Name}, calls[i].Via)
 	}
-	return nil
-}
-
-// sudoAssignment — c не программа, а присваивание после sudo -- (sudo --
-// PATH=$PATH kill 1): shellcmd отдаёт его вызовом с присваиванием вместо
-// имени (PATH=$PATH, у X=a/b — b, у X=$(…) — пустым), а программу за ним —
-// следующим вызовом с теми же текстом и Via. Присваиваний подряд бывает
-// несколько (sudo -- PATH=$PATH LANG=C kill 1): вызов первого несёт
-// остальные в аргументах, а программа — первое слово после них. Программу
-// проверяет её вызов; присваивание с $ — не имя, вычисляемое при запуске, а
-// у оболочки за ним (… | sudo -- X=1 bash) ввод читает она, а не X=1
-func sudoAssignment(c shellcmd.Call, calls []shellcmd.Call) bool {
-	if !slices.Contains(c.Via, "sudo") {
-		return false
-	}
-	args := c.Args
-	for len(args) > 0 && assignWord().MatchString(args[0]) {
-		args = args[1:]
-	}
-	if len(args) == 0 {
-		return false
-	}
-	for i := range calls {
-		x := &calls[i]
-		if x.Raw == c.Raw && slices.Equal(x.Via, c.Via) && x.Name == filepath.Base(args[0]) && slices.Equal(x.Args, args[1:]) {
-			return true
-		}
-	}
-	return false
+	outer := s.text
+	defer func() { s.text = outer }()
+	s.text = text
+	return s.calls(calls)
 }
 
 // signal проверяет вызов как сигнал: kill, pkill, killall или имя,
@@ -713,14 +324,11 @@ func sudoAssignment(c shellcmd.Call, calls []shellcmd.Call) bool {
 // раскрытия переменной или массива ($K, "${a[@]}") — отказ, если в
 // команде им присвоено слово сигнала (a=(kill -9 -1)): слово kill стоит в
 // присваивании, а не в тексте вызова. Значение по умолчанию в имени
-// (${X:-kill}) — то же слово kill. Имя из позиционных параметров ("$@",
-// $1) исполняет слова, переданные в другом месте команды (set -- kill -9
-// -1, f kill -9 -1, bash -c '"$@"' _ kill …): слово сигнала среди
-// аргументов любого вызова проверяется как сигнал с аргументами за ним.
-// Прочее вычисляемое имя, связанное со средством (имя systemctl, busctl…
-// в подстановке имени или в значении, присвоенном его переменной),
-// проверяется по аргументам как это средство (computedTool)
-func (s *killScan) signal(c shellcmd.Call, calls []shellcmd.Call) error {
+// (${X:-kill}) — то же слово kill. Прочее вычисляемое имя, связанное со
+// средством (имя systemctl, loginctl… в подстановке имени или в значении,
+// присвоенном его переменной), проверяется по аргументам как это средство
+// (computedTool)
+func (s *killScan) signal(c shellcmd.Call) error {
 	args := make([]word, 0, len(c.Args))
 	for _, a := range c.Args {
 		args = append(args, argWord(a))
@@ -740,8 +348,6 @@ func (s *killScan) signal(c shellcmd.Call, calls []shellcmd.Call) error {
 			s.addReason("имя команды вычисляется при запуске ($(…), `…` или $X) рядом с kill: проверить, что исполнится, нельзя")
 		case arraySignal(c.Name, s.command):
 			s.addReason("имя команды — раскрытие переменной или массива, которым в команде присвоено слово kill (a=(kill …); \"${a[@]}\"): проверить, что исполнится, нельзя")
-		case positionalRe().MatchString(unquoted(c.Name)):
-			return s.positionalSignal(calls)
 		case !slices.Contains(c.Via, "ssh"):
 			return s.computedTool(c, args, via, computedNames(c, s.command))
 		}
@@ -767,109 +373,11 @@ func withoutParamOperators(text string) string {
 	return paramOperatorRe().ReplaceAllString(text, " ")
 }
 
-// positionalRe имя из позиционных параметров: $@, "$@", $*, ${@}, $1, ${1}
-var positionalRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\$\{?[@*0-9]`) })
-
-// positionalSignal проверяет как сигнал слова за словом kill, pkill или
-// killall в аргументах вызовов команды: их исполнит имя из позиционных
-// параметров
-func (s *killScan) positionalSignal(calls []shellcmd.Call) error {
-	for i := range calls {
-		x := &calls[i]
-		i := slices.IndexFunc(x.Args, func(a string) bool { return slices.Contains(signalNames(), filepath.Base(a)) })
-		if i < 0 {
-			continue
-		}
-		args := make([]word, 0, len(x.Args)-i-1)
-		for _, a := range x.Args[i+1:] {
-			args = append(args, argWord(a))
-		}
-		if err := s.check(filepath.Base(x.Args[i]), args, ""); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// fedIntoScript обёртка, которая подставляет ввод в скрипт вызова c:
-// parallel всегда ({} или ввод в конце), xargs — с -I, -i или --replace
-func fedIntoScript(c shellcmd.Call, calls []shellcmd.Call) string {
-	if slices.Contains(c.Via, "parallel") {
-		return "parallel"
-	}
-	options := xargsOptions(c, calls)
-	if slices.ContainsFunc(options, replaceOption) {
-		return "xargs"
-	}
-	// xargs без -I дописывает входные слова в конец вызова. Для -c они
-	// остаются значимыми и при уже заданном скрипте (как $0), поэтому не
-	// снимай отказ, который основная проверка даёт по тексту этого ввода.
-	if slices.Contains(c.Via, "xargs") && scriptUsesImplicitArgument(c) {
-		return "xargs"
-	}
-	if slices.Contains(c.Via, "xargs") && slices.Contains(c.Via, "-c") && implicitShellArgRe().MatchString(c.Raw) {
-		return "xargs"
-	}
-	return ""
-}
-
-// scriptCommandInput сообщает, что вызов исполняет операнд команды как
-// скрипт: оболочка с -c или script -c. Сюда xargs может дописать ввод как
-// скрипт либо как $0; оба случая требуют проверки.
-func scriptCommandInput(c shellcmd.Call) bool {
-	_, ok := scriptArgs(c)
-	if !ok {
-		return false
-	}
-	if shellcmd.IsShell(c.Name) || c.Name == "script" {
-		return true
-	}
-	if c.Name == "sudo" || c.Name == "doas" {
-		return privilegedInteractiveShell(c.Args)
-	}
-	if c.Name == "su" || c.Name == "runuser" {
-		return slices.ContainsFunc(c.Args, func(a string) bool {
-			return strings.HasPrefix(a, "-") && shellCommandOption(a)
-		})
-	}
-	return false
-}
-
-func privilegedInteractiveShell(args []string) bool {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" || !strings.HasPrefix(a, "-") {
-			return false
-		}
-		if a == "-s" || a == "-i" || a == "--shell" || a == "--login" || a == "-si" || a == "-is" {
-			return true
-		}
-		if a == "-u" || a == "--user" || a == "-g" || a == "--group" || a == "-a" || a == "--auth-type" {
-			i++
-		}
-	}
-	return false
-}
-
-var implicitShellArgRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\$(?:[0-9]+|[@*])|\$\{(?:[0-9]+|[@*])\}`) })
-
-func scriptUsesImplicitArgument(c shellcmd.Call) bool {
-	if c.Name == "su" || c.Name == "runuser" {
-		for i, a := range c.Args {
-			if strings.HasPrefix(a, "-") && shellCommandOption(a) {
-				return i+1 >= len(c.Args)
-			}
-		}
-		return false
-	}
-	args, ok := scriptArgs(c)
-	if !ok {
-		return false
-	}
-	if len(args) == 0 {
-		return true
-	}
-	return slices.ContainsFunc(args, func(a string) bool { return implicitShellArgRe().MatchString(a) })
+// fedIntoScript — xargs подаёт ввод в скрипт script вызова c: подставляет
+// (-I, -i, --replace) или дописывает слова в конец команды без скрипта (sh -c).
+// Слова за скриптом — его параметры ($0, $1): kill с ними судит правило PID
+func fedIntoScript(c shellcmd.Call, script []string, calls []shellcmd.Call) bool {
+	return slices.Contains(c.Via, "xargs") && (len(script) == 0 || slices.ContainsFunc(xargsOptions(c, calls), replaceOption))
 }
 
 // replaceOption опция xargs, подставляющая ввод в аргументы команды
@@ -925,13 +433,8 @@ func xargsOptions(c shellcmd.Call, calls []shellcmd.Call) []string {
 	return args[:i]
 }
 
-// scriptInputReason причина отказа для оболочки, исполняющей текст из ввода
-func scriptInputReason(name string) string {
-	return name + " читает скрипт из ввода (… | " + name + " или <(…)): проверить его до запуска нельзя"
-}
-
 // addReason добавляет причину отказа без повторов: один сигнал виден и
-// вызовом, и через обёртку (parallel)
+// вызовом, и через обёртку
 func (s *killScan) addReason(reason string) {
 	if !slices.Contains(s.reasons, reason) {
 		s.reasons = append(s.reasons, reason)
@@ -961,7 +464,7 @@ func (s *killScan) loadProcs() error {
 }
 
 // check проверяет одну простую команду, если она шлёт сигнал; via — обёртка,
-// подающая аргументы из ввода (xargs, parallel)
+// подающая аргументы из ввода (xargs)
 func (s *killScan) check(name string, args []word, via string) error {
 	if !slices.Contains(signalNames(), name) {
 		return nil
@@ -979,7 +482,7 @@ func (s *killScan) check(name string, args []word, via string) error {
 	case name == "kill":
 		reason, group = s.tool.checkKill(args, s.procs)
 	default:
-		reason, group = s.tool.checkPattern(name, args, s.source, s.procs)
+		reason, group = s.tool.checkPattern(name, args, s.command, s.procs)
 	}
 	if reason != "" {
 		if before, _, ok := strings.Cut(reason, protectedProcessMarker); ok {

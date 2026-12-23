@@ -22,7 +22,3 @@ categories:
             reason: "строки таблицы — случаи теста kill_guard, файл их не запускает"
           - file: internal/tools/kill_guard_tools_test.go
             reason: "строки таблицы — случаи теста kill_guard, файл их не запускает"
-          - file: internal/tools/kill_guard_gaps5_test.go
-            reason: "строки таблицы — случаи теста kill_guard, файл их не запускает"
-          - file: internal/tools/kill_guard_gaps6_test.go
-            reason: "строки таблицы — случаи теста kill_guard, файл их не запускает"

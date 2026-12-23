@@ -58,7 +58,6 @@ func TestKillGuardGaps4Blocks(t *testing.T) {
 		`loginctl -s 9 kill-user aisee`,
 		`loginctl --signal 9 terminate-user aisee`,
 		// слова за kill в позиционных параметрах: сигнал из переменной
-		`set -- kill -s $S 455274; $1 $2 $3 $4`,
 		// сигнал в кавычках, но цель опасна, или раскрытие вне кавычек
 		`kill -s "$SIG" -1`,
 		`kill -s "$SIG" 2100`,

@@ -11,12 +11,9 @@ import (
 	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
-// sessionToolWordRe names session-ending tools without a `kill` word;
-// busAddressRe detects address overrides that can swap systemd managers.
-var busAddressRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`DBUS_(SYSTEM|SESSION)_BUS_ADDRESS=`) })
-
+// sessionToolWordRe names session-ending tools without a `kill` word.
 var sessionToolWordRe = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(^|[^[:alnum:]_.-])(loginctl|systemctl|fuser|busctl|gdbus|dbus-send|qdbus(6|-qt[56])?|kquitapp[56]?|systemd-run)([^[:alnum:]_.-]|$)`)
+	return regexp.MustCompile(`(^|[^[:alnum:]_.-])(loginctl|systemctl|fuser|qdbus(?:6|-qt[56])?|systemd-run)([^[:alnum:]_.-]|$)`)
 })
 
 // sessionTool checks session-ending tools other than kill/pkill/killall.
@@ -63,25 +60,11 @@ func (s *killScan) toolReason(c shellcmd.Call, args []word, via string) (reason,
 		if err := s.loadProcs(); err != nil {
 			return "", "", false, err
 		}
-		reason, hint = s.tool.systemctlReason(args, via, s.anyBus, s.procs)
+		reason, hint = s.tool.systemctlReason(args, via, s.procs)
 	case c.Name == "fuser":
 		reason = fuserReason(args, via)
-	case c.Name == "systemd-run":
-		reason, hint = systemdRunReason(args)
-	case dbusTools()[c.Name] != nil:
-		dc, ok := dbusTools()[c.Name](args, via)
-		if !ok {
-			return "", "", false, nil
-		}
-		if err := s.loadProcs(); err != nil {
-			return "", "", false, err
-		}
-		if s.anyBus && dc.bus != "capsule" {
-			dc.bus = ""
-		}
-		reason, hint = s.tool.dbusReason(dc, via, s.procs)
-	case c.Name == "skill":
-		reason = skillReason(args)
+	case strings.HasPrefix(c.Name, "qdbus"):
+		reason, hint = qdbusReason(args), kdeHint
 	case c.Name == "tmux":
 		reason = tmuxReason(args)
 	case pythonNameRe().MatchString(c.Name):
@@ -259,8 +242,7 @@ var loginctlValues = sync.OnceValue(func() []string {
 	return []string{"H", "host", "M", "machine", "p", "property", "s", "signal", "kill-whom", "n", "lines", "o", "output"}
 })
 
-// loginEndEffect что делают loginctl terminate-*, kill-* и те же методы
-// logind по D-Bus (KillSession, TerminateUser)
+// loginEndEffect что делают loginctl terminate-* и kill-*
 const loginEndEffect = "завершает процессы сеанса или всех сеансов пользователя: сессии Claude, терминал и графическую оболочку"
 
 // loginctlReason loginctl terminate-* и kill-* завершают процессы сеанса или
@@ -314,8 +296,6 @@ var systemctlSystemEffects = sync.OnceValue(func() map[string]string {
 		"reboot": "перезагружает машину", "kexec": "перезагружает машину",
 		"soft-reboot": "перезапускает систему без перезагрузки ядра",
 		"switch-root": "меняет корень системы и запускает на нём новый системный менеджер",
-		// не команда systemctl: запуск shutdown.target у любого менеджера
-		"shutdown": "останавливает все службы менеджера",
 	}
 })
 
@@ -359,19 +339,11 @@ var unitSuffixes = sync.OnceValue(func() []string {
 })
 
 // systemctlReason rejects actions affecting session ancestors, protected
-// processes, broad targets, and input-fed units. unitActionReason shares the
-// decision with D-Bus calls. If the bus address is overridden, check both
-// managers because systemctl follows the request environment.
-func (t *KillGuardTool) systemctlReason(args []word, via string, anyBus bool, procs []procInfo) (reason, hint string) {
+// processes, broad targets, and input-fed units.
+func (t *KillGuardTool) systemctlReason(args []word, via string, procs []procInfo) (reason, hint string) {
 	a := systemctlFlags(args)
 	ops := optionOperands(args, systemctlValues())
 	if len(ops) == 0 {
-		return "", ""
-	}
-	if o := busOptions(args, systemctlValues()); o.capsule && !o.transport && !slices.Contains(systemctlEndVerbs(), ops[0].text) {
-		// systemctl -C имя — юниты менеджера пользователя капсулы, не этой
-		// сессии. poweroff и прочие systemctlEndVerbs systemctl может
-		// отдать logind — их отказ остаётся
 		return "", ""
 	}
 	a.verb, a.units = ops[0].text, ops[1:]
@@ -380,13 +352,7 @@ func (t *KillGuardTool) systemctlReason(args []word, via string, anyBus bool, pr
 		a.units, a.props = a.units[:1], a.units[1:]
 	}
 	label := a.scope() + " " + a.verb
-	reason, hint = t.unitActionReason(label, a, via, procs)
-	if reason != "" || !anyBus {
-		return reason, hint
-	}
-	other := a
-	other.user = !a.user
-	return t.unitActionReason(fmt.Sprintf("%s (адрес шины подменён в окружении — как %s %s)", label, other.scope(), a.verb), other, via, procs)
+	return t.unitActionReason(label, a, via, procs)
 }
 
 // unitAction действие менеджера systemd над юнитами: verb — команда
@@ -396,11 +362,7 @@ type unitAction struct {
 	user, now, zero bool
 	verb            string
 	units           []word
-	// dbus — действие пришло вызовом D-Bus: пустое имя юнита там — юнит
-	// вызывающего
-	dbus bool
-	// props — свойства set-property из systemctl (Имя=значение); у D-Bus не
-	// разбираются
+	// props — свойства set-property (Имя=значение)
 	props []word
 }
 
@@ -413,13 +375,10 @@ func (a unitAction) scope() string {
 }
 
 // unitActionReason отказ на действие a: гасит юнит сессии или весь
-// менеджер. label — как действие названо в причине (systemctl --user stop,
-// busctl call …KillUnit); via — обёртка, подающая юниты из ввода
+// менеджер. label — как действие названо в причине (systemctl --user stop);
+// via — обёртка, подающая юниты из ввода
 func (t *KillGuardTool) unitActionReason(label string, a unitAction, via string, procs []procInfo) (reason, hint string) {
 	scope, verb := a.scope(), a.verb
-	if reason, hint := endTargetReason(label, a); reason != "" {
-		return reason, hint
-	}
 	switch {
 	case slices.Contains(systemctlEndVerbs(), verb):
 		return label + " " + systemctlEndEffect(scope, verb) + ": гаснут сессии Claude, терминал и графическая оболочка", systemctlEndHint(scope, verb)
@@ -439,21 +398,18 @@ func (t *KillGuardTool) unitActionReason(label string, a unitAction, via string,
 			h = t.sessionUnits(procs, a.user, spare)
 		}
 		if reason, hint := actionUnitReason(a, u, h); reason != "" {
-			return fmt.Sprintf("%s %s: %s", label, shownUnit(u.text), reason), hint
+			return fmt.Sprintf("%s %s: %s", label, u.text, reason), hint
 		}
 	}
 	return "", ""
 }
 
 // actionUnitReason почему действие a нельзя над юнитом u: юнит сессии из
-// hosts (unitReason), пустое имя, юнит другого агента (agentUnitReason); с
+// hosts (unitReason), юнит другого агента (agentUnitReason); с
 // подсказкой. "" — можно
 func actionUnitReason(a unitAction, u word, hosts map[string]string) (reason, hint string) {
 	scope := a.scope()
 	reason = unitReason(u, hosts)
-	if u.literal && u.text == "" {
-		reason = emptyUnitReason(a.dbus)
-	}
 	if reason == "" && u.literal {
 		name := unitName(u.text)
 		if a.verb == "set-property" && workerUnitRe().MatchString(name) && throttleOnly(a.props) {
@@ -470,15 +426,6 @@ func actionUnitReason(a unitAction, u word, hosts map[string]string) (reason, hi
 	return reason, unitHint(scope, a.verb, named)
 }
 
-// emptyUnitReason отказ на пустое имя юнита: по D-Bus systemd берёт юнит
-// вызывающего, systemctl такое имя отвергает сам
-func emptyUnitReason(dbus bool) string {
-	if dbus {
-		return "пустое имя — юнит самой команды, то есть этой сессии Claude"
-	}
-	return "пустое имя юнита systemctl отвергает, но тот же вызов по D-Bus гасит юнит самой команды — назови юнит литералом"
-}
-
 // unitHint подсказка к отказу на действие verb над юнитом: у set-property —
 // про свойства, у прочих — systemctlHint
 func unitHint(scope, verb string, named bool) string {
@@ -486,58 +433,6 @@ func unitHint(scope, verb string, named bool) string {
 		return "Свойства (лимит памяти, CPU) меняй у юнита без процессов сессии: посмотри их (" + scope + " status юнит)"
 	}
 	return systemctlHint(scope, named)
-}
-
-// startVerbs команды systemctl, которые запускают юнит (restart — после
-// остановки)
-var startVerbs = sync.OnceValue(func() []string { return []string{"start", "restart", "reload-or-restart"} })
-
-// userEndTargets цели менеджера пользователя, запуск которых гасит его, как
-// systemctl --user exit; systemEndTargets — цели системного менеджера, как
-// systemctl poweroff, reboot. shutdown.target у обоих останавливает все службы.
-// Те же действия под другими именами: runlevel0.target и runlevel6.target —
-// алиасы poweroff и reboot, ctrl-alt-del.target ведёт к reboot, а службы
-// systemd-poweroff, -reboot, -halt, -kexec, -soft-reboot и -exit.service
-// цели запускают сами (у менеджера пользователя — systemd-exit.service).
-// rescue.target и emergency.target (и их службы) переводят систему в
-// однопользовательский режим, как systemctl rescue и emergency
-var (
-	userEndTargets = sync.OnceValue(func() map[string]string {
-		return map[string]string{
-			"exit.target": "exit", "systemd-exit.service": "exit", "shutdown.target": "shutdown",
-		}
-	})
-	systemEndTargets = sync.OnceValue(func() map[string]string {
-		return map[string]string{
-			"poweroff.target": "poweroff", "runlevel0.target": "poweroff", "systemd-poweroff.service": "poweroff",
-			"reboot.target": "reboot", "runlevel6.target": "reboot", "ctrl-alt-del.target": "reboot", "systemd-reboot.service": "reboot",
-			"halt.target": "halt", "systemd-halt.service": "halt",
-			"kexec.target": "kexec", "systemd-kexec.service": "kexec",
-			"soft-reboot.target": "soft-reboot", "systemd-soft-reboot.service": "soft-reboot",
-			"exit.target": "exit", "systemd-exit.service": "exit", "shutdown.target": "shutdown",
-			"rescue.target": "rescue", "runlevel1.target": "rescue", "rescue.service": "rescue", "emergency.target": "emergency", "emergency.service": "emergency",
-		}
-	})
-)
-
-// endTargetReason отказ на запуск цели, которая гасит менеджер или машину
-// (systemctl --user start exit.target, StartUnit poweroff.target): то же,
-// что systemctl --user exit и systemctl poweroff
-func endTargetReason(label string, a unitAction) (reason, hint string) {
-	if !slices.Contains(startVerbs(), a.verb) && !(a.now && a.verb == "enable") {
-		return "", ""
-	}
-	targets := systemEndTargets()
-	if a.user {
-		targets = userEndTargets()
-	}
-	scope := a.scope()
-	for _, u := range a.units {
-		if v := targets[unitName(u.text)]; v != "" && u.literal {
-			return fmt.Sprintf("%s %s %s: гаснут сессии Claude, терминал и графическая оболочка", label, u.text, systemctlEndEffect(scope, v)), systemctlEndHint(scope, v)
-		}
-	}
-	return "", ""
 }
 
 // systemctlFlags опции systemctl, от которых зависит отказ: менеджер
@@ -624,7 +519,7 @@ func unitHosts(name string) []string {
 
 // unitReason почему юнит u останавливать нельзя: вычисляется, шаблон или
 // {…}, цель или корневой срез, сеанс logind, юнит сессии из hosts (и за
-// сокетом или алиасом); "" — можно. Пустое имя — emptyUnitReason
+// сокетом или алиасом); "" — можно
 func unitReason(u word, hosts map[string]string) string {
 	name := unitName(u.text)
 	switch {
@@ -781,18 +676,6 @@ func fuserReason(args []word, via string) string {
 	return ""
 }
 
-// skillReason skill выбирает процессы по терминалу, пользователю или
-// команде (skill -9 -u aisee — все сессии): справка, список сигналов и
-// -n (только показать) никого не трогают
-func skillReason(args []word) string {
-	if len(args) == 0 || slices.ContainsFunc(args, func(a word) bool {
-		return slices.Contains([]string{"-l", "-L", "-V", "-h", "-n", "--list", "--table", "--help", "--version", "--no-action"}, a.text)
-	}) {
-		return ""
-	}
-	return "skill выбирает процессы по терминалу, пользователю или команде (skill -9 -u $USER гасит все сессии): проверка его не разбирает"
-}
-
 // tmuxReason tmux kill-server гасит все сессии tmux на сокете, kill-session,
 // kill-window и kill-pane без -t — текущую (вне tmux — последнюю), с -a —
 // все, кроме неё: сессия Claude может быть среди них. Свой сервер (-L, -S
@@ -934,6 +817,35 @@ func tmuxCommandReason(cmd []word) string {
 	return ""
 }
 
+// kdeHint подсказка к отказу на выход из сеанса KDE и остановку рабочего стола
+const kdeHint = "Выход из сеанса запускает пользователь сам; панель перезапускает systemctl --user restart plasma-plasmashell"
+
+// qdbusReason qdbus СЛУЖБА ПУТЬ МЕТОД: завершает сеанс KDE (logout*) или
+// гасит рабочий стол или терминал, где идёт сессия (quit, exit). Служба из
+// переменной с таким методом — отказ: какая она, до запуска не видно
+func qdbusReason(args []word) string {
+	ops := optionOperands(args, []string{"address"})
+	if len(ops) < 3 {
+		return ""
+	}
+	service, method := ops[0], strings.ToLower(ops[2].text)
+	method = method[strings.LastIndexByte(method, '.')+1:]
+	logout := strings.HasPrefix(method, "logout")
+	if !logout && method != "quit" && method != "exit" {
+		return ""
+	}
+	name, _, _ := strings.Cut(service.text, "-")
+	switch {
+	case !service.literal:
+		return fmt.Sprintf("qdbus %s %s: служба вычисляется при запуске, а такой метод завершает сеанс или гасит терминал", service.text, method)
+	case logout && slices.Contains([]string{"org.kde.Shutdown", "org.kde.ksmserver"}, name):
+		return "qdbus " + name + " " + method + " завершает сеанс KDE: рабочий стол, терминалы и сессии Claude в нём"
+	case !logout && slices.Contains([]string{"org.kde.konsole", "org.kde.plasmashell", "org.kde.KWin"}, name):
+		return "qdbus " + name + " " + method + " гасит рабочий стол или терминал, где идёт сессия Claude"
+	}
+	return ""
+}
+
 // pythonNameRe интерпретатор python: python, python3, python3.12
 var pythonNameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^python[0-9.]*$`) })
 
@@ -1007,12 +919,4 @@ func pythonScripts(c shellcmd.Call, args []word) []string {
 		}
 	}
 	return scripts
-}
-
-// shownUnit имя юнита в причине отказа: пустое — кавычками
-func shownUnit(name string) string {
-	if name == "" {
-		return `""`
-	}
-	return name
 }

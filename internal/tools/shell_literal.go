@@ -2,6 +2,7 @@ package tools
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/aiseeq/akit/v2/shellcmd"
@@ -137,4 +138,60 @@ func parseWords(src string) ([]*syntax.Word, error) {
 		words = append(words, w)
 	}
 	return words, nil
+}
+
+func singleQuotedWord(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// literalShellWords — слова, полученные программой после разбора внешней
+// команды, как буквальные операнды для shellcmd
+func literalShellWords(args []string) string {
+	words := make([]string, len(args))
+	for i, arg := range args {
+		words[i] = singleQuotedWord(arg)
+	}
+	return strings.Join(words, " ")
+}
+
+// shortValue опция со значением в связке коротких опций (-qC foo, -Cfoo):
+// её буква, значение в той же связке (rest: -s9 → 9) и next — значение в
+// следующем слове (буква последняя в связке). "" — в связке такой нет
+func shortValue(bundle string, values []string) (letter, rest string, next bool) {
+	for j := 1; j < len(bundle); j++ {
+		if l := bundle[j : j+1]; slices.Contains(values, l) {
+			return l, bundle[j+1:], j == len(bundle)-1
+		}
+	}
+	return "", "", false
+}
+
+// callWords места слов вызова c в text: at — начало текста вызова (c.Raw),
+// spans — слова от имени (spans[0]) и его аргументов, относительно at.
+// spans nil — c нет в тексте словом; err — c.Raw не разобран на слова
+func callWords(text string, c shellcmd.Call) (at int, spans [][2]int, err error) {
+	if c.Offset < 0 {
+		return 0, nil, nil
+	}
+	parsed, err := parseWords(c.Raw)
+	if err != nil {
+		return 0, nil, fmt.Errorf("слова вызова в %q: %w", c.Raw, err)
+	}
+	words := make([][2]int, 0, len(parsed))
+	for _, w := range parsed {
+		words = append(words, [2]int{int(w.Pos().Offset()), int(w.End().Offset())})
+	}
+	for k, w := range words {
+		at = c.Offset - w[0]
+		if at < 0 || at+len(c.Raw) > len(text) || text[at:at+len(c.Raw)] != c.Raw || len(words)-k-1 < len(c.Args) {
+			continue
+		}
+		return at, words[k:], nil
+	}
+	return 0, nil, nil
+}
+
+// afterXargs — c идёт за xargs или parallel: слова их ввода — аргументы c
+func afterXargs(c shellcmd.Call) bool {
+	return slices.Contains(c.Via, "xargs") || slices.Contains(c.Via, "parallel")
 }

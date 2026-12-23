@@ -46,7 +46,7 @@ func (s *killScan) valuesAt(c shellcmd.Call) (*shellValues, error) {
 	if c.Offset < 0 || slices.Contains(c.Via, "ssh") {
 		return nil, errUnknownValue
 	}
-	v, err := parseShellValues(s.stdinScopeOf().text)
+	v, err := parseShellValues(s.text)
 	if err != nil {
 		return nil, err
 	}
@@ -236,4 +236,33 @@ func (s *killScan) knownScripts(c shellcmd.Call, arg string) ([]string, error) {
 		}
 	}
 	return texts, err
+}
+
+// shellCOption опция -c оболочки, возможно в связке (-c, -ec, -lc): слово за
+// ней — скрипт
+var shellCOption = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^-[a-zA-Z]*c[a-zA-Z]*$`) })
+
+// scriptText текст скрипта в слове 'текст' или "текст" без подстановок и
+// \ — и место его начала: тогда места в нём совпадают с местами в команде
+func scriptText(w *syntax.Word) (string, int, bool) {
+	if len(w.Parts) != 1 {
+		return "", 0, false
+	}
+	switch p := w.Parts[0].(type) {
+	case *syntax.SglQuoted:
+		if p.Dollar {
+			return "", 0, false
+		}
+		return p.Value, int(p.Pos().Offset()) + 1, true
+	case *syntax.DblQuoted:
+		if len(p.Parts) != 1 {
+			return "", 0, false
+		}
+		lit, ok := p.Parts[0].(*syntax.Lit)
+		if !ok || strings.Contains(lit.Value, `\`) {
+			return "", 0, false
+		}
+		return lit.Value, int(p.Pos().Offset()) + 1, true
+	}
+	return "", 0, false
 }

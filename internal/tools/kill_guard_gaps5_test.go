@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
 )
 
@@ -48,13 +47,6 @@ func TestKillGuardGaps5Blocks(t *testing.T) {
 		`tmux kill-session -t ''`,
 		`tmux kill-window -t ""`,
 		// присваивание за sudo -- не прячет kill за ним
-		`sudo -- PATH=$PATH kill -9 -1`,
-		`sudo -- PATH=$PATH kill 1`,
-		`sudo -- X=$(pwd) kill 1`,
-		`sudo -- X=1 $(echo kill) 455274`,
-		`K=kill; sudo -- PATH=$PATH $K -9 -1`,
-		`sudo -- PATH=$PATH bash -c 'kill 1500'`,
-		`echo 'kill 455274' | sudo -- X=1 bash`,
 		// звук: стоп, kill, mask и disable --now — отказ
 		`systemctl --user stop pipewire`,
 		`systemctl --user stop pipewire.socket`,
@@ -71,8 +63,7 @@ func TestKillGuardGaps5Blocks(t *testing.T) {
 
 // Соседи: неоднозначное и незнакомое начало опции утилита не исполнит
 // (как раньше — флаг без значения), сигнал 0 сокращением, свой сервер
-// tmux, цель с литералом \;, присваивание с $ за sudo -- перед узкой целью,
-// рестарт pipewire
+// tmux, цель с литералом \;, рестарт pipewire
 func TestKillGuardGaps5Allows(t *testing.T) {
 	for _, command := range []string{
 		`pkill --inverse --sig 0 zzzz`,
@@ -100,13 +91,6 @@ func TestKillGuardGaps5Allows(t *testing.T) {
 		// \; на конце слова — литерал: kill-server — слово команды new
 		`tmux new -d -s x 'vim\;' kill-server`,
 		`tmux -S /tmp/tmux-1000/default kill-session -t x`,
-		`sudo -- PATH=$PATH kill 455274`,
-		`sudo -- HOME=$HOME kill 455274`,
-		`sudo -- X=$(pwd) kill 455274`,
-		`sudo -- X=$HOME/a$Y kill 455274`,
-		`sudo -- PATH=$PATH /bin/kill 455274`,
-		`sudo -- PATH=$PATH tmux kill-session -t x`,
-		`sudo -E -- PATH=$PATH:/usr/sbin fuser -k 8080/tcp`,
 		`systemctl --user restart pipewire`,
 		`systemctl --user restart pipewire.service`,
 		`systemctl --user restart pipewire.socket`,
@@ -145,8 +129,7 @@ func TestKillGuardWireplumberRestart(t *testing.T) {
 }
 
 // Тексты: подсказка systemctl по менеджеру (системный — без --user) и по
-// отказу (юнит назван — не «назови литералом»); у присваивания за sudo --
-// нет своей строки «читает скрипт из ввода»
+// отказу (юнит назван — не «назови литералом»)
 func TestKillGuardGaps5Texts(t *testing.T) {
 	for _, tc := range []struct{ command, hint string }{
 		{`sudo systemctl stop session-3.scope`, systemctlHint("systemctl", true)},
@@ -164,9 +147,6 @@ func TestKillGuardGaps5Texts(t *testing.T) {
 	}
 	if got := strings.Join(validateKill(t, `sudo systemctl stop session-3.scope`).Suggestions, "\n"); strings.Contains(got, "--user") || strings.Contains(got, "литералом и") {
 		t.Errorf("системный systemctl и юнит литералом: подсказка про --user или «назови литералом» лишняя, получили %q", got)
-	}
-	if got := strings.Join(validateKill(t, `echo 'kill 455274' | sudo -- X=1 bash`).Suggestions, "\n"); strings.Contains(got, "X=1") || !strings.Contains(got, "bash читает скрипт из ввода") {
-		t.Errorf("sudo -- X=1 bash: ждали отказ про bash без строки X=1, получили %q", got)
 	}
 	if got := strings.Join(validateKill(t, `tmux kill-server\; ls`).Suggestions, "\n"); !strings.Contains(got, "tmux kill-server гасит") {
 		t.Errorf("tmux kill-server\\;: ждали отказ на kill-server, получили %q", got)
@@ -204,39 +184,6 @@ func TestLongOption(t *testing.T) {
 	} {
 		if got := longOption(killallOptions(), tc.name); got != tc.want {
 			t.Errorf("killall --%s: ждали %q, получили %q", tc.name, tc.want, got)
-		}
-	}
-}
-
-// sudoAssignment узнаёт присваивание за sudo -- по паре вызовов shellcmd:
-// оно само и программа за ним с тем же текстом и Via. Без пары, без sudo в
-// Via или с другой программой — вызов как вызов
-func TestSudoAssignment(t *testing.T) {
-	calls, err := shellcmd.Calls(`sudo -- PATH=$PATH /bin/kill 455274`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(calls, func(c shellcmd.Call) bool { return c.Name == "PATH=$PATH" })
-	if i < 0 {
-		t.Fatalf("нет вызова с присваиванием: %+v", calls)
-	}
-	assign := calls[i]
-	program := shellcmd.Call{Name: "kill", Args: []string{"455274"}, Raw: assign.Raw, Via: assign.Via}
-	if !sudoAssignment(assign, calls) || !sudoAssignment(assign, []shellcmd.Call{assign, program}) {
-		t.Errorf("присваивание за sudo -- не узнано: %+v", calls)
-	}
-	for name, change := range map[string]func(a, p *shellcmd.Call){
-		"без sudo":         func(a, p *shellcmd.Call) { a.Via, p.Via = []string{"env"}, []string{"env"} },
-		"другой текст":     func(_, p *shellcmd.Call) { p.Raw = "kill 455274" },
-		"другие обёртки":   func(_, p *shellcmd.Call) { p.Via = []string{"sudo", "nice"} },
-		"другая программа": func(_, p *shellcmd.Call) { p.Name = "pkill" },
-		"другие аргументы": func(_, p *shellcmd.Call) { p.Args = []string{"1"} },
-		"без аргументов":   func(a, _ *shellcmd.Call) { a.Args = nil },
-	} {
-		a, p := assign, program
-		change(&a, &p)
-		if sudoAssignment(a, []shellcmd.Call{a, p}) {
-			t.Errorf("%s: вызов принят за присваивание за sudo --", name)
 		}
 	}
 }

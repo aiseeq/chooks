@@ -104,6 +104,9 @@ func TestKillGuardBlocks(t *testing.T) {
 		`pgrep opencode | xargs kill -9`,
 		// -rI{} в связке: ввод подставляется в скрипт sh -c
 		`echo 'x; kill 1' | xargs -rI{} sh -c 'echo {}'`,
+		// слово ввода — параметр скрипта: PID вычисляется при запуске
+		`echo 1 | xargs -n1 sh -c 'kill $0'`,
+		`echo 1 | xargs sh -c 'kill "$1"' _`,
 		`kill -9 -1`,
 		`kill 1500`,
 		`sudo kill -TERM 1`,
@@ -175,7 +178,6 @@ func TestKillGuardBlocks(t *testing.T) {
 		`echo 'kill $PID' | bash -s`,
 		`echo 'kill $PID' | bash -s arg1`,
 		`echo a#b; kill 1500`,
-		`pgrep foo | parallel kill`,
 		`k'i'll $PID`,
 		`bash -x <<< "kill 1500"`,
 		// значение опции оболочки перед -c
@@ -244,8 +246,8 @@ func TestKillGuardBlocks(t *testing.T) {
 		`. <(echo kill 1)`,
 		`bash < <(echo kill 1)`,
 		`echo kill 1 | bash -`,
-		// скрипт eval и sh -c с подстановкой и ввод, который xargs -I и
-		// parallel подставляют в скрипт (тикет kill-guard-stdin-gaps)
+		// скрипт eval и sh -c с подстановкой и ввод, который xargs -I
+		// подставляет в скрипт (тикет kill-guard-stdin-gaps)
 		`eval "$(echo kill 1)"`,
 		`eval $(echo kill 1)`,
 		`bash -c "$(echo kill 1)"`,
@@ -253,11 +255,10 @@ func TestKillGuardBlocks(t *testing.T) {
 		`echo kill 1 | xargs -I{} bash -c {}`,
 		`echo kill 1 | xargs -n 1 -I % sh -c '%'`,
 		`echo kill 1 | xargs -i bash -c {}`,
-		`echo kill 1 | parallel bash -c {}`,
 		// те же признаки на shellcmd без своего лексера (тикет
 		// kill-guard-shellcmd): скрипт с подстановкой у watch, trap, su -c и
 		// у sh -c, который shellcmd разобрал ($X раскроется до запуска
-		// оболочки), ввод в скрипт за обёрткой, parallel без :::, имя из
+		// оболочки), ввод в скрипт за обёрткой, имя из
 		// переменной перед kill
 		`X='; kill -9 -1'; bash -c "echo $X"`,
 		`watch "$X"; kill 455274`,
@@ -268,10 +269,8 @@ func TestKillGuardBlocks(t *testing.T) {
 		`echo 'x; kill 1' | xargs -I{} sh -c 'echo {}'`,
 		`echo 'x; kill 1' | xargs -I {} nice sh -c 'echo {}'`,
 		`echo 'kill 1' | xargs --replace bash -c {}`,
-		`seq 3 | parallel -j2 kill -9`,
 		`$X kill 1`,
 		"bash -c \"`echo kill 1`\"",
-		`pgrep x | parallel /bin/kill`,
 		// xargs за обёрткой (shellcmd отдаёт вызовами sudo и sh, xargs — в
 		// Via), xargs с путём к оболочке; скрипт оболочки после опций со
 		// значением и после --; env -S с подстановкой
@@ -345,44 +344,25 @@ func TestKillGuardBlocks(t *testing.T) {
 		`setsid --wai kill 1`,
 		`setsid -f -- kill 1`,
 		`setsid -f bash -c 'kill -9 1'`,
-		`nohup setsid fish -c 'kill 1500'`,
 		`setsid $(echo kill) 1`,
 		`K=kill; setsid $K 455274`,
-		// ksh, mksh, fish — оболочки: скрипт из -c, here-string, heredoc и
+		// ksh, mksh — оболочки: скрипт из -c, here-string, heredoc и
 		// конвейера с литеральным echo разбирается
 		`ksh -c 'kill -9 1500'`,
 		`mksh -c 'kill -9 1500'`,
-		`fish -c 'kill -9 1500'`,
-		`fish --command='kill 1'`,
 		`ksh -ic 'kill 1500'`,
-		`echo 'kill -9 1500' | fish`,
-		`fish <<< 'kill -9 1500'`,
 		`mksh <<< 'kill 1500'`,
 		"ksh -s <<'E'\nkill 1\nE",
-		// у fish разбирается простое подмножество: подстановка, переменная,
-		// and/or, builtin первым словом — ошибка разбора; alias в ksh — тоже
-		`fish -c 'kill (pgrep opencode)'`,
-		`fish -c 'set p 1500; kill $p'`,
-		`fish -c 'kill 455274; and kill 1'`,
-		`fish -c "$X"; kill 455274`,
 		`ksh -c 'alias k=kill; k 1'`,
-		`cat f | fish; kill 455274`,
 		// присваивание после опций sudo снимается (akit v1.76.2,
 		// shellcmd-sudo-assign), и за ним — оболочки, ввод скрипта, ssh
 		`sudo X=1 kill -9 1500`,
 		`sudo -u root X=1 kill -9 1500`,
 		// за sudo -- присваивание снимается (akit v1.77.1): kill — вызов
 		// за sudo, и за обёртками перед sudo тоже
-		`sudo -- X=1 kill -9 -1`,
 		`sudo -u root -- X=1 kill -9 -1`,
-		`sudo -- X=1 timeout 5 kill 2100`,
-		`sudo -- X=a/b kill 1`,
 		`sudo -u root -- X=a/b kill 1`,
-		`sudo -- X=1 Y=2 kill 1500`,
-		`timeout 5 sudo -- X=1 kill 2100`,
 		`nice sudo -u aisee -- X=1 Y=2 kill 1500`,
-		`sudo -- X=1 bash <<< 'kill -9 -1'`,
-		`sudo -- X=1 bash -c 'kill -9 2100'`,
 		`sudo -E X=1 kill 1`,
 		`sudo X=1 Y=2 kill 1500`,
 		`sudo X=1 timeout 5 kill 2100`,
@@ -415,120 +395,6 @@ func TestKillGuardBlocks(t *testing.T) {
 		`a=(k'i'll -9 -1); "${a[@]}"`,
 		`a=(kill); $a -9 -1`,
 		`a=(kill); "${a}" -9 -1`,
-		// <(…) в операнде ${…}: вызовы находит разбор akit
-		`echo ${X:-<(kill -9 -1)}`,
-		`: ${X:+<(kill -9 -1)}`,
-		`echo ${X:=<(kill -9 -1)}`,
-		`echo ${X#<(kill -9 -1)}`,
-		`cat ${X:-<(kill -9 -1)}`,
-		`echo ${X:->(kill 1)}`,
-		`echo ${X:-a <(kill 1)}`,
-		`echo ${X/a/<(kill 1)}`,
-		`echo ${X/<(kill 1)/a}`,
-		`bash -c 'echo ${X:-<(kill 1)}'`,
-		"bash <<'E'\necho ${X:-<(kill 1)}\nE",
-		// <(…) в операнде ${…} вне аргументов вызова: присваивание,
-		// перенаправление, [[ ]], for, select, case, вложенный скрипт
-		`X=${Y:-<(kill -9 -1)}`,
-		`local X=${Y:-<(kill -9 -1)}`,
-		`export X=${Y:-<(kill -9 -1)}`,
-		`X=${Y:-<(kill -9 -1)} true`,
-		`echo hi > ${X:-<(kill -9 -1)}`,
-		`cat < ${X:-<(kill -9 -1)}`,
-		`[[ ${X:-<(kill -9 -1)} ]]`,
-		`if [[ -n ${X:-<(kill -9 -1)} ]]; then :; fi`,
-		`while [[ ${X:-<(kill -9 -1)} ]]; do break; done`,
-		`for i in ${X:-<(kill -9 -1)}; do :; done`,
-		`select i in ${X:-<(kill -9 -1)}; do break; done`,
-		`case ${X:-<(kill -9 -1)} in *) ;; esac`,
-		`bash -c '[[ ${X:-<(kill -9 -1)} ]]'`,
-		`bash -c '[[ ${X:->(kill 1)} ]]'`,
-		`X=${Y:-${Z}<(kill 1)}`,
-		`X=${Y:-"}"<(kill 1)}`,
-		`bash -c 'echo ${X:-"}"<(kill 1)}'`,
-		// } в операнде перед <(…) (${Z}, "}", '}', \}) во вложенном скрипте
-		// вне аргументов вызова и на верхнем уровне при незакрытом heredoc
-		"bash -c '[[ ${X:-${Z}<(kill -9 -1)} ]]'",
-		"bash -c 'for i in ${X:-${Z}<(kill -9 -1)}; do :; done'",
-		"bash -c 'case ${X:-${Z}<(kill -9 -1)} in *) ;; esac'",
-		"bash -c 'echo hi > ${X:-${Z}<(kill -9 -1)}'",
-		"bash -c 'local X=${Y:-${Z}<(kill -9 -1)}'",
-		"bash <<'E'\nX=${Y:-${Z}<(kill -9 -1)}\nE",
-		"bash <<'E'\n[[ ${X:-${Z}<(kill -9 -1)} ]]\nE",
-		"bash <<<'X=${Y:-${Z}<(kill -9 -1)}'",
-		"X=${Y:-${Z}<(kill -9 -1)}; cat <<E\nfoo",
-		"X=${Y:-\"}\"<(kill -9 -1)}; cat <<E\nfoo",
-		"[[ ${X:-${Z}<(kill -9 -1)} ]]; cat <<E\nfoo",
-		"for i in ${X:-${Z}<(kill -9 -1)}; do :; done; cat <<E\nfoo",
-		"bash -c '[[ ${X:-\"}\"<(kill -9 -1)} ]]'",
-		"bash -c '[[ ${X:-\\}<(kill -9 -1)} ]]'",
-		"bash -c \"[[ \\${X:-'}'<(kill -9 -1)} ]]\"",
-		"bash -c 'Y=1 X=${Y:-${Z}<(kill -9 -1)} true'",
-		"bash -c 'export X=${Y:-${Z}<(kill -9 -1)}'",
-		"bash -c 'select i in ${X:-${Z}<(kill -9 -1)}; do break; done'",
-		"bash -c 'while [[ ${X:-${Z}<(kill -9 -1)} ]]; do break; done'",
-		"bash -c 'cat < ${X:-${Z}<(kill -9 -1)}'",
-		"bash -c 'X=${Y:-${Z}<(kill -9 -1)}; true'",
-		"bash -c 'true; X=${Y:-${Z}<(kill -9 -1)}'",
-		"eval '[[ ${X:-${Z}<(kill -9 -1)} ]]'",
-		"eval 'local X=${Y:-${Z}<(kill -9 -1)}'",
-		"sh -c '[[ ${X:-${Z}<(kill -9 -1)} ]]'",
-		"bash <<'E'\nlocal X=${Y:-\"}\"<(kill -9 -1)}\nE",
-		"bash <<<'[[ ${X:-${Z}<(kill -9 -1)} ]]'",
-		"X=${Y:-'}'<(kill -9 -1)}; cat <<E\nfoo",
-		"echo hi > ${X:-${Z}<(kill -9 -1)}; cat <<E\nfoo",
-		"cat <<E; X=${Y:-${Z}<(kill -9 -1)}\nfoo",
-		"[[ ${X:-${Z}<(kill -9 -1)} ]] <<E\nfoo",
-		"bash -c \"[[ \\${X:-\\${Z}<(kill -9 -1)} ]]\"",
-		"bash -lc '[[ ${X:-${Z}<(kill -9 -1)} ]]'",
-		"nohup bash -c '[[ ${X:-${Z}<(kill -9 -1)} ]]'",
-		"su -c '[[ ${X:-${Z}<(kill -9 -1)} ]]'",
-		"watch '[[ ${X:-${Z}<(kill -9 -1)} ]]'",
-		"trap '[[ ${X:-${Z}<(kill -9 -1)} ]]' EXIT",
-		// ${ или <( собраны кавычками или \ во вложенном скрипте, <( из $'\x3c('
-		"eval 'echo $''{X:-<(kill -9 -1)}'",
-		"bash -c 'echo $''{X:-<(kill -9 -1)}'",
-		"bash -c $'echo \\x24{X:-<(kill -9 -1)}'",
-		"bash -c $'echo ${X:-\\x3c(kill -9 -1)}'",
-		"bash -c $'echo ${X:-\\x3e(kill -9 -1)}'",
-		"eval 'echo ${X:-<''(kill -9 -1)}'",
-		"eval echo \\${X:-\\<\\(kill -9 -1\\)}",
-		"bash -c \"echo \\$\"\"{X:-<(kill -9 -1)}\"",
-		"eval 'echo $'{X:-'<(kill -9 -1)}'",
-		"sh -c 'echo $''{X:-<(kill -9 -1)}'",
-		"su -c 'echo $''{X:-<(kill -9 -1)}'",
-		"watch 'echo $''{X:-<(kill -9 -1)}'",
-		"trap 'echo $''{X:-<(kill -9 -1)}' EXIT",
-		"bash -c 'X=$''{Y:-<(kill -9 -1)}; true'",
-		"bash -c '[[ $''{X:-<(kill -9 -1)} ]]'",
-		"bash <<< 'echo $''{X:-<(kill -9 -1)}'",
-		"bash -c 'echo $''{X:->(kill -9 -1)}'",
-		"bash <<< $'echo \\x24{X:-<(kill -9 -1)}'",
-		"bash <<< $'echo ${X:-\\x3c(kill -9 -1)}'",
-		"bash <<< 'X=$''{Y:-<(kill -9 -1)}'",
-		// пропуски разбора akit v1.101.2: первые три держит отказ на скрипте
-		// с подстановкой $, индекс ассоциативного массива — разбор akit
-		// v1.101.4 (shellcmd-param-operand-assoc-zsh)
-		`bash -c ${X:-"<(kill -9 -1)"}`,
-		`bash <<< ${X:-\<(kill -9 -1)}`,
-		`bash -c "${X/a/'<(kill -9 -1)'}"`,
-		`declare -A a; echo "${a[${X:-<(kill -9 -1)}]}"`,
-		// у zsh подстановка процесса и =(…)
-		`zsh -c 'echo ${X:-=(kill -9 -1)}'`,
-		`zsh -c 'echo ${X:-=(pkill -f claude)}'`,
-		`zsh <<< 'echo ${X:-=(kill -9 -1)}'`,
-		"zsh <<'E'\necho ${X:-=(kill -9 -1)}\nE",
-		`z'sh' -c 'echo ${X:-=(kill -9 -1)}'`,
-		`zsh -c 'true; X=${Y:-<(kill -9 -1)}'`,
-		`zsh -c 'echo ${X:->(kill -9 -1)}'`,
-		"zsh -c 'echo ${X:-\n=(kill -9 -1)}'",
-		`zsh -c 'echo ${X:-${Y}=(kill -9 -1)}'`,
-		`/bin/zsh -c 'echo ${X:-=(kill -9 -1)}'`,
-		"zsh<<'E'\necho ${X:-=(kill -9 -1)}\nE",
-		// <(…) с kill -9 -1 после ${…}, а не внутри: вызов виден разбору
-		"X=${Y:-a\n<(kill -9 -1)}",
-		// k\ill за sudo -- — тот же kill
-		`sudo -- X=1 k\ill -9 -1`,
 		// второй -s или -n перекрывает сигнал 0
 		`kill -0 -s 9 -- -1`,
 		`kill -s 0 -s 9 -- -1`,
@@ -557,15 +423,10 @@ func TestKillGuardBlocks(t *testing.T) {
 	}
 }
 
-// Скрипт fish из нелитерального ввода и fish вне разбираемого подмножества
-// akit не разбирает: отказ называет ошибку разбора, а не цель kill
+// Имя за setsid из переменной akit не разбирает: отказ называет ошибку разбора, а не цель kill
 func TestKillGuardParseErrorReason(t *testing.T) {
 	for _, command := range []string{
-		`cat f | fish; kill 455274`,
-		`cat kill-stale.sh | fish -n`,
-		`fish -c 'kill 455274; and true'`,
 		`K=kill; setsid $K 455274`,
-		`sudo X=1 fish -c 'kill 455274; and true'`,
 		`K=kill; sudo X=1 nohup setsid $K 455274`,
 	} {
 		r := validateKill(t, command)
@@ -595,16 +456,6 @@ func TestKillGuardKillall5Reason(t *testing.T) {
 	}
 }
 
-// Один сигнал — одна причина: kill за parallel виден и снятым вызовом, и
-// словом в аргументах parallel
-func TestKillGuardReasonOnce(t *testing.T) {
-	for _, command := range []string{`kill 1500`, `sudo parallel kill ::: 455274`} {
-		if r := validateKill(t, command); len(r.Violations) != 1 {
-			t.Errorf("%s: ждали одну причину, получили %d: %v", command, len(r.Violations), r.Suggestions)
-		}
-	}
-}
-
 // Monitor исполняет command оболочкой, как Bash, — те же правила
 func TestKillGuardMonitor(t *testing.T) {
 	tool := newKillGuard(t)
@@ -622,13 +473,6 @@ func TestKillGuardMonitor(t *testing.T) {
 
 func TestKillGuardAllows(t *testing.T) {
 	for _, command := range []string{
-		// <( после ${ без вызова kill в операнде: в кавычках, в теле heredoc
-		// для файла, <(…) после ${…}, а не внутри (ложные отказы снятого
-		// временного правила)
-		`printf '%s' '${X:-<(kill 1)}'`,
-		"cat > f <<'X'\necho ${X:-<(kill 1)}\nX",
-		`echo ${X:-'<(kill 1)'}`,
-		`echo ${X:-a}<(kill 455274)`,
 		`echo ${X}; diff <(a) <(b); kill 455274`,
 		`kill 455274`,
 		`kill -9 455274 600`,
@@ -739,7 +583,7 @@ func TestKillGuardAllows(t *testing.T) {
 		`echo a | xargs -I{} echo sh {}; echo 1 | xargs sh -c 'echo $0'; kill 455274`,
 		`for b in /bin/true; do $b check -r raw-process-kill .; done`,
 		`G="git -C /tmp"; timeout 60 $G log -1; kill 455274`,
-		// setsid, ksh, mksh и fish с безопасной целью: скрипт разобран,
+		// setsid, ksh, mksh с безопасной целью: скрипт разобран,
 		// kill в нём проверен
 		`setsid kill 455274`,
 		`setsid -f kill 455274`,
@@ -748,12 +592,8 @@ func TestKillGuardAllows(t *testing.T) {
 		`setsid sleep 1; kill 455274`,
 		`ksh -c 'kill 455274'`,
 		`mksh -c 'kill 455274'`,
-		`fish -c 'kill 455274'`,
-		`fish <<< 'kill 455274'`,
 		`mksh <<< 'kill 455274'`,
 		"ksh -s <<'E'\nkill 455274\nE",
-		`fish -c 'echo hi'; kill 455274`,
-		`fish -c 'string match kill x'`,
 		`cat kill-stale.sh | ksh -n`,
 		// за присваиванием после sudo — безопасная цель или не сигнал
 		`sudo X=1 kill 455274`,
@@ -815,8 +655,6 @@ func TestKillGuardAllows(t *testing.T) {
 		`bash -x "$X"; kill 455274`,
 		// присваивание за sudo -- без слова kill и kill за sudo без него;
 		// за sudo -- X=1 — kill чужого PID литералом
-		`sudo -- X=1 make test; kill 455274`,
-		`sudo -- X=1 kill 455274`,
 		`sudo -- kill 455274`,
 		`echo -- X=1 kill`,
 		`sudo --; kill 455274`,

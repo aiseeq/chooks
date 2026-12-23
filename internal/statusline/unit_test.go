@@ -15,22 +15,27 @@ import (
 // anthropic с ценой плана price; пустая price — файла нет
 func writeRates(t *testing.T, price string) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
 	if price == "" {
+		t.Setenv("HOME", t.TempDir())
 		return
 	}
+	writeRatesFile(t, "# шапка\n"+
+		"valid_from\tprovider\tplan\tplan_usd_month\tapi_usd_week\n"+
+		"2026-01-01\tanthropic\tmax-5x\t100\t800\n"+
+		"2026-02-01\topenai\tpro\t300\t200\n"+
+		"2026-02-01\tanthropic\tmax-20x\t50\t1600\n"+
+		"2026-02-01\tanthropic\tultra\t"+price+"\t1600\n"+
+		"2999-01-01\tanthropic\tfuture\t400\t1600\n")
+}
+
+func writeRatesFile(t *testing.T, rates string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	dir := filepath.Join(home, ".claude", "improve")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rates := "# шапка\n" +
-		"valid_from\tprovider\tplan\tplan_usd_month\tapi_usd_week\n" +
-		"2026-01-01\tanthropic\tmax-5x\t100\t800\n" +
-		"2026-02-01\topenai\tpro\t300\t200\n" +
-		"2026-02-01\tanthropic\tmax-20x\t50\t1600\n" +
-		"2026-02-01\tanthropic\tultra\t" + price + "\t1600\n" +
-		"2999-01-01\tanthropic\tfuture\t400\t1600\n"
 	if err := os.WriteFile(filepath.Join(dir, "rates.tsv"), []byte(rates), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -60,18 +65,26 @@ func TestWeeklyBarPlanUnit(t *testing.T) {
 	}
 }
 
-// Статусная строка и chooks limits берут цену плана из файла курсов
+// Статусная строка и chooks limits берут цену плана из файла курсов; открытый
+// замер без тарифа, хотя он новее, цену не меняет
 func TestPlanUnitRenderAndLimits(t *testing.T) {
+	const openMeasure = "открытый замер"
 	for _, tt := range []struct {
 		price, line, limits string
 	}{
 		{"200", "▓▓▓▓▓▓▓░░░ 146%", "неделя 146%"},
 		{"100", "▓▓▓▓▓▓▓░░░ 73%", "неделя 73%"},
 		{"", "▓▓▓▓▓▓▓░░░ 73%" + accounts.OtherUnitMark, "неделя 73%" + accounts.OtherUnitMark},
+		{openMeasure, "▓▓▓▓▓▓▓░░░ 146%", "неделя 146%"},
 	} {
 		t.Run("цена "+tt.price, func(t *testing.T) {
 			isolateRender(t)
 			writeRates(t, tt.price)
+			if tt.price == openMeasure {
+				writeRatesFile(t, "valid_from\tprovider\tplan\tplan_usd_month\tapi_usd_week\ttier\n"+
+					"2026-02-01\tanthropic\tultra\t200\t1600\tmax_20x\n"+
+					"2026-03-01\tanthropic\tmax-5x\t100\t800\t-\n")
+			}
 			writeStore(t, false)
 			resets := time.Now().Add(5 * 24 * time.Hour).Truncate(time.Hour).Unix()
 			input := fmt.Sprintf(`{"session_id":"s","cwd":%q,"rate_limits":{"seven_day":{"used_percentage":73,"resets_at":%d}}}`, t.TempDir(), resets)

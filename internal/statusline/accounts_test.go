@@ -51,7 +51,7 @@ func writeStore(t *testing.T, autoOff bool) {
 		t.Fatal(err)
 	}
 	login := func(name string) string {
-		return fmt.Sprintf(`{"accessToken":"a-%s","refreshToken":"r-%s","expiresAt":%d,"refreshTokenExpiresAt":%d}`,
+		return fmt.Sprintf(`{"accessToken":"a-%s","refreshToken":"r-%s","expiresAt":%d,"refreshTokenExpiresAt":%d,"rateLimitTier":"max_20x"}`,
 			name, name, time.Now().Add(time.Hour).UnixMilli(), time.Now().Add(20*24*time.Hour).UnixMilli())
 	}
 	store := fmt.Sprintf(`{"active":"u-work","autoOff":%t,"accounts":[

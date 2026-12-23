@@ -90,7 +90,7 @@ func (s *Store) PlanUnitForHome(now time.Time, home string) Unit {
 
 func (s *Store) planUnit(now time.Time, path string, pathErr error) Unit {
 	if s != nil && s.MixedTiers() {
-		return Unit{Why: "тарифы учёток разные, а цена плана в курсах одна"}
+		return Unit{Why: "тарифы учёток разные, общего перевода нет"}
 	}
 	if pathErr != nil {
 		return Unit{Why: pathErr.Error()}

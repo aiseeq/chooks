@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/aiseeq/akit/v2/rates"
@@ -118,10 +117,13 @@ func planPrice(path, provider, tier string, now time.Time) (float64, error) {
 		if tier == "" {
 			return 0, errors.New("цены плана нет: тариф учёток не известен")
 		}
-		table.Rows = slices.DeleteFunc(table.Rows, func(r rates.Rate) bool {
-			cell, _ := r.Cell("tier")
-			return cell != tier
-		})
+		var own []rates.Rate
+		for i := range table.Rows {
+			if cell, _ := table.Rows[i].Cell("tier"); cell == tier {
+				own = append(own, table.Rows[i])
+			}
+		}
+		table.Rows = own
 	}
 	row, ok := table.Latest(provider, "")
 	if !ok {

@@ -779,20 +779,9 @@ func (h Hook) waitLine(ctx context.Context, path string, outbound *OutboundEvent
 	if path == "" {
 		return nil, errors.New("no transcript path in hook input")
 	}
-	wait := transcriptWait
-	if outbound != nil {
-		wait = outboundWait
-	}
-	if deadline, ok := ctx.Deadline(); ok {
-		if third := time.Until(deadline) / 3; third < wait {
-			wait = third
-		}
-	}
-	if wait <= 0 {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return nil, context.DeadlineExceeded
+	wait, err := lineWait(ctx, outbound != nil)
+	if err != nil {
+		return nil, err
 	}
 	deadline := time.Now().Add(wait)
 	cursor := transcriptCursor{}
@@ -841,6 +830,25 @@ func (h Hook) waitLine(ctx context.Context, path string, outbound *OutboundEvent
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+}
+
+// lineWait — сколько ждать запись: не больше трети срока хука, остальное нужно
+// судье. Срок вышел — ошибка
+func lineWait(ctx context.Context, outbound bool) (time.Duration, error) {
+	wait := transcriptWait
+	if outbound {
+		wait = outboundWait
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(deadline)/3)
+	}
+	if wait > 0 {
+		return wait, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, fmt.Errorf("transcript wait: %w", err)
+	}
+	return 0, fmt.Errorf("transcript wait: %w", context.DeadlineExceeded)
 }
 
 // buildOptions — настройки входа судьи по промпту хука и действию наружу

@@ -78,7 +78,7 @@ func SaveSessionStateIn(ctx context.Context, runtimeDir, sessionID string, state
 
 	path, err := hookstate.StatePath(filepath.Join(runtimeDir, "sessions"), sessionID)
 	if err != nil {
-		return err
+		return fmt.Errorf("session state path: %w", err)
 	}
 	err = withStateLock(context.WithoutCancel(ctx), filepath.Dir(path), func() error {
 		if err := os.WriteFile(path, []byte(state), 0o644); err != nil {
@@ -102,7 +102,7 @@ func SwapSessionStateIn(ctx context.Context, runtimeDir, sessionID string, from,
 	}
 	path, err := hookstate.StatePath(filepath.Join(runtimeDir, "sessions"), sessionID)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("session state path: %w", err)
 	}
 	swapped := false
 	err = withStateLock(context.WithoutCancel(ctx), filepath.Dir(path), func() error {

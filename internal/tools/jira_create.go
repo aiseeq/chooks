@@ -57,6 +57,7 @@ func (t *JiraCreateTool) ValidateTool(ctx context.Context, input *core.ToolInput
 		return valid, nil
 	}
 	home, err := hookctx.UserHomeDir(ctx)
+	//nolint:fallback-return // home нужен только для ~: скрипт с таким путём не прочесть, и он проходит, а запрос в самой команде судится и без home
 	if err != nil {
 		t.Logger().Warn("jira_create: домашний каталог неизвестен, пути ~ не раскрыть", "error", err)
 	}
@@ -89,15 +90,17 @@ func createsJiraIssue(command, cwd, home string, callers []string, depth int) bo
 	if depth == 0 {
 		return false
 	}
+	names := make([]string, len(plan.calls))
+	for i := range plan.calls {
+		names[i] = plan.calls[i].Name
+	}
 	for i := range plan.calls {
 		if !runs(i) || plan.scriptEdited(i) {
 			continue
 		}
 		var sourcedBy []string
-		if name := plan.calls[i].Name; name == "source" || name == "." {
-			for j := range plan.calls {
-				sourcedBy = append(sourcedBy, plan.calls[j].Name)
-			}
+		if names[i] == "source" || names[i] == "." {
+			sourcedBy = names
 		}
 		script, err := plan.shellScript(i)
 		if err == nil && script != "" && createsJiraIssue(script, plan.cwds[i], home, sourcedBy, depth-1) {

@@ -27,6 +27,14 @@ func assertNoSecret(t *testing.T, where, text string) {
 	}
 }
 
+// Маскировка идёт до среза: ключ, начало которого попало под срез, короче
+// образца и сам по себе уже не опознаётся
+func TestExcerptMasksBeforeCut(t *testing.T) {
+	const limit = 100
+	text := strings.Repeat("я", limit-len("sk_live_Qz")) + fakeKey() + " хвост"
+	assertNoSecret(t, "срез на начале ключа", Excerpt(text, limit))
+}
+
 // recordingCLI подменяет claude и codex в PATH: скрипт пишет stdin в файл и
 // отвечает как настоящий CLI
 type recordingCLI struct{}

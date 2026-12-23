@@ -57,15 +57,17 @@ func grantHint(model string, refusal *modelgrant.Refusal) string {
 		case modelgrant.BadTicketLine:
 			missing = "Строка «Тикет:» в prompt не называет тикет: нужно только <проект>/<slug>. "
 		case modelgrant.TicketNotFound:
-			missing = fmt.Sprintf("Тикет %s не найден. ", ticket)
+			missing = fmt.Sprintf("Тикет %s не найден, проверь проект и slug. ", ticket)
+			ticket = "<тикет>"
 		case modelgrant.TicketClosed:
-			missing = fmt.Sprintf("Тикет %s закрыт, его допуск кончился. ", ticket)
+			missing = fmt.Sprintf("Тикет %s закрыт, его допуск кончился: нужен открытый. ", ticket)
+			ticket = "<открытый тикет>"
 		case modelgrant.ModelNotGranted:
 			missing = fmt.Sprintf("В тикете %s нет допуска этой модели. ", ticket)
 		default:
-			missing = fmt.Sprintf("Допуск не прочитан: %v. ", refusal)
+			return fmt.Sprintf("Допуск модели %s не прочитан, почини причину и повтори вызов: %v", model, refusal)
 		}
 	}
-	return fmt.Sprintf("%sЕсли пользователь сам назвал модель %s для этой задачи, запиши его слово: tk model %s %s --word <сессия>:<строка из tl>, и добавь в prompt строку «%s <проект>/<slug>»",
+	return fmt.Sprintf("%sЕсли пользователь сам назвал модель %s для этой задачи, запиши его слово: tk model %s %s --word <сессия>:<строка из tl>, и добавь в prompt «%s <проект>/<slug>» отдельной строкой с начала строки, вне цитаты и блока кода",
 		missing, model, ticket, model, modelgrant.TicketPrefix)
 }

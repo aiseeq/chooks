@@ -28,7 +28,7 @@ import (
 
 const defaultApprovedModelsPath = "~/.config/models/approved"
 
-const modelGuardHint = `Правило ~/.claude/CLAUDE.md, раздел «Что разрешает «да»»: «Модели бери только из ~/.config/models/approved» (кому какая — в шапке файла); бойцы GPT — через worker; новая модель — только через бенчмарк llmark и одобрение пользователя`
+const modelGuardHint = `Правило ~/.claude/CLAUDE.md, раздел «Что разрешает «да»»: модели бери из ~/.config/models/approved (кому какая — в шапке файла); бойцы GPT — через worker`
 
 // ModelGuardTool пропускает только модели, явно перечисленные пользователем.
 type ModelGuardTool struct {

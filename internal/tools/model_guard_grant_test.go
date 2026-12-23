@@ -28,6 +28,13 @@ func TestModelGuardGrantedByUserWord(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	broken := filepath.Join(home, "git", "broken", "docs", "tasks")
+	if err := os.MkdirAll(broken, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(broken, "20300102-0900-MED-open-task.md"), []byte("# open-task\n\nСтатус: неведомый\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range []struct {
 		name, tool, model, prompt, command string
 		hint                               string // пусто — вызов проходит
@@ -36,10 +43,12 @@ func TestModelGuardGrantedByUserWord(t *testing.T) {
 		{name: "допуск по id", tool: "Agent", model: "claude-fable-9-1", prompt: "Тикет: demo/open-task"},
 		{name: "одобренная без тикета", tool: "Agent", model: "opus", prompt: "Сделай"},
 		{name: "другая модель", tool: "Agent", model: "sonnet", prompt: "Тикет: demo/open-task", hint: "В тикете demo/open-task нет допуска этой модели"},
-		{name: "тикет закрыт", tool: "Agent", model: "fable", prompt: "Тикет: demo/closed-task", hint: "закрыт"},
-		{name: "тикета нет", tool: "Agent", model: "fable", prompt: "Тикет: demo/no-task", hint: "не найден"},
+		{name: "тикет закрыт", tool: "Agent", model: "fable", prompt: "Тикет: demo/closed-task", hint: "нужен открытый. Если пользователь сам назвал модель fable для этой задачи, запиши его слово: tk model <открытый тикет> fable"},
+		{name: "тикета нет", tool: "Agent", model: "fable", prompt: "Тикет: demo/no-task", hint: "проверь проект и slug"},
 		{name: "два тикета", tool: "Agent", model: "fable", prompt: "Тикет: demo/open-task\nТикет: demo/closed-task", hint: "несколько строк"},
 		{name: "тикет не назван", tool: "Agent", model: "fable", prompt: "Сделай demo/open-task", hint: "tk model <тикет> fable --word"},
+		{name: "строка в блоке кода", tool: "Agent", model: "fable", prompt: "Пример:\n```\nТикет: demo/open-task\n```\n", hint: "вне цитаты и блока кода"},
+		{name: "тикеты не читаются", tool: "Agent", model: "fable", prompt: "Тикет: broken/open-task", hint: "почини причину и повтори вызов"},
 		{name: "тикет путём", tool: "Agent", model: "fable", prompt: "Тикет: docs/tasks/20300102-0900-MED-open-task.md", hint: "не называет тикет"},
 		{name: "Bash", tool: "Bash", command: "claude --model fable -p 'Тикет: demo/open-task'", hint: "—"},
 	} {

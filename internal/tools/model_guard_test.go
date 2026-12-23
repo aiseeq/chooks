@@ -429,7 +429,7 @@ func TestModelGuardSettingsTildeForms(t *testing.T) {
 
 // wantModelGuardHint ожидаемая подсказка отказа: раздел и первые слова
 // правила о моделях в ~/.claude/CLAUDE.md (номер строки плавает)
-const wantModelGuardHint = `Правило ~/.claude/CLAUDE.md, раздел «Что разрешает «да»»: «Модели бери только из ~/.config/models/approved» (кому какая — в шапке файла); бойцы GPT — через worker; новая модель — только через бенчмарк llmark и одобрение пользователя`
+const wantModelGuardHint = `Правило ~/.claude/CLAUDE.md, раздел «Что разрешает «да»»: модели бери из ~/.config/models/approved (кому какая — в шапке файла); бойцы GPT — через worker`
 
 // TestModelGuardApprovedModels проверяет явный выбор моделей по списку одобренных.
 func TestModelGuardApprovedModels(t *testing.T) {

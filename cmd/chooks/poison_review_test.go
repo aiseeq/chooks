@@ -172,7 +172,10 @@ func TestReviewPoisonedProcess(t *testing.T) {
 		}
 		var stdout, stderr bytes.Buffer
 		req := hookctx.New(strings.NewReader(cases[i].input), &stdout, &stderr, env(), work, os.Getpid(), os.Getppid())
-		code := executeHook(context.Background(), req, cases[i].hook)
+		// Процессы машины вне подмены: живой claude остановил бы реплику раньше
+		// записи состояния
+		ctx, _ := withFixtureProc(context.Background())
+		code := executeHook(ctx, req, cases[i].hook)
 		setProcess(t, saved, savedWd)
 		tree := poisonTree(t, root)
 		for k, v := range poisonTree(t, poison) {
@@ -191,6 +194,9 @@ func TestReviewPoisonedProcess(t *testing.T) {
 		}
 		if i == 0 && !strings.Contains(wantOut, "additionalContext") {
 			t.Errorf("probe did not reach wide-search hint: %s", wantOut)
+		}
+		if cases[i].hook == hookUserPromptSubmit && !strings.HasPrefix(wantOut, "code=0\n") {
+			t.Errorf("prompt stopped before its state was written: %s", wantOut)
 		}
 		t.Logf("case %d %s: %d files, %s", i, cases[i].hook, len(wantTree), strings.ReplaceAll(wantOut, "\n", " | ")[:min(160, len(wantOut))])
 		if wantOut != gotOut {

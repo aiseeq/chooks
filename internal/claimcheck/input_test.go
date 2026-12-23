@@ -570,7 +570,19 @@ func TestInputTimesLocal(t *testing.T) {
 			t.Errorf("нет %s в %s", want, data)
 		}
 	}
-	if got := localTimestamp("t2"); got != "t2" {
+	// Пояс вызова хука важнее пояса процесса, и только вызовам он нужен тоже
+	in.Location = time.FixedZone("JST", 9*3600)
+	for _, callsOnly := range []bool{false, true} {
+		in.CallsOnly = callsOnly
+		data, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := `"time":"2026-12-09T11:17:58+09:00"`; !strings.Contains(string(data), want) || strings.Contains(string(data), "+01:00") {
+			t.Errorf("CallsOnly=%v: нет %s или остался пояс процесса в %s", callsOnly, want, data)
+		}
+	}
+	if got := localTimestamp("t2", nil); got != "t2" {
 		t.Errorf("условная метка: %q", got)
 	}
 }

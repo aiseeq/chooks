@@ -969,7 +969,8 @@ var (
 	fixtureClock  = regexp.MustCompile(`\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(\.\d+)?`)
 	fixtureTSVNum = regexp.MustCompile(`(?m)^([^\t]*\t[^\t]*\t[^\t]*)\t\d+\t\d+`)
 	fixtureStages = regexp.MustCompile(`=\d+(ms)?`)
-	fixtureMS     = regexp.MustCompile(`(elapsed_ms|timeout_ms|ms)=\d+`)
+	fixtureMS     = regexp.MustCompile(`(elapsed_ms|timeout_ms|latency_ms|ms)=\d+`)
+	fixtureJSONMS = regexp.MustCompile(`"(latency_ms|slot_wait_ms)":\d+`)
 )
 
 // normalizeFixture — текст без корня фикстуры, pid вызова, времени и
@@ -981,6 +982,7 @@ func normalizeFixture(text, root string, pid int) string {
 	text = regexp.MustCompile(fmt.Sprintf(`\b%d\b`, pid)).ReplaceAllString(text, "@PID@")
 	text = fixtureTSVNum.ReplaceAllString(text, "$1\tN\tN")
 	text = fixtureMS.ReplaceAllString(text, "$1=N")
+	text = fixtureJSONMS.ReplaceAllString(text, `"$1":N`)
 	var kept []string
 	for line := range strings.SplitSeq(text, "\n") {
 		// Строка запасного пути — его признак, у отдельного CLI её нет
@@ -1232,6 +1234,55 @@ func TestDaemonSessionHooksMatchCLI(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestDaemonClaimStopMatchesCLI compares the stop judge input and journal too:
+// an empty result would otherwise make a daemon that skipped claim-stop look equal.
+func TestDaemonClaimStopMatchesCLI(t *testing.T) {
+	zone := "Asia/Tokyo"
+	transcriptText := `{"type":"user","message":{"role":"user","content":"сделай"},"timestamp":"2026-11-23T00:00:00Z","origin":{"kind":"human"}}` + "\n" +
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Готово: тест прошёл."}]},"timestamp":"2026-11-23T00:00:05Z"}` + "\n"
+	runs := filepath.Join(t.TempDir(), "cli-runs")
+	ts := startServer(t, nil)
+	call := func(helper string) (fixture, proxyRun) {
+		e := newClaimEnv(t)
+		f := fixture{root: e.root, work: e.root, env: e.env}
+		agent, err := json.Marshal(map[string]any{"type": "item.completed", "item": map[string]any{"type": "agent_message", "text": claimAnswerFlag}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFiles(t, e.root, map[string]string{
+			"home/.config/chooks/config.yaml": serveConfig,
+			"transcript.jsonl":                transcriptText,
+			"bin/codex":                       "#!/bin/sh\ncat > \"$FAKE_PIDS/judge-input\"\nprintf '%s\\n' '" + string(agent) + "'\nprintf '%s\\n' '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}'\n",
+		})
+		input, err := json.Marshal(map[string]any{"session_id": "s1", "cwd": f.work,
+			"transcript_path": filepath.Join(f.root, "transcript.jsonl"), "hook_event_name": "Stop",
+			"last_assistant_message": "Готово: тест прошёл."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := append(proxyEnv(t, f.env, ts.path, runs), "TZ="+zone)
+		return f, runBinary(t, helper, []string{hookClaimStop}, env, f.work, input)
+	}
+	cliFixture, cliRun := call(argvCLIHelper)
+	daemonFixture, daemonRun := call(proxyHelper)
+	if fallback := lines(readFile(t, runs)); len(fallback) != 0 {
+		t.Fatalf("proxy fell back to CLI: %q", fallback)
+	}
+	cli := outcomeOf(t, cliFixture, cliRun)
+	daemon := outcomeOf(t, daemonFixture, daemonRun)
+	if diff := diffOutcome(cli, daemon); diff != "" {
+		t.Fatalf("daemon differs from CLI: %s", diff)
+	}
+	cliInput := readFile(t, filepath.Join(cliFixture.root, "pids", "judge-input"))
+	daemonInput := readFile(t, filepath.Join(daemonFixture.root, "pids", "judge-input"))
+	if cliInput == "" || daemonInput == "" {
+		t.Fatalf("claim-stop judge was not called: CLI input %q, daemon input %q", cliInput, daemonInput)
+	}
+	if cliInput != daemonInput {
+		t.Fatalf("judge input differs:\nCLI %s\n---\ndaemon %s", cliInput, daemonInput)
 	}
 }
 

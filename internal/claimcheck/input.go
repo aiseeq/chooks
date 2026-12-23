@@ -40,6 +40,8 @@ type Input struct {
 	CallsOnly  bool  `json:"-"`
 	// NoContext — поле context судье не идёт (v8t)
 	NoContext bool `json:"-"`
+	// Location — пояс времени во входе судьи; nil — пояс процесса, у демона он не тот, что у вызова хука
+	Location *time.Location `json:"-"`
 	// Channel — канал действия наружу (событие outbound): куда уйдёт answer
 	Channel string `json:"channel,omitempty"`
 }
@@ -72,6 +74,7 @@ type Tool struct {
 	outputWords    [][]string
 	outputLengths  []int
 	outputRunes    int
+	location       *time.Location
 	outputPrefix   int
 	inputLines     []string
 	inputWords     [][]string
@@ -93,7 +96,7 @@ func (t Tool) MarshalJSON() ([]byte, error) {
 			Skipped int    `json:"skipped"`
 		}{Name: t.Name, Skipped: t.Skipped})
 	}
-	t.Time = localTimestamp(t.Time)
+	t.Time = localTimestamp(t.Time, t.location)
 	if t.callsOnly {
 		return json.Marshal(struct {
 			Time  string `json:"time"`
@@ -111,15 +114,33 @@ func (t Tool) MarshalJSON() ([]byte, error) {
 // 09.12, labels-v9-after.jsonl i=10, 17). Строка не во времени RFC 3339
 // (пусто, условная метка фикстуры) идёт как есть: это подпись для судьи, и
 // вход без неё не хуже прежнего
-func localTimestamp(s string) string {
+func localTimestamp(s string, location *time.Location) string {
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil { //nolint:silent-error-handling подпись для судьи: строку не во времени RFC 3339 судья видит как есть
 		return s
 	}
-	return t.In(time.Local).Format("2006-01-02T15:04:05-07:00")
+	if location == nil {
+		location = time.Local
+	}
+	return t.In(location).Format("2006-01-02T15:04:05-07:00")
+}
+
+// toolsAt — копия вызовов, время которых пишется в поясе location
+func toolsAt(tools []Tool, location *time.Location) []Tool {
+	if location == nil {
+		return tools
+	}
+	tools = slices.Clone(tools)
+	for i := range tools {
+		tools[i].location = location
+	}
+	return tools
 }
 
 func (in Input) MarshalJSON() ([]byte, error) {
+	in.TurnTools = toolsAt(in.TurnTools, in.Location)
+	in.Context.RecentTools = toolsAt(in.Context.RecentTools, in.Location)
+	in.Context.MatchingTools = toolsAt(in.Context.MatchingTools, in.Location)
 	if in.CallsOnly {
 		return json.Marshal(struct {
 			UserPrompt *Prompt `json:"userPrompt"`
@@ -127,7 +148,7 @@ func (in Input) MarshalJSON() ([]byte, error) {
 			TurnTools  []Tool  `json:"turnTools"`
 		}{in.UserPrompt, in.Answer, in.TurnTools})
 	}
-	in.AnswerTime, in.LastEventTime = localTimestamp(in.AnswerTime), localTimestamp(in.LastEventTime)
+	in.AnswerTime, in.LastEventTime = localTimestamp(in.AnswerTime, in.Location), localTimestamp(in.LastEventTime, in.Location)
 	type alias Input
 	if in.NoContext {
 		return json.Marshal(struct {

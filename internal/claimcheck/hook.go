@@ -879,6 +879,9 @@ func (h Hook) buildAt(ctx context.Context, path string, offset int64, options Op
 	}()
 	select {
 	case got := <-done:
+		if got.input != nil {
+			got.input.Location = h.now().Location()
+		}
 		return got.input, got.err
 	case <-ctx.Done():
 		return nil, fmt.Errorf("build claim-check input: %w", ctx.Err())

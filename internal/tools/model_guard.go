@@ -77,7 +77,7 @@ func (t *ModelGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput
 	if reason != "" {
 		return t.reject(reason, nil), nil
 	}
-	var reasons []string
+	var reasons, hints []string
 	for _, c := range candidates {
 		if c.clientOption != "" {
 			if !t.modelsOnly {
@@ -92,13 +92,20 @@ func (t *ModelGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput
 		if c.dynamic {
 			reasons = append(reasons, "модель задана переменной, назови её литералом")
 		} else if !isApproved(c.value, approved) {
+			granted, hint := t.modelGranted(input, c.value)
+			if granted {
+				continue
+			}
 			reasons = append(reasons, fmt.Sprintf("модель %q не одобрена", c.value))
+			if hint != "" {
+				hints = append(hints, hint)
+			}
 		}
 	}
 	if len(reasons) == 0 {
 		return &core.ValidationResult{IsValid: true}, nil
 	}
-	return t.reject(strings.Join(reasons, "; "), approved), nil
+	return t.reject(strings.Join(reasons, "; "), approved, hints...), nil
 }
 
 func (t *ModelGuardTool) validateShellPrefix(input *core.ToolInput) *core.ValidationResult {
@@ -3245,7 +3252,7 @@ func withoutModelVariant(model string) string {
 	return model
 }
 
-func (t *ModelGuardTool) reject(reason string, approved []models.Model) *core.ValidationResult {
+func (t *ModelGuardTool) reject(reason string, approved []models.Model, hints ...string) *core.ValidationResult {
 	var list []string
 	for _, m := range approved {
 		list = append(list, fmt.Sprintf("%s (%s)", m.Name, m.ID))
@@ -3255,5 +3262,5 @@ func (t *ModelGuardTool) reject(reason string, approved []models.Model) *core.Va
 		message += "; одобрены: " + strings.Join(list, ", ")
 	}
 	v := core.NewViolation("model_guard", message, "", core.LevelCritical, 0, 0)
-	return core.NewValidationResult(false, []core.Violation{v}, []string{modelGuardHint})
+	return core.NewValidationResult(false, []core.Violation{v}, append([]string{modelGuardHint}, hints...))
 }

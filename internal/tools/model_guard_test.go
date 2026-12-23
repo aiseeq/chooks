@@ -204,7 +204,12 @@ func TestModelGuard(t *testing.T) {
 			}
 			// Подсказка — отдельной строкой, не повтором причины; текст —
 			// литералом: он называет место правила в ~/.claude/CLAUDE.md
-			if tc.reject && (!slices.Equal(got.Suggestions, []string{wantModelGuardHint}) || strings.Contains(got.Violations[0].Message, wantModelGuardHint)) {
+			// У Agent за ней — путь к допуску по слову пользователя (grantHint)
+			hints := got.Suggestions
+			if tc.reject && tc.tool == "Agent" && len(hints) == 2 && strings.Contains(hints[1], "tk model") {
+				hints = hints[:1]
+			}
+			if tc.reject && (!slices.Equal(hints, []string{wantModelGuardHint}) || strings.Contains(got.Violations[0].Message, wantModelGuardHint)) {
 				t.Errorf("подсказка: %q %q", got.Violations[0].Message, got.Suggestions)
 			}
 		})

@@ -38,6 +38,9 @@ wide_search_hint, master_cap и understand_check, остальные выклю�
     model у Agent; --model, --fallback-model, --settings, --agents и
     переменные вроде ANTHROPIC_MODEL у claude; --model, -m и -c у codex;
     --model и -m у opencode.
+    Agent с моделью вне списка проходит, если пользователь назвал её для
+    задачи: строка «Тикет: ПРОЕКТ/SLUG» в prompt и допуск в открытом тикете
+    (tk model). Пропуск пишется в лог.
   jira_style (Bash) — curl с комментарием в Jira, текст которого написан мимо
     скилла write-as-user: длинное тире, markdown, типографские кавычки, оборот
     «X, а не Y», приветствие, число прописью.

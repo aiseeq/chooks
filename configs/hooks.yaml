@@ -74,7 +74,8 @@ tools:
   git_guard:
     enabled: true
 
-  # Блокирует явный выбор модели, отсутствующей в ~/.config/models/approved
+  # Блокирует явный выбор модели, отсутствующей в ~/.config/models/approved.
+  # Agent с такой моделью проходит, если пользователь назвал её для тикета (tk model)
   model_guard:
     enabled: false
     # Проверять модель у claude, запущенного агентом; по умолчанию включено

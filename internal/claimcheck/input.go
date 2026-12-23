@@ -57,7 +57,9 @@ type Tool struct {
 	IsError      *bool  `json:"is_error,omitempty"`
 	Skipped      int    `json:"skipped,omitempty"`
 	callsOnly    bool
-	relevant     bool
+	// notice — уведомление или письмо хода, а не вызов
+	notice   bool
+	relevant bool
 	// fullInput and fullOutput are the masked, uncropped texts: every refit crops
 	// from them, so the crop marker counts the real length.
 	fullInput      string
@@ -194,6 +196,7 @@ const (
 	callsOnlyInputCharLimit    = 1000
 	toolOutputCharLimit        = 1600
 	lastTurnToolsKept          = 5
+	lastTurnNoticesKept        = 5
 	skippedToolName            = "[пропущено]"
 	contextOutputCharLimit     = 4000
 	contextRecentOutputLimit   = 300
@@ -803,8 +806,10 @@ func messageText(blocks []block) string {
 
 func isSend(name string) bool { return name == "SendMessage" || name == "SendToProject" }
 
-// The prompt is the latest human or peer user message; a peer attachment can
-// start a response only after a turn ends. Notifications never replace it.
+// The prompt is the latest human or peer user message. A peer attachment is a
+// letter delivered during a turn: it replaces the prompt of a turn no human
+// wrote in, and that turn keeps the calls made before the letter.
+// Notifications never replace the prompt.
 // Consecutive queued human messages in one turn share the first one's tools.
 // Compaction limits tools but does not replace the prompt. Answer and Send
 // retry boundaries use the original per-turn rule independently.
@@ -848,8 +853,12 @@ func (s *turnStartState) consider(r *row, index int) error {
 	if err != nil {
 		return fmt.Errorf("classify transcript line %d as turn start: %w", r.Line, err)
 	}
-	if begins || s.isPeerDelivery(r) {
+	switch {
+	case begins:
 		s.recordPrompt(r, index)
+	case s.isPeerDelivery(r):
+		s.prompt = index
+		s.start = max(s.start, s.lastEnd)
 	}
 	return nil
 }
@@ -1039,7 +1048,7 @@ func appendNotificationOutputTool(out *Input, r *row, words []string, matcher *w
 	if !ok {
 		return nil
 	}
-	notice.relevant = true
+	notice.notice, notice.relevant = true, true
 	notice.evidenceScore = answerWordOccurrences(notice, words)
 	notice.evidenceScored = true
 	out.TurnTools = append(out.TurnTools, notice)
@@ -1954,8 +1963,9 @@ func nestedInt(raw json.RawMessage, key string) (int, bool, error) {
 }
 
 // boundToolsContext keeps turnTools within budget characters of JSON. The last calls
-// before the answer always stay, sharing half the budget. Matching calls then
-// spend the remainder in order of how many not-yet-visible answer words they add.
+// before the answer always stay, sharing half the budget; the last notifications
+// and letters share a quarter. Everything else that matches then spends the
+// remainder in order of how many not-yet-visible answer words it adds.
 // In calls-only mode no call with answer words is dropped while another call
 // keeps more input than its minimum window.
 type toolBoundState struct {
@@ -2076,8 +2086,19 @@ func boundToolsContext(ctx context.Context, tools []Tool, answer string, budget 
 	}
 	selected := make([]bool, len(bounded))
 	reserve := budget / 2
-	last := max(len(bounded)-lastTurnToolsKept, 0)
-	if err := keepLastTools(bounded, selected, last, reserve); err != nil {
+	// appendTurn puts notifications and letters after all calls
+	calls := len(bounded)
+	for calls > 0 && bounded[calls-1].notice {
+		calls--
+	}
+	last := max(calls-lastTurnToolsKept, 0)
+	if err := keepLastTools(bounded[:calls], selected, last, reserve); err != nil {
+		return nil, err
+	}
+	// Итог суб-агента или фоновой задачи бывает единственной опорой ответа, а
+	// без своей доли его вытесняют вызовы со словами ответа
+	notices := bounded[calls:]
+	if err := keepLastTools(notices, selected[calls:], max(len(notices)-lastTurnNoticesKept, 0), budget/4); err != nil {
 		return nil, err
 	}
 	currentSize, err := toolsJSONSize(toolsWithSkipped(bounded, selected))

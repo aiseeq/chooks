@@ -139,6 +139,8 @@ var sharedEntries = []string{
 	// statusline всех сессий: снимок лимитов (atomicfile.Write — временный
 	// .limits.json.tmp-*), блокировка снимка, журнал шагов недели
 	"limits.json", ".limits.json.tmp-*", ".limits.lock", "limits-history.jsonl",
+	// и класс прогноза пула для цвета полосы
+	"pool-pace.json", ".pool-pace.json.tmp-*",
 	// statusline: ротация учёток (accounts): хранилище (atomicfile.WriteSync),
 	// его блокировка, журнал переключений, отметка запуска ротации
 	"accounts.json", ".accounts.json.tmp-*", ".accounts.lock", "account-switches.jsonl", ".rotate-spawn",

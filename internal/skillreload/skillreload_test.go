@@ -36,7 +36,7 @@ func newFixture(t *testing.T) *fixture {
 		skillDir:   filepath.Join(root, "skills", "demo"),
 		memory:     filepath.Join(root, "proj", "CLAUDE.md"),
 		transcript: filepath.Join(root, "projects", "p", "sess-1.jsonl"),
-		checker:    Checker{Context: context.Background(), StateDir: filepath.Join(root, "state")},
+		checker:    Checker{Context: context.Background(), StateDir: filepath.Join(root, "state"), FullSections: []string{"demo"}},
 	}
 	for _, dir := range []string{f.skillDir, filepath.Dir(f.memory), filepath.Dir(f.transcript)} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -208,7 +208,7 @@ func TestSkillDiffOncePerEditFromDeliveredText(t *testing.T) {
 	if n.Name != "demo" || n.Kind != kindSkill {
 		t.Errorf("выдача не о скилле demo: %+v", n)
 	}
-	if !strings.Contains(FormatIn([]Notice{n}, time.Local), "перечитывать не нужно") {
+	if !strings.Contains(FormatIn([]Notice{n}, time.Local), "Правка уже действует") {
 		t.Errorf("текст выдачи с diff просит перечитать: %s", FormatIn([]Notice{n}, time.Local))
 	}
 
@@ -351,7 +351,7 @@ func TestLargeEditGivesChangedSectionsInFull(t *testing.T) {
 		t.Errorf("удалённые разделы %v, ждали [Лишнее]", n.Dropped)
 	}
 	out := FormatIn(got, time.Local)
-	for _, want := range []string{"разделы целиком", "Раздел «Шаги»:\n````markdown\n# Шаги\n" + long + "\n````", "Раздел «Лишнее» удалён.", "перечитывать не нужно"} {
+	for _, want := range []string{"Правка уже действует", "Раздел «Шаги»:\n````markdown\n# Шаги\n" + long + "\n````", "Раздел «Лишнее» удалён."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("в выдаче нет %q:\n%s", want, out)
 		}
@@ -383,10 +383,72 @@ func TestHugeEditFallsBackToReload(t *testing.T) {
 		t.Errorf("изменённые разделы %v, ждали [Шаги]", got[0].Sections)
 	}
 	text := FormatIn(got, time.Local)
-	for _, want := range []string{"правка большая", "«Шаги»", "Вызови Skill demo заново"} {
+	for _, want := range []string{"изменены разделы «Шаги»", "вызови его заново"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("в выдаче нет %q: %s", want, text)
 		}
+	}
+}
+
+// Правка на 5 КБ: обычному скиллу — строка с названиями разделов и больше
+// ничего, исключениям и файлу инструкций — разделы целиком
+func TestMiddleEditSectionsOnlyForExceptions(t *testing.T) {
+	long := strings.TrimSpace(strings.Repeat("длинное правило ", 170))
+	cases := map[string]struct {
+		name, tail string
+		configured []string
+		full       bool
+	}{
+		"обычный скилл":            {name: "demo"},
+		"другой скилл в настройке": {name: "demo", configured: []string{"other"}},
+		"скилл из настройки":       {name: "demo", configured: []string{"demo"}, full: true},
+		"скилл каталога проекта":   {name: "apps/web:demo", configured: []string{"demo"}, full: true},
+		"условие согласия":         {name: "demo", tail: "\nПосле «да» пользователя.", full: true},
+		"согласие с заглавной":     {name: "demo", tail: "\n«Да» пользователя.", full: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := fullSectionsSkill(c.name, "", long+c.tail, c.configured); got != c.full {
+				t.Errorf("fullSectionsSkill = %v, ждали %v", got, c.full)
+			}
+			if c.name != "demo" {
+				return
+			}
+			f := newFixture(t)
+			f.checker.FullSections = c.configured
+			base := time.Now().Add(-time.Hour)
+			f.writeSkill("# Шаги\nкоротко."+c.tail, base)
+			f.load("# Шаги\nкоротко."+c.tail, base.Add(time.Minute))
+			f.check(Event{})
+			f.writeSkill("# Шаги\n"+long+c.tail, base.Add(5*time.Minute))
+			got := f.check(Event{})
+			if len(got) != 1 || (len(got[0].Full) == 1) != c.full {
+				t.Fatalf("разделы целиком: ждали %v, получили %+v", c.full, got)
+			}
+			text := FormatIn(got, time.Local)
+			if strings.Contains(text, long) != c.full || strings.Contains(text, "иначе ничего не делай") == c.full {
+				t.Errorf("текст выдачи: %s", text)
+			}
+			if again := f.check(Event{}); len(again) != 0 {
+				t.Errorf("правка пришла второй раз: %+v", again)
+			}
+		})
+	}
+}
+
+// Файлу инструкций предел прежний: его правка нужна агенту без вызова
+func TestMiddleMemoryEditGivesSections(t *testing.T) {
+	long := strings.TrimSpace(strings.Repeat("длинное правило ", 170))
+	f := newFixture(t)
+	f.checker.FullSections = nil
+	base := time.Now().Add(-time.Hour)
+	w := &watched{Kind: kindMemory, Path: f.memory}
+	if limit := sectionsLimitFor(w, "", long, nil); limit != sectionsLimit {
+		t.Errorf("предел %d, ждали %d", limit, sectionsLimit)
+	}
+	text := FormatIn([]Notice{{Kind: kindMemory, Path: f.memory, LoadedAt: base, ChangedAt: base.Add(time.Minute), Sections: []string{"А", "Б"}}}, time.Local)
+	if !strings.Contains(text, "изменены разделы «А», «Б». Перечитай их (Read "+f.memory+")") {
+		t.Errorf("правка сверх предела: %s", text)
 	}
 }
 
@@ -537,7 +599,7 @@ func TestMemoryFirstEditLeftToClaudeCode(t *testing.T) {
 	// После своей заметки Claude Code файл не отслеживает: правку несёт хук
 	f.writeFile(f.memory, "Раздел\n- правило 3\n", base.Add(10*time.Minute))
 	n := wantDiff(t, f.check(Event{}), []string{"-- правило 2", "+- правило 3", "@@ -2 +2 @@ Раздел"}, []string{"правило 1"})
-	if n.Kind != kindMemory || !strings.Contains(FormatIn([]Notice{n}, time.Local), "Файл инструкций "+f.memory) {
+	if n.Kind != kindMemory || !strings.Contains(FormatIn([]Notice{n}, time.Local), "Инструкции "+f.memory) {
 		t.Errorf("выдача не о файле инструкций: %s", FormatIn([]Notice{n}, time.Local))
 	}
 }
@@ -830,7 +892,7 @@ func TestLostBaseAsksToReload(t *testing.T) {
 	}
 	f.writeSkill("Два.", base.Add(2*time.Minute))
 	got := f.check(Event{})
-	if len(got) != 1 || !got[0].Lost || !strings.Contains(FormatIn(got, time.Local), "Вызови Skill demo заново") {
+	if len(got) != 1 || !got[0].Lost || !strings.Contains(FormatIn(got, time.Local), "вызови его заново") {
 		t.Fatalf("текст в контексте потерян: ждали просьбу вызвать заново, получили %+v", got)
 	}
 }

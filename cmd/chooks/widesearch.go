@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"time"
 
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
+	"github.com/aiseeq/chooks/internal/nighthint"
 	"github.com/aiseeq/chooks/internal/tools"
 )
 
@@ -38,6 +41,29 @@ func wideSearchContext(ctx context.Context, input *core.ToolInput, config *core.
 	walk, err := tools.WideSearch(toolInput.Command, input.CWD, home)
 	if err != nil || walk == "" {
 		return "", err
+	}
+	// Подсказка нужна один раз за сессию, суб-агенту — один раз за его работу.
+	// Отметить негде — показываем: повтор дешевле потери
+	req, ok := hookctx.Request(ctx)
+	if !ok || input.SessionID == "" {
+		return walk + ": " + tools.WideSearchHintText, nil
+	}
+	state, err := req.StateDir()
+	if err != nil {
+		logger.Warn("wide search hint state unavailable", "session", input.SessionID, "agent_id", input.AgentID, "error", err)
+		return walk + ": " + tools.WideSearchHintText, nil
+	}
+	store := nighthint.Store{Dir: filepath.Join(state, "wide-search-hint"), Context: ctx}
+	first, err := store.MarkWideSearch(input.SessionID, input.AgentID)
+	if err != nil {
+		logger.Warn("wide search hint state failed", "session", input.SessionID, "agent_id", input.AgentID, "error", err)
+		return walk + ": " + tools.WideSearchHintText, nil
+	}
+	if !first {
+		return "", nil
+	}
+	if err := store.Sweep(time.Now()); err != nil {
+		logger.Warn("wide search hint stale records not swept", "error", err)
 	}
 	logger.Info("wide search hint", "session", input.SessionID, "walk", walk)
 	return walk + ": " + tools.WideSearchHintText, nil

@@ -52,6 +52,9 @@ type Checker struct {
 	// Location — пояс времени в тексте выдачи: у хука — пояс запроса
 	// (hookctx.Context.Location); nil — time.Local
 	Location *time.Location
+	// FullSections — скиллы, чья большая правка приходит разделами до
+	// sectionsLimit, а не до shortSectionsLimit
+	FullSections []string
 	// Substage сообщает текущую подстадию для журнала таймаутов хука.
 	Substage func(string)
 	// Ready отдаёт готовый итог до записи состояния: запись на btrfs стоит до
@@ -129,7 +132,7 @@ func (c Checker) Check(event Event) (Result, error) {
 		store = newDirStore(c.StateDir)
 	}
 	view := func(kind, path string) (fileView, error) { return diskViewAt(kind, pathFor(c.Abs, path), path) }
-	t := tracker{state: state, store: store, view: view, resolvePath: c.Abs, loc: c.Location}
+	t := tracker{state: state, store: store, view: view, resolvePath: c.Abs, loc: c.Location, fullSections: c.FullSections}
 	for _, ev := range scan.Events {
 		if ev.Kind == evSkillLoad || ev.Kind == evMemoryLoad {
 			result.NewLoads++
@@ -293,55 +296,44 @@ const noticeSeparator = "\n\n"
 
 func (n *Notice) format(loc *time.Location) string {
 	var subject, reload string
-	// Файл изменён не позже, чем текст попал в контекст: Claude Code отдал
-	// старую копию (субагенту — CLAUDE.md из кеша родителя), «после того»
-	// было бы неправдой
-	stale := !n.ChangedAt.After(n.LoadedAt)
 	if n.Kind == kindSkill {
-		subject = fmt.Sprintf("Скилл %s изменён после того, как попал тебе в контекст (текст в контексте от %s, файл изменён %s)",
-			n.Name, timeIn(n.LoadedAt, loc), timeIn(n.ChangedAt, loc))
-		if stale {
-			subject = fmt.Sprintf("Текст скилла %s у тебя в контексте старше файла: Claude Code передал старую копию (текст попал в контекст %s, файл изменён %s)",
-				n.Name, timeIn(n.LoadedAt, loc), timeIn(n.ChangedAt, loc))
-		}
-		reload = fmt.Sprintf("Вызови Skill %s заново, прежде чем работать по нему.", n.Name)
+		subject = fmt.Sprintf("Скилл %s обновлён (%s)", n.Name, timeIn(n.ChangedAt, loc))
+		reload = "Нужен тебе в этой работе — вызови его заново, иначе ничего не делай."
 	} else {
-		subject = fmt.Sprintf("Файл инструкций %s изменён на диске после того, как попал тебе в контекст (текст в контексте от %s, файл изменён %s)",
-			n.Path, timeIn(n.LoadedAt, loc), timeIn(n.ChangedAt, loc))
-		if stale {
-			subject = fmt.Sprintf("Текст файла инструкций %s у тебя в контексте старше файла: Claude Code передал старую копию (текст попал в контекст %s, файл изменён %s)",
-				n.Path, timeIn(n.LoadedAt, loc), timeIn(n.ChangedAt, loc))
-		}
-		reload = fmt.Sprintf("Перечитай его (Read %s), прежде чем работать дальше.", n.Path)
+		subject = fmt.Sprintf("Инструкции %s обновлены (%s)", n.Path, timeIn(n.ChangedAt, loc))
+		reload = fmt.Sprintf("Перечитай их (Read %s), прежде чем работать дальше.", n.Path)
+	}
+	// Файл изменён не позже, чем текст попал в контекст: Claude Code отдал
+	// старую копию (субагенту — CLAUDE.md из кеша родителя). Без этих слов
+	// агент сочтёт, что загрузил уже новый текст
+	if !n.ChangedAt.After(n.LoadedAt) {
+		subject += ", но Claude Code дал тебе старую копию"
 	}
 	switch {
 	case n.Overflow:
-		sections := "разделы не определены"
-		if len(n.Sections) > 0 {
-			sections = "изменены разделы: «" + strings.Join(n.Sections, "», «") + "»"
-		}
-		return fmt.Sprintf("%s: правка (diff %.1f КБ) не поместилась в эту выдачу, %s. %s Иначе она придёт целиком следующей выдачей.",
-			subject, float64(n.DiffBytes)/1024, sections, reload)
+		return fmt.Sprintf("%s: правка %.1f КБ не поместилась в эту выдачу (разделы: %s). %s Целиком придёт следующей выдачей.", subject, float64(n.DiffBytes)/1024, sectionNames(n.Sections), reload)
 	case n.Lost:
-		return subject + ": текст, бывший у тебя в контексте, не сохранился, правку не посчитать. " + reload
+		return subject + ": прежний текст не сохранился, правку не посчитать. " + reload
 	case n.Diff == "" && len(n.Full)+len(n.Dropped) > 0:
 		return n.formatSections(subject)
 	case n.Diff == "":
-		sections := "разделы не определены"
-		if len(n.Sections) > 0 {
-			sections = "изменены разделы: «" + strings.Join(n.Sections, "», «") + "»"
-		}
-		return fmt.Sprintf("%s: правка большая (diff %.1f КБ), %s. %s", subject, float64(n.DiffBytes)/1024, sections, reload)
+		return fmt.Sprintf("%s: изменены разделы %s. %s", subject, sectionNames(n.Sections), reload)
 	}
-	return subject + ". Ниже правка от текста у тебя в контексте; действует сразу, перечитывать не нужно.\n```diff\n" + n.Diff + "```"
+	return subject + ", у тебя прежний текст. Правка уже действует:\n```diff\n" + n.Diff + "```"
+}
+
+func sectionNames(names []string) string {
+	if len(names) == 0 {
+		return "не определены"
+	}
+	return "«" + strings.Join(names, "», «") + "»"
 }
 
 // formatSections — большая правка разделами целиком: каждый изменённый
 // раздел в том виде, в каком он сейчас на диске, удалённый — строкой
 func (n *Notice) formatSections(subject string) string {
 	var out strings.Builder
-	fmt.Fprintf(&out, "%s. Правка большая (diff %.1f КБ), поэтому ниже изменённые разделы целиком, как они сейчас на диске; они заменяют прежний текст этих разделов у тебя в контексте, остальное не менялось, перечитывать не нужно.",
-		subject, float64(n.DiffBytes)/1024)
+	fmt.Fprintf(&out, "%s, у тебя прежний текст. Правка уже действует, изменённые разделы целиком:", subject)
 	for _, s := range n.Full {
 		f := fence(s.Text)
 		fmt.Fprintf(&out, "\n\nРаздел «%s»:\n%smarkdown\n%s\n%s", s.Title, f, s.Text, f)

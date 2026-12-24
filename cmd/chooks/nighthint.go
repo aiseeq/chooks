@@ -28,6 +28,7 @@ const nightHintTool = "night_hint"
 type nightHintEvent struct {
 	HookEventName        string `json:"hook_event_name"`
 	SessionID            string `json:"session_id"`
+	AgentID              string `json:"agent_id"`
 	ToolName             string `json:"tool_name"`
 	StopHookActive       bool   `json:"stop_hook_active"`
 	LastAssistantMessage string `json:"last_assistant_message"`
@@ -183,7 +184,7 @@ func runNightHint(ctx context.Context, data []byte, config *core.Config, logger 
 	}
 	var input nightHintEvent
 	if err := json.Unmarshal(data, &input); err != nil {
-		logger.Warn("night hint input unreadable", "hook", hookNightHint, "error", err)
+		logger.Warn("night hint input unreadable", "hook", hookNightHint, "agent_id", "", "error", err)
 		return
 	}
 	// Неинтерактивную сессию (судья, партия claude -p) человек не ждёт:
@@ -198,7 +199,7 @@ func runNightHint(ctx context.Context, data []byte, config *core.Config, logger 
 		logger.Warn("session mode unknown, assuming interactive", "hook", hookNightHint, "error", err)
 	}
 	if printMode {
-		logger.Debug("night hint skipped", "event", input.HookEventName, "session", input.SessionID, "reason", "неинтерактивная сессия claude -p")
+		logger.Debug("night hint skipped", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "reason", "неинтерактивная сессия claude -p")
 		return
 	}
 
@@ -211,46 +212,46 @@ func runNightHint(ctx context.Context, data []byte, config *core.Config, logger 
 		Source:         input.Source,
 	})
 	if err != nil {
-		logger.Warn("night hint failed", "event", input.HookEventName, "session", input.SessionID, "error", err)
+		logger.Warn("night hint failed", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "error", err)
 		return
 	}
 	if result.Damaged != nil {
-		logger.Warn("night hint record replaced", "event", input.HookEventName, "session", input.SessionID, "error", result.Damaged)
+		logger.Warn("night hint record replaced", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "error", result.Damaged)
 	}
 	if result.SkillErr != nil {
 		// Выключенный признак — выбор конфига, сбой чтения записи — нет
 		if errors.Is(result.SkillErr, nighthint.ErrSkillUnknown) {
-			logger.Debug("night hint once per night: skill call unknown", "event", input.HookEventName, "session", input.SessionID, "reason", result.SkillErr)
+			logger.Debug("night hint once per night: skill call unknown", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "reason", result.SkillErr)
 		} else {
-			logger.Warn("night hint once per night: skill call unknown", "event", input.HookEventName, "session", input.SessionID, "error", result.SkillErr)
+			logger.Warn("night hint once per night: skill call unknown", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "error", result.SkillErr)
 		}
 	}
 	if result.LockErr != nil {
-		logger.Warn("night hint skipped: screen lock state unknown", "event", input.HookEventName, "session", input.SessionID, "reason", result.Skip, "error", result.LockErr)
+		logger.Warn("night hint skipped: screen lock state unknown", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "reason", result.Skip, "error", result.LockErr)
 		return
 	}
 	if result.LidErr != nil {
-		logger.Warn("night hint skipped: lid state unknown", "event", input.HookEventName, "session", input.SessionID, "reason", result.Skip, "error", result.LidErr)
+		logger.Warn("night hint skipped: lid state unknown", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "reason", result.Skip, "error", result.LidErr)
 		return
 	}
 	if result.Context == "" {
 		if result.PresenceSkipInfo {
-			logger.Info("night hint skipped", "event", input.HookEventName, "session", input.SessionID, "reason", result.Skip)
+			logger.Info("night hint skipped", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "reason", result.Skip)
 			return
 		}
-		logger.Debug("night hint skipped", "event", input.HookEventName, "session", input.SessionID, "reason", result.Skip)
+		logger.Debug("night hint skipped", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "reason", result.Skip)
 		return
 	}
 
-	logger.Info("night hint given", "event", input.HookEventName, "session", input.SessionID, "tool", input.ToolName)
+	logger.Info("night hint given", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "tool", input.ToolName)
 	var output hookContextOutput
 	output.HookSpecificOutput.HookEventName = input.HookEventName
 	output.HookSpecificOutput.AdditionalContext = result.Context
 	if err := json.NewEncoder(out).Encode(output); err != nil {
-		logger.Warn("night hint not printed", "error", err)
+		logger.Warn("night hint not printed", "agent_id", input.AgentID, "error", err)
 	}
 	if err := deps.Store.Sweep(deps.Now()); err != nil {
-		logger.Warn("night hint stale records not swept", "error", err)
+		logger.Warn("night hint stale records not swept", "agent_id", input.AgentID, "error", err)
 	}
 }
 

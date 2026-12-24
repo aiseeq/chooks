@@ -11,6 +11,7 @@ limits: {gate: 2m}
 lock: {scope: worktree}
 gate:
   - task: smoke
+  - task: mod-test
   # glint падает кодом выхода на находках high и выше (fail_on по умолчанию).
   - task: glint
 
@@ -124,6 +125,9 @@ tasks:
     run:
       - go build ./...
       - go test -json -timeout 0 ./...
+  mod-test:
+    desc: тесты мода answer-draft (пометка ответа на экране) в node, без Claude Code
+    run: [node --test mods/answer-draft/hooks/register.test.mjs]
 
 # go fix -diff ./... после go vet: модернизаторы тулчейна не оставляют правок.
 go_fix:

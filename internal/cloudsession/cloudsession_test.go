@@ -77,7 +77,7 @@ func newWorld(t *testing.T) *world {
 	}
 	write(t, filepath.Join(root, "task.md"), "Run the tests.\n")
 	w.Launcher = Launcher{HTTP: server.Client(), APIBase: server.URL, CloneBase: filepath.Join(root, "public"),
-		Dir: filepath.Join(root, "start"), Copies: filepath.Join(root, "copies"), Private: filepath.Join(root, "work"), GoVersion: "1.26.12",
+		Dir: filepath.Join(root, "start"), Copy: filepath.Join(root, "copies", "repo"), Private: filepath.Join(root, "work"), GoVersion: "1.26.12",
 		Git: func(ctx context.Context, dir string, _ bool, args ...string) (string, error) {
 			output, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
 			return string(output), err
@@ -209,10 +209,34 @@ func TestStartRefuses(t *testing.T) {
 // Копия каждый раз новая: след прошлого запуска в облако не уходит
 func TestStartRenewsCopy(t *testing.T) {
 	w := newWorld(t)
-	left := filepath.Join(w.Copies, "graft")
-	write(t, filepath.Join(left, "left.txt"), "x")
+	if _, err := w.start(Request{}); err != nil {
+		t.Fatal(err)
+	}
+	w.files = ""
+	write(t, filepath.Join(w.Copy, "left.txt"), "x")
 	if _, err := w.start(Request{}); err != nil || w.files != ".git a.txt " {
 		t.Errorf("%v, файлы %q", err, w.files)
+	}
+}
+
+// Папка с чужими файлами или другим репозиторием остаётся целой
+func TestStartKeepsForeignFolder(t *testing.T) {
+	for name, repository := range map[string]bool{"файлы": false, "другой репозиторий": true} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			file := filepath.Join(w.Copy, "own.txt")
+			write(t, file, "x")
+			if repository {
+				git(t, w.Copy, "init", "-q")
+				git(t, w.Copy, "remote", "add", "origin", "https://example.com/other.git")
+			}
+			if _, err := w.start(Request{}); err == nil || !strings.Contains(err.Error(), "стирать её нельзя") || w.args != nil {
+				t.Errorf("ошибка %v, клиент %q", err, w.args)
+			}
+			if _, err := os.Stat(file); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }
 
@@ -242,7 +266,7 @@ func TestStartWithoutSessionID(t *testing.T) {
 		t.Errorf("ошибка %v", err)
 	}
 	w.Claude = func(context.Context, string, []string) (string, error) { return "Trust this folder?", ErrUntrusted }
-	if _, err := w.start(Request{}); !errors.Is(err, ErrUntrusted) || !strings.Contains(err.Error(), filepath.Join(w.Copies, "graft")) || strings.Contains(err.Error(), "могла создаться") {
+	if _, err := w.start(Request{}); !errors.Is(err, ErrUntrusted) || !strings.Contains(err.Error(), w.Copy) || strings.Contains(err.Error(), "могла создаться") {
 		t.Errorf("недоверенная папка: %v", err)
 	}
 	failed := errors.New("exit status 1")

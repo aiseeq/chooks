@@ -33,7 +33,7 @@ const (
 // newCloudCmd создаёт команду запуска облачной сессии
 func newCloudCmd() *cobra.Command {
 	var request cloudsession.Request
-	var copies string
+	var copyDir string
 	cmd := &cobra.Command{
 		Use:   "cloud <репозиторий> --task-file <файл>",
 		Short: "Отдать задание облачной сессии Claude на публичном репозитории",
@@ -49,9 +49,9 @@ func newCloudCmd() *cobra.Command {
 --prepare добавляет подготовку машины: свежий git, Go той же версии, что здесь,
 lex, time и обычный пользователь вместо root. Без неё часть тестов упадёт.
 
-Копия лежит в ~/.cache/chooks/cloud/<репозиторий>. При первом запуске Claude Code
-спросит о доверии к этой папке, и команда остановится: ответить должен
-пользователь, один раз на репозиторий.
+Копия лежит в ~/.cache/chooks/cloud/repo, одной папке на все репозитории. При
+первом запуске Claude Code спросит о доверии к ней, и команда остановится:
+ответить должен пользователь, один раз.
 
 Итог прочти инструментом list_events по номеру сессии (ToolSearch:
 select:mcp__claude-code-remote__list_events); он виден и на claude.ai/code.
@@ -69,16 +69,16 @@ select:mcp__claude-code-remote__list_events); он виден и на claude.ai/
 				return err
 			}
 			request.Repository = args[0]
-			if copies == "" {
+			if copyDir == "" {
 				cache, err := os.UserCacheDir()
 				if err != nil {
 					return err
 				}
-				copies = filepath.Join(cache, "chooks", "cloud")
+				copyDir = filepath.Join(cache, "chooks", "cloud", "repo")
 			}
 			launcher := cloudsession.Launcher{
 				HTTP: http.DefaultClient, APIBase: "https://api.github.com", CloneBase: "https://github.com",
-				Dir: call.Cwd, Copies: copies, Private: filepath.Join(home, "work"), Git: cloudGit, Claude: cloudClient,
+				Dir: call.Cwd, Copy: copyDir, Private: filepath.Join(home, "work"), Git: cloudGit, Claude: cloudClient,
 			}
 			if request.Prepare {
 				version, err := exec.CommandContext(cmd.Context(), "go", "env", "GOVERSION").Output()
@@ -99,7 +99,7 @@ select:mcp__claude-code-remote__list_events); он виден и на claude.ai/
 	cmd.Flags().StringVar(&request.TaskFile, "task-file", "", "файл с заданием")
 	cmd.Flags().StringVar(&request.Ref, "ref", "", "опубликованная ветка, тег или коммит (по умолчанию основная ветка)")
 	cmd.Flags().BoolVar(&request.Prepare, "prepare", false, "подготовить машину для тестов")
-	cmd.Flags().StringVar(&copies, "copies", "", "где лежат папки копий (по умолчанию ~/.cache/chooks/cloud)")
+	cmd.Flags().StringVar(&copyDir, "copy", "", "папка копии, стирается при каждом запуске (по умолчанию ~/.cache/chooks/cloud/repo)")
 	if err := cmd.MarkFlagRequired("task-file"); err != nil {
 		panic(err)
 	}

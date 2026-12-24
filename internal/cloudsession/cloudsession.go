@@ -54,7 +54,7 @@ type Launcher struct {
 	APIBase   string // адрес API GitHub
 	CloneBase string // откуда берётся копия
 	Dir       string // откуда запускают
-	Copies    string // постоянные папки копий: доверие Claude Code привязано к пути
+	Copy      string // папка копии, одна на все репозитории: доверие Claude Code привязано к пути
 	Private   string // каталог закрытых проектов: запуск из него и задание оттуда — отказ
 	GoVersion string // версия Go дома, например 1.26.12
 	// Git запускает git в каталоге dir и возвращает его вывод; public — без
@@ -101,22 +101,21 @@ func (l Launcher) Start(ctx context.Context, request Request) (Session, error) {
 	if err := l.checkPublic(ctx, request.Repository); err != nil {
 		return Session{}, err
 	}
-	unlock, err := l.lock(request.Repository)
+	unlock, err := l.lock()
 	if err != nil {
 		return Session{}, err
 	}
 	defer unlock()
-	dir := filepath.Join(l.Copies, request.Repository)
-	commit, err := l.clone(ctx, dir, request)
+	commit, err := l.clone(ctx, request)
 	if err != nil {
 		return Session{}, err
 	}
-	output, err := l.Claude(ctx, dir, clientArgs(task))
+	output, err := l.Claude(ctx, l.Copy, clientArgs(task))
 	if match := sessionURL.FindStringSubmatch(output); match != nil {
 		return Session{ID: match[1], Commit: commit}, nil
 	}
 	if errors.Is(err, ErrUntrusted) {
-		return Session{}, fmt.Errorf("%w: сессия не создана. Доверие решает пользователь, один раз на папку: пусть выполнит в терминале «cd %s && claude», выберет «Yes, I trust this folder» и выйдет; затем повтори", err, dir)
+		return Session{}, fmt.Errorf("%w: сессия не создана. Доверие решает пользователь, один раз: пусть выполнит в терминале «cd %s && claude», выберет «Yes, I trust this folder» и выйдет; затем повтори", err, l.Copy)
 	}
 	if err == nil {
 		err = errors.New("клиент завершился без номера")
@@ -262,11 +261,12 @@ func (l Launcher) checkPublic(ctx context.Context, repository string) error {
 }
 
 // lock не даёт двум запускам менять одну копию; второй ждёт первого
-func (l Launcher) lock(repository string) (func(), error) {
-	if err := os.MkdirAll(l.Copies, 0o755); err != nil {
+func (l Launcher) lock() (func(), error) {
+	parent := filepath.Dir(l.Copy)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return nil, fmt.Errorf("папка копий: %w", err)
 	}
-	file, err := os.OpenFile(filepath.Join(l.Copies, repository+".lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	file, err := os.OpenFile(l.Copy+".lock", os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("замок копии: %w", err)
 	}
@@ -276,15 +276,42 @@ func (l Launcher) lock(repository string) (func(), error) {
 	return func() { file.Close() }, nil
 }
 
+// checkOwnCopy — на месте копии пусто или прошлая копия с публичного адреса;
+// папку с чем-то другим стирать нельзя
+func (l Launcher) checkOwnCopy(ctx context.Context) error {
+	entries, err := os.ReadDir(l.Copy)
+	if errors.Is(err, os.ErrNotExist) || err == nil && len(entries) == 0 {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("папка копии: %w", err)
+	}
+	if _, err := os.Lstat(filepath.Join(l.Copy, ".git")); err != nil {
+		return fmt.Errorf("папка копии %s занята не копией репозитория, стирать её нельзя: %w", l.Copy, err)
+	}
+	origin, err := l.Git(ctx, l.Copy, true, "remote", "get-url", "origin")
+	if err != nil {
+		return fmt.Errorf("папка копии %s: %w", l.Copy, err)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(origin), l.CloneBase+"/"+owner+"/") {
+		return fmt.Errorf("папка копии %s занята другим репозиторием (%s), стирать её нельзя", l.Copy, strings.TrimSpace(origin))
+	}
+	return nil
+}
+
 // clone берёт копию заново: клиент загружает папку целиком, со всеми ветками,
 // и от прошлого запуска в ней ничего остаться не должно. Возвращает коммит, с которым
 // начнёт сессия
-func (l Launcher) clone(ctx context.Context, dir string, request Request) (string, error) {
+func (l Launcher) clone(ctx context.Context, request Request) (string, error) {
+	dir := l.Copy
 	url := l.CloneBase + "/" + owner + "/" + request.Repository + ".git"
+	if err := l.checkOwnCopy(ctx); err != nil {
+		return "", err
+	}
 	if err := os.RemoveAll(dir); err != nil {
 		return "", fmt.Errorf("прежняя копия: %w", err)
 	}
-	if _, err := l.Git(ctx, l.Copies, true, "clone", "--quiet", url, dir); err != nil {
+	if _, err := l.Git(ctx, filepath.Dir(dir), true, "clone", "--quiet", url, dir); err != nil {
 		return "", fmt.Errorf("копия %s: %w", url, err)
 	}
 	if request.Ref != "" {

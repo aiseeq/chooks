@@ -436,18 +436,30 @@ func TestMiddleEditSectionsOnlyForExceptions(t *testing.T) {
 	}
 }
 
-// Файлу инструкций предел прежний: его правка нужна агенту без вызова
+// Файлу инструкций предел прежний: правка на 5 КБ приходит разделами, а
+// сверх предела — просьбой перечитать
 func TestMiddleMemoryEditGivesSections(t *testing.T) {
-	long := strings.TrimSpace(strings.Repeat("длинное правило ", 170))
 	f := newFixture(t)
 	f.checker.FullSections = nil
 	base := time.Now().Add(-time.Hour)
-	w := &watched{Kind: kindMemory, Path: f.memory}
-	if limit := sectionsLimitFor(w, "", long, nil); limit != sectionsLimit {
-		t.Errorf("предел %d, ждали %d", limit, sectionsLimit)
+	f.writeFile(f.memory, "# А\n- правило 1\n", base)
+	f.appendTranscript(f.instructionsLine("# А\n- правило 1", base.Add(time.Minute)))
+	f.check(Event{})
+	// Первую правку показывает Claude Code, дальше файл несёт хук
+	f.writeFile(f.memory, "# А\n- правило 2\n", base.Add(5*time.Minute))
+	f.appendTranscript(f.noteLine(f.memory, "1\t# А\n2\t- правило 2", base.Add(5*time.Minute)), assistantLine(t, base.Add(5*time.Minute), "", ""))
+	f.check(Event{})
+
+	long := strings.TrimSpace(strings.Repeat("длинное правило ", 170))
+	f.writeFile(f.memory, "# А\n"+long+"\n", base.Add(10*time.Minute))
+	got := f.check(Event{})
+	if len(got) != 1 || got[0].Kind != kindMemory || len(got[0].Full) != 1 || !strings.Contains(FormatIn(got, time.Local), long) {
+		t.Fatalf("ждали раздел «А» целиком, получили %+v", got)
 	}
-	text := FormatIn([]Notice{{Kind: kindMemory, Path: f.memory, LoadedAt: base, ChangedAt: base.Add(time.Minute), Sections: []string{"А", "Б"}}}, time.Local)
-	if !strings.Contains(text, "изменены разделы «А», «Б». Перечитай их (Read "+f.memory+")") {
+
+	f.writeFile(f.memory, "# А\n"+strings.Repeat("другое правило ", 600)+"\n", base.Add(15*time.Minute))
+	got = f.check(Event{})
+	if text := FormatIn(got, time.Local); len(got) != 1 || !strings.Contains(text, "изменены разделы «А». Перечитай их (Read "+f.memory+")") {
 		t.Errorf("правка сверх предела: %s", text)
 	}
 }

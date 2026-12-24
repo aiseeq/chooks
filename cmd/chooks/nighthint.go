@@ -191,12 +191,12 @@ func runNightHint(ctx context.Context, data []byte, config *core.Config, logger 
 	// спросить в ней некого, подсказка только сбила бы задачу
 	request, ok := hookctx.Request(ctx)
 	if !ok {
-		logger.Error("hook request is missing", "hook", hookNightHint)
+		logger.Error("hook request is missing", "hook", hookNightHint, "agent_id", input.AgentID)
 		return
 	}
 	printMode, err := core.PrintModeSessionIn(request.ProcFS(), request.Getenv("CLAUDE_PID"))
 	if err != nil {
-		logger.Warn("session mode unknown, assuming interactive", "hook", hookNightHint, "error", err)
+		logger.Warn("session mode unknown, assuming interactive", "hook", hookNightHint, "agent_id", input.AgentID, "error", err)
 	}
 	if printMode {
 		logger.Debug("night hint skipped", "event", input.HookEventName, "session", input.SessionID, "agent_id", input.AgentID, "reason", "неинтерактивная сессия claude -p")
@@ -259,7 +259,7 @@ func runNightHint(ctx context.Context, data []byte, config *core.Config, logger 
 func defaultNightHint(ctx context.Context, data []byte, config *core.Config, logger core.Logger, deadline time.Time, request hookctx.Context) {
 	deps, err := nightHintDepsContext(ctx, config, deadline, request)
 	if err != nil {
-		logger.Warn("night hint state dir unavailable", "error", err)
+		logger.Warn("night hint state dir unavailable", "agent_id", "", "error", err)
 		return
 	}
 	runNightHint(ctx, data, config, logger, request.Stdout, deps)

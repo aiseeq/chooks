@@ -311,7 +311,7 @@ func (n *Notice) format(loc *time.Location) string {
 	}
 	switch {
 	case n.Overflow:
-		return fmt.Sprintf("%s: правка %.1f КБ не поместилась в эту выдачу (разделы: %s). %s Целиком придёт следующей выдачей.", subject, float64(n.DiffBytes)/1024, sectionNames(n.Sections), reload)
+		return fmt.Sprintf("%s: правка %.1f КБ не поместилась в эту выдачу (разделы: %s). %s Сама правка придёт следующей выдачей.", subject, float64(n.DiffBytes)/1024, sectionNames(n.Sections), reload)
 	case n.Lost:
 		return subject + ": прежний текст не сохранился, правку не посчитать. " + reload
 	case n.Diff == "" && len(n.Full)+len(n.Dropped) > 0:

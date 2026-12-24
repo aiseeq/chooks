@@ -150,7 +150,7 @@ type Entry struct {
 	Model   string               `json:"model,omitempty"`
 	Usage   *questioncheck.Usage `json:"usage,omitempty"`
 	// Answer — начало второго ответа после блока (second_answer): его
-	// ошибки меряют отдельно, судья его не видит (противник, сценарий 1)
+	// ошибки меряют отдельно, судья его судит, но не возвращает
 	Answer        string `json:"answer,omitempty"`
 	Note          string `json:"note,omitempty"`
 	AfterFailures int    `json:"after_failures,omitempty"`

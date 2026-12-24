@@ -15,7 +15,8 @@ const LOOK = {
   checking: { label: 'ЧЕРНОВИК === НА ПРОВЕРКЕ', color: 'yellow' },
   passed: { label: 'ПРОВЕРЕНО', color: 'green' },
   nofact: { label: 'ФАКТОВ ДЛЯ ПРОВЕРКИ НЕТ', color: 'green' },
-  returned: { label: 'НЕ ПРОВЕРЕНО, ИТОГ НИЖЕ', color: 'red' },
+  marked: { label: 'НЕ ПРОВЕРЕНО, СКАЗАНО В ОТВЕТЕ', color: 'yellow' },
+  returned: { label: 'ВОЗВРАЩЁН, ИТОГ НИЖЕ', color: 'red' },
   unchecked: { label: 'НЕ ПРОВЕРЕНО', color: 'red' },
   failed: { label: 'ПРОВЕРКА НЕ ОТВЕТИЛА', color: 'yellow' },
   aborted: { label: 'НЕ ПРОВЕРЕНО, ХОД ПРЕРВАН', color: 'yellow' },
@@ -82,31 +83,37 @@ async function put($, id, step, mark, written) {
 // Ответ, чья проверка не кончилась: { id, step, turnId, since }. Лежит в
 // состоянии, а не в переменной: перезагрузка мода посреди проверки не оставит
 // пометку «на проверке» навсегда
-async function takeOpen($) {
-  const { value } = await $.state.get({ plugin: 'answer-draft', key: 'open' })
-  if (value) await $.state.set({ plugin: 'answer-draft', key: 'open' }, null)
-  return value ?? undefined
-}
-
-async function settle($, open, goesOn) {
-  return put($, open.id, open.step, markOf(await verdictOf($, open.since), goesOn))
+//
+// Меняет его пометку на итог и возвращает { id, marks }. Ответ забывается только
+// после записи итога: сбой посередине повторит следующее событие
+async function settle($, { turnId, isAborted }) {
+  try {
+    const { value: open } = await $.state.get({ plugin: 'answer-draft', key: 'open' })
+    if (!open) return undefined
+    const mark = isAborted ? { kind: 'aborted' } : markOf(await verdictOf($, open.since), open.turnId === turnId)
+    const marks = await put($, open.id, open.step, mark)
+    await $.state.set({ plugin: 'answer-draft', key: 'open' }, null)
+    return { id: open.id, marks }
+  } catch (err) {
+    $.ui.log('mark not settled: ' + err, { to: 'debug' })
+    return undefined
+  }
 }
 
 export function register(on) {
   // Идущий запрос к модели в главном цикле. Одинаковые тексты различает он:
   // сообщение помнит, при каком запросе его нарисовали впервые, и берёт только
   // пометку своего запроса — новый «Готово.» не получит «проверено» от старого.
-  // После перезагрузки мода запрос неизвестен: берётся последняя пометка текста
+  // После перезагрузки мода запрос неизвестен: пометка берётся, только если она у
+  // текста одна, и дальше не меняется на чужую
   let step
   const firstDrawn = new Map()
 
   // Пометка ставится, как только ответ модели закончен, до запуска Stop-хуков
   on('turn.step', async function* ($, e, next) {
-    let checked
     let settled
     if (e.agentId === undefined) {
-      checked = await takeOpen($)
-      if (checked !== undefined) settled = await settle($, checked, checked.turnId === e.turnId)
+      settled = await settle($, { turnId: e.turnId })
       step = e.turnId + ':' + e.index
     }
     const result = yield* next(e)
@@ -114,27 +121,23 @@ export function register(on) {
       const id = keyOf(result.answer)
       const own = e.turnId + ':' + e.index
       await $.state.set({ plugin: 'answer-draft', key: 'open' }, { id, step: own, turnId: e.turnId, since: await $.clock.now() })
-      await put($, id, own, { kind: 'checking' }, checked?.id === id ? settled : undefined)
+      await put($, id, own, { kind: 'checking' }, settled?.id === id ? settled.marks : undefined)
     }
     return result
   })
 
   // Прерванный ход итога проверки не ждёт: пометка не остаётся «на проверке»
   on('turn.complete', async ($, e, next) => {
-    const checked = e.agentId === undefined ? await takeOpen($) : undefined
-    if (checked !== undefined) {
-      if (e.isAborted) await put($, checked.id, checked.step, { kind: 'aborted' })
-      else await settle($, checked, false)
-    }
+    if (e.agentId === undefined) await settle($, { isAborted: e.isAborted })
     return next(e)
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (step !== undefined && !firstDrawn.has(e.requestId)) firstDrawn.set(e.requestId, step)
     const { value } = await $.state.get({ plugin: 'answer-draft', key: 'mark', id: keyOf(e.props.text) })
+    if (!firstDrawn.has(e.requestId)) firstDrawn.set(e.requestId, step ?? (value?.length === 1 ? value[0].step : null))
     const drawn = await next(e)
     const own = firstDrawn.get(e.requestId)
-    const mark = own === undefined ? value?.at(-1) : value?.find((m) => m.step === own)
+    const mark = value?.find((m) => m.step === own)
     if (mark === undefined) return drawn
     const { Box, Text } = $.ui.resolve(e)
     const look = LOOK[mark.kind]

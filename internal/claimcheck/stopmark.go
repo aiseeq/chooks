@@ -14,6 +14,7 @@ import (
 const (
 	MarkPassed    = "passed"
 	MarkNoFact    = "nofact"
+	MarkMarked    = "marked"
 	MarkReturned  = "returned"
 	MarkUnchecked = "unchecked"
 	MarkFailed    = "failed"
@@ -72,6 +73,9 @@ func (e Entry) stopMark() StopMark {
 		return StopMark{Kind: MarkUnchecked, Note: strings.TrimSpace(*e.Final)}
 	case strings.TrimSpace(*e.Final) == "":
 		return StopMark{Kind: MarkNoFact}
+	case !*e.Sourced:
+		// Ответ сам говорит, что утверждение не проверено
+		return StopMark{Kind: MarkMarked}
 	}
 	return StopMark{Kind: MarkPassed}
 }

@@ -4,6 +4,7 @@ import { keyOf, markOf, register, withMark } from './register.js'
 
 function session({ verdict = { kind: 'passed' } } = {}) {
   const hooks = {}
+  const calls = []
   const state = new Map()
   // Как в Claude Code: get внутри одного события читает состояние на его начало
   let moment = new Map()
@@ -12,11 +13,18 @@ function session({ verdict = { kind: 'passed' } } = {}) {
   })
   load()
   let index = 0
+  let now = 1766587200000
+  const failSet = { left: 0 }
   const $ = {
-    state: { get: async (r) => ({ value: moment.get(r.id ?? r.key) }), set: async (r, v) => { state.set(r.id ?? r.key, v) } },
+    state: { get: async (r) => ({ value: moment.get(r.id ?? r.key) }), set: async (r, v) => { if (failSet.left-- > 0) throw new Error('set'); state.set(r.id ?? r.key, v) } },
     session: { id: async () => 's' },
-    clock: { now: async () => 1766587200000 },
-    process: { run: async () => { if (verdict instanceof Error) throw verdict; return { exitCode: 0, stdout: JSON.stringify(verdict) } } },
+    clock: { now: async () => now },
+    process: { run: async (argv) => {
+      calls.push(argv)
+      if (verdict instanceof Error) throw verdict
+      if (verdict.exitCode) return { stderr: 'нет', stdout: '{"kind":"passed"}', ...verdict }
+      return { exitCode: 0, stdout: JSON.stringify(verdict) }
+    } },
     ui: { log() {}, resolve: () => ({ Box: (p) => p.children.join('\n'), Text: (p) => p.children[0] }) },
   }
   const draw = (requestId, text) => hooks['ui.render']($, { requestId, props: { text } }, async () => text)
@@ -30,6 +38,11 @@ function session({ verdict = { kind: 'passed' } } = {}) {
     complete: (e = {}) => hooks['turn.complete']($, { isAborted: false, ...e }, async () => ({})),
     hooks,
     load,
+    calls,
+    failSet,
+    state,
+    tick: (ms) => { now += ms },
+    verdict: (v) => { verdict = v },
   }
 }
 
@@ -55,7 +68,7 @@ test('два одинаковых ответа: у каждого своя по�
 })
 
 test('сбой чтения исхода и незнакомый вид не дают «проверено»', async () => {
-  for (const verdict of [new Error('timeout'), { kind: 'toString' }, {}, null]) {
+  for (const verdict of [new Error('timeout'), { exitCode: 1 }, { kind: 'toString' }, {}]) {
     const s = session({ verdict })
     await s.step('Ответ')
     await s.complete()
@@ -68,10 +81,59 @@ test('возвращённый ответ повторён дословно: п�
   await s.step('Готово.', { turnId: 't' })
   await s.draw('a', 'Готово.')
   await s.step('Готово.', { turnId: 't' })
-  assert.match(await s.draw('a', 'Готово.'), /ИТОГ НИЖЕ/)
+  assert.match(await s.draw('a', 'Готово.'), /ВОЗВРАЩЁН, ИТОГ НИЖЕ/)
   assert.match(await s.draw('b', 'Готово.'), /ЧЕРНОВИК/)
   await s.complete()
   assert.match(await s.draw('b', 'Готово.'), /ПРОВЕРЕНО/)
+})
+
+test('исход спрашивается у своей сессии с конца ответа, один раз', async () => {
+  const s = session()
+  s.tick(5000)
+  await s.step('Ответ')
+  s.tick(9000)
+  await s.complete()
+  await s.complete()
+  assert.deepEqual(s.calls, [['chooks', 'claim-verdict', '--session', 's', '--since-ms', '1766587205000']])
+  assert.equal(s.state.get('open'), null)
+})
+
+test('после перезагрузки старый ответ не берёт пометку нового', async () => {
+  for (const [text, want] of [['Готово.', /СКАЗАНО В ОТВЕТЕ/], ['Другое', /СКАЗАНО В ОТВЕТЕ/]]) {
+    const s = session({ verdict: { kind: 'marked' } })
+    await s.step('Готово.', { turnId: 'one' })
+    await s.draw('old', 'Готово.')
+    await s.complete()
+    s.load()
+    await s.draw('old', 'Готово.')
+    s.verdict({ kind: 'passed' })
+    await s.step(text, { turnId: 'two' })
+    await s.draw('new', text)
+    await s.complete()
+    assert.match(await s.draw('old', 'Готово.'), want)
+    assert.match(await s.draw('new', text), /ПРОВЕРЕНО ===/)
+  }
+  // Возобновлённая сессия: у старого ответа пометки нет и не появится
+  const s = session()
+  await s.draw('old', 'Готово.')
+  await s.step('Готово.')
+  await s.draw('new', 'Готово.')
+  await s.complete()
+  assert.equal(await s.draw('old', 'Готово.'), 'Готово.')
+})
+
+test('сбой записи итога: пометку сменит следующее событие', async () => {
+  for (const isAborted of [false, true]) {
+    const s = session()
+    await s.step('Ответ', { turnId: 't' })
+    await s.draw('a', 'Ответ')
+    s.failSet.left = 1
+    await s.complete({ isAborted })
+    assert.match(await s.draw('a', 'Ответ'), /ЧЕРНОВИК/)
+    s.failSet.left = 0
+    await s.step('Смотрю.', { turnId: 'u', toolUses: [{}] })
+    assert.match(await s.draw('a', 'Ответ'), /=== ПРОВЕРЕНО/)
+  }
 })
 
 test('classic.Stop не оборачивается: иначе ответа нет в транскрипте до конца хуков', () => {
@@ -95,7 +157,7 @@ test('возврат называет утверждение, прерванны
   await s.step('Ответ', { turnId: 't' })
   await s.draw('a', 'Ответ')
   await s.step('Смотрю.', { turnId: 't', toolUses: [{}] })
-  assert.match(await s.draw('a', 'Ответ'), /ИТОГ НИЖЕ .*«тест прошёл»/)
+  assert.match(await s.draw('a', 'Ответ'), /ВОЗВРАЩЁН, ИТОГ НИЖЕ .*«тест прошёл»/)
   await s.step('Второй')
   await s.complete({ isAborted: true })
   assert.match(await s.draw('b', 'Второй'), /ХОД ПРЕРВАН/)

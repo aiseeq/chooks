@@ -27,7 +27,8 @@ func TestReadStopMark(t *testing.T) {
 		want    StopMark
 	}{
 		{"источник есть", verdict("тест прошёл", true, false), false, "", 0, StopMark{Kind: MarkPassed}},
-		{"помечен", verdict("тест прошёл", false, true), false, "", 0, StopMark{Kind: MarkPassed}},
+		{"помечен", verdict("тест прошёл", false, true), false, "", 0, StopMark{Kind: MarkMarked}},
+		{"второй ответ помечен", verdict("тест прошёл", false, true), true, "", 0, StopMark{Kind: MarkMarked}},
 		{"фактов нет", verdict("", true, false), false, "", 0, StopMark{Kind: MarkNoFact}},
 		{"возврат", verdict("тест прошёл", false, false), false, "", 0, StopMark{MarkReturned, "тест прошёл"}},
 		{"второй ответ проверен", verdict("тест прошёл", true, false), true, "", 0, StopMark{Kind: MarkPassed}},

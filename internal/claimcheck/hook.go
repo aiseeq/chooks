@@ -226,7 +226,8 @@ const transcriptWait = 15 * time.Second
 const outboundWait = 2 * time.Second
 
 // Stop судит ответ в конце хода. Второй ответ после блока (stop_hook_active)
-// судье не идёт: один круг на ход, факт второго ответа — в журнал
+// судья смотрит, но не возвращает: один круг на ход, его исход — в журнал,
+// откуда его берёт пометка на экране (StopMark)
 func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	started := h.now()
 	entry := Entry{Time: started.Format(time.RFC3339), Session: event.Name, SessionID: event.SessionID,
@@ -235,7 +236,7 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 		entry.Prompt = h.Prompt
 	}
 	if event.StopHookActive {
-		return h.secondAnswer(entry, event.LastMessage, started)
+		return h.secondAnswer(ctx, entry, event, started)
 	}
 	if strings.TrimSpace(event.LastMessage) == "" {
 		return Outcome{Result: OutcomeSkip}
@@ -300,18 +301,29 @@ func (h Hook) stopReasons(ctx context.Context, event StopEvent, entry *Entry, st
 // secondAnswer — Stop после возврата Stop-хука в том же ходе (stop_hook_active).
 // Claude Code держит флаг до новой реплики пользователя, и за ним бывает долгое
 // продолжение хода: 11.12 возврат 23:16, отчёт 23:36 с «на 23:40» прошёл без
-// проверки (тикет claim-stop-missed-future-1211). Судья не зовётся, метки
-// проверяются; ответ одной строкой — формат объяснения будущего времени из
-// lateReason, его метки не сверяются, иначе петля
-func (h Hook) secondAnswer(entry Entry, text string, started time.Time) Outcome {
+// проверки (тикет claim-stop-missed-future-1211). Метки проверяются; ответ
+// одной строкой — формат объяснения будущего времени из lateReason, его метки
+// не сверяются, иначе петля. Судья итога зовётся, но возврата не даёт: исход
+// остаётся в полях записи second_answer, без них — судья не ответил
+func (h Hook) secondAnswer(ctx context.Context, entry Entry, event StopEvent, started time.Time) Outcome {
+	text := event.LastMessage
 	entry.Answer = questioncheck.Excerpt(text, answerExcerpt)
 	var late []TimeMark
 	if strings.Contains(strings.TrimSpace(text), "\n") {
 		late = h.lateMarks(text, started)
 	}
 	if len(late) == 0 {
+		if FinalOnly(h.Prompt) && strings.TrimSpace(text) != "" {
+			ctx, cancel := context.WithTimeout(ctx, h.Budget)
+			defer cancel()
+			judged := entry
+			// Сбой судьи — в журнале своей строкой
+			if _, err := h.stopReasons(ctx, event, &judged, started); err == nil {
+				entry = judged
+			}
+		}
 		entry.Outcome = OutcomeSecondAnswer
-		h.write(entry)
+		h.finish(entry, started)
 		return Outcome{Result: OutcomeSecondAnswer}
 	}
 	entry.Outcome, entry.TimeMarks = OutcomeBlock, late
@@ -1251,6 +1263,11 @@ func (v finalVerdict) complete(withAsk bool) bool {
 	return false
 }
 
+// openFinal — итог есть, но не опирается на источник и не помечен
+func (e Entry) openFinal() bool {
+	return e.Final != nil && strings.TrimSpace(*e.Final) != "" && !*e.Sourced && !*e.Marked
+}
+
 const (
 	askQuestion = "question"
 	askDraft    = "draft"
@@ -1270,7 +1287,7 @@ const finalTail = "Прошлый ответ пользователь уже в�
 // или черновик без строки ❓ или «Проверил: <id>» (v7). Пусто — пропуск
 func finalReasons(e Entry) []string {
 	var reasons []string
-	if strings.TrimSpace(*e.Final) != "" && !*e.Sourced && !*e.Marked {
+	if e.openFinal() {
 		reasons = append(reasons, fmt.Sprintf("Итоговое утверждение: «%s». Чем проверить: %s. %s", *e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), finalTail))
 	}
 	if e.AskKind == nil {

@@ -175,7 +175,7 @@ func TestStopWithoutFlagsPasses(t *testing.T) {
 	}
 }
 
-// Второй ответ после блока судье не идёт; факт — в журнале
+// Второй ответ после блока судье утверждений (v3) не идёт; факт — в журнале
 func TestStopHookActiveSkipsJudge(t *testing.T) {
 	judge := &stubJudge{answer: answerOf(flagClaim)}
 	h := testHook(t, judge)

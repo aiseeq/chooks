@@ -1,6 +1,10 @@
 // Итоговый ответ хода: пока Stop-хуки его проверяют, вокруг текста стоит
 // пометка «черновик», после проверки она меняется на итог. Судью мод не зовёт:
-// он ждёт те же Stop-хуки из settings.json и читает исход из журнала chooks.
+// исход Stop-хука claim-stop он читает из журнала chooks.
+//
+// classic.Stop мод не оборачивает: пока обёртка ждёт хуки, Claude Code не пишет
+// ответ в транскрипт, и claim-stop его там не находит. Конец проверки виден по
+// turn.complete, а возврат ответа — по следующему запросу того же хода.
 
 const CHOOKS = 'chooks'
 const VERDICT_TIMEOUT_MS = 5000
@@ -38,8 +42,9 @@ const clock = (ms) => {
 
 // Исход этой остановки из журнала claim-check. Не прочитан — «не ответила»:
 // непроверенный ответ не выдаётся за проверенный
-async function verdictOf($, sessionId, sinceMs) {
+async function verdictOf($, sinceMs) {
   try {
+    const sessionId = await $.session.id()
     const run = await $.process.run([CHOOKS, 'claim-verdict', '--session', sessionId, '--since-ms', String(sinceMs)], { timeoutMs: VERDICT_TIMEOUT_MS })
     if (run.exitCode === 0) return JSON.parse(run.stdout)
     $.ui.log('verdict not read: ' + run.stderr, { to: 'debug' })
@@ -49,10 +54,11 @@ async function verdictOf($, sessionId, sinceMs) {
   return { kind: 'failed' }
 }
 
-// Остановку вернул другой хук, а утверждения прошли: ответ всё равно сменится
-export function markOf(verdict, block) {
-  const kind = block !== undefined ? 'returned' : verdict?.kind
-  return { kind: Object.hasOwn(LOOK, kind) ? kind : 'failed', note: norm(verdict?.note).slice(0, 120) }
+// goesOn — ход продолжился: ответ вернул другой хук, хотя утверждения прошли, и
+// он всё равно сменится. Без исхода проверки возврат не утверждается
+export function markOf(verdict, goesOn) {
+  const known = Object.hasOwn(LOOK, verdict?.kind) ? verdict.kind : 'failed'
+  return { kind: goesOn && known !== 'failed' ? 'returned' : known, note: norm(verdict?.note).slice(0, 120) }
 }
 
 export function withMark(marks, mark) {
@@ -61,59 +67,74 @@ export function withMark(marks, mark) {
 
 const isMainAnswer = (e, result) => e.agentId === undefined && result.toolUses.length === 0 && norm(result.answer) !== ''
 
-// Объявлена на верхнем уровне: в другие функции Claude Code передать $ не даёт
-async function put($, id, step, mark) {
+// Функции с $ объявлены на верхнем уровне: в другие Claude Code передать его не даёт
+//
+// written — пометки этого текста, записанные раньше в том же событии: $.state.get
+// внутри одного события своих записей не видит
+async function put($, id, step, mark, written) {
   const at = clock(await $.clock.now())
   const { value } = await $.state.get({ plugin: 'answer-draft', key: 'mark', id })
-  await $.state.set({ plugin: 'answer-draft', key: 'mark', id }, withMark(value, { step, at, note: '', ...mark }))
+  const marks = withMark(written ?? value, { step, at, note: '', ...mark })
+  await $.state.set({ plugin: 'answer-draft', key: 'mark', id }, marks)
+  return marks
+}
+
+// Ответ, чья проверка не кончилась: { id, step, turnId, since }. Лежит в
+// состоянии, а не в переменной: перезагрузка мода посреди проверки не оставит
+// пометку «на проверке» навсегда
+async function takeOpen($) {
+  const { value } = await $.state.get({ plugin: 'answer-draft', key: 'open' })
+  if (value) await $.state.set({ plugin: 'answer-draft', key: 'open' }, null)
+  return value ?? undefined
+}
+
+async function settle($, open, goesOn) {
+  return put($, open.id, open.step, markOf(await verdictOf($, open.since), goesOn))
 }
 
 export function register(on) {
-  // Номер запроса к модели в главном цикле. Одинаковые тексты различает он:
+  // Идущий запрос к модели в главном цикле. Одинаковые тексты различает он:
   // сообщение помнит, при каком запросе его нарисовали впервые, и берёт только
-  // пометку своего запроса — новый «Готово.» не получит «проверено» от старого
-  let step = 0
+  // пометку своего запроса — новый «Готово.» не получит «проверено» от старого.
+  // После перезагрузки мода запрос неизвестен: берётся последняя пометка текста
+  let step
   const firstDrawn = new Map()
-  // Ключ ответа, чья проверка ещё не кончилась
-  let open
 
   // Пометка ставится, как только ответ модели закончен, до запуска Stop-хуков
   on('turn.step', async function* ($, e, next) {
-    if (e.agentId === undefined) step++
+    let checked
+    let settled
+    if (e.agentId === undefined) {
+      checked = await takeOpen($)
+      if (checked !== undefined) settled = await settle($, checked, checked.turnId === e.turnId)
+      step = e.turnId + ':' + e.index
+    }
     const result = yield* next(e)
     if (isMainAnswer(e, result)) {
-      open = keyOf(result.answer)
-      await put($, open, step, { kind: 'checking' })
+      const id = keyOf(result.answer)
+      const own = e.turnId + ':' + e.index
+      await $.state.set({ plugin: 'answer-draft', key: 'open' }, { id, step: own, turnId: e.turnId, since: await $.clock.now() })
+      await put($, id, own, { kind: 'checking' }, checked?.id === id ? settled : undefined)
     }
     return result
   })
 
-  on('classic.Stop', async ($, e, next) => {
-    if (e.agent_id !== undefined || !norm(e.last_assistant_message)) return next(e)
-    const id = keyOf(e.last_assistant_message)
-    const started = await $.clock.now()
-    open = id
-    await put($, id, step, { kind: 'checking' })
-    const result = await next(e)
-    await put($, id, step, markOf(await verdictOf($, e.session_id, started), result?.block))
-    open = undefined
-    return result
-  })
-
-  // Прерванный ход до Stop-хуков не доходит: пометка не остаётся «на проверке»
+  // Прерванный ход итога проверки не ждёт: пометка не остаётся «на проверке»
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined && e.isAborted && open !== undefined) {
-      await put($, open, step, { kind: 'aborted' })
-      open = undefined
+    const checked = e.agentId === undefined ? await takeOpen($) : undefined
+    if (checked !== undefined) {
+      if (e.isAborted) await put($, checked.id, checked.step, { kind: 'aborted' })
+      else await settle($, checked, false)
     }
     return next(e)
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (!firstDrawn.has(e.requestId)) firstDrawn.set(e.requestId, step)
+    if (step !== undefined && !firstDrawn.has(e.requestId)) firstDrawn.set(e.requestId, step)
     const { value } = await $.state.get({ plugin: 'answer-draft', key: 'mark', id: keyOf(e.props.text) })
     const drawn = await next(e)
-    const mark = value?.find((m) => m.step === firstDrawn.get(e.requestId))
+    const own = firstDrawn.get(e.requestId)
+    const mark = own === undefined ? value?.at(-1) : value?.find((m) => m.step === own)
     if (mark === undefined) return drawn
     const { Box, Text } = $.ui.resolve(e)
     const look = LOOK[mark.kind]

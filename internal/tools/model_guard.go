@@ -2782,6 +2782,9 @@ func modelValueFlag(name, flag string) bool {
 // candidatesFromArgs — модели из слов клиента. Слова claude — пары «опция
 // значение» из scanClaudeArguments: --opt=value и кластеры там уже разобраны
 func candidatesFromArgs(name string, args []word, files modelFiles) []modelCandidate {
+	if name == "worker" && !workerBench(args) {
+		return nil
+	}
 	var agentOverrides map[string]bool
 	if name == "claude" {
 		agentOverrides = agentOverrideNames(args, files.settings)
@@ -2795,6 +2798,16 @@ func candidatesFromArgs(name string, args []word, files modelFiles) []modelCandi
 		}
 	}
 	return found
+}
+
+// workerBench — есть ли у worker флаг --bench: с ним worker берёт модель вне
+// списка без допуска, и её судит хук. Без него worker сам сверяет модель со
+// списком и с допуском тикета, который назван в брифе: хук брифа не видит
+func workerBench(args []word) bool {
+	return slices.ContainsFunc(args, func(arg word) bool {
+		flag, _, _ := strings.Cut(arg.text, "=")
+		return flag == "--bench" || flag == "-bench"
+	})
 }
 
 func candidatesForArgument(name string, args []word, i int, files modelFiles, agentOverrides map[string]bool) ([]modelCandidate, bool) {

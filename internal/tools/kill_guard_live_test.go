@@ -89,7 +89,7 @@ func TestModelGuardLiveCommands(t *testing.T) {
 		{"launch in unparsed command", `for f "x"; do /usr/bin/claude -p hi; done`, false, "не разобрана"},
 		{"launch by version path in unparsed command", `for f "x"; do ~/.local/share/claude/versions/2.1.332 -p hi; done`, false, "не разобрана"},
 		{"version inside ssh", `timeout 20 ssh pc 'claude --version; ls -la ~/.claude 2>/dev/null | head -20'`, false, "изменяемого определения"},
-		{"foreign model in loop", `for m in luna sonnet; do worker run --model $m; done`, false, `"sonnet" не одобрена`},
-		{"computed model in loop", `for m in luna $(cat models); do worker run --model $m; done`, false, "модель задана переменной"},
+		{"foreign model in loop", `for m in luna sonnet; do worker run --bench --model $m; done`, false, `"sonnet" не одобрена`},
+		{"computed model in loop", `for m in luna $(cat models); do worker run --bench --model $m; done`, false, "модель задана переменной"},
 	})
 }

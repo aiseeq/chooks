@@ -14,4 +14,7 @@ require (
 	mvdan.cc/sh/v3 v3.15.0
 )
 
-require github.com/inconshreveable/mousetrap v1.1.0 // indirect
+require (
+	github.com/creack/pty v1.1.24 // indirect
+	github.com/inconshreveable/mousetrap v1.1.0 // indirect
+)

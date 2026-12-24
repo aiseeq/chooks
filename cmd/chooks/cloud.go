@@ -1,0 +1,217 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/creack/pty"
+	"github.com/spf13/cobra"
+
+	"github.com/aiseeq/chooks/internal/cloudsession"
+)
+
+const (
+	// cloudGitTimeout — срок одной команды git, вместе с загрузкой копии
+	cloudGitTimeout = 5 * time.Minute
+	// cloudClientTimeout — срок клиента: загрузка копии и создание сессии
+	cloudClientTimeout = 3 * time.Minute
+)
+
+// newCloudCmd создаёт команду запуска облачной сессии
+func newCloudCmd() *cobra.Command {
+	var request cloudsession.Request
+	var copies string
+	cmd := &cobra.Command{
+		Use:   "cloud <репозиторий> --task-file <файл>",
+		Short: "Отдать задание облачной сессии Claude на публичном репозитории",
+		Long: `Создаёт облачную сессию Claude Code (машина Anthropic: 4 ядра, 15 ГБ) и
+печатает её номер. Годится для тестов, сборок и разборов публичного кода;
+репозитории — akit, glint, graft.
+
+Сессия получает свежую копию с публичного адреса: незакоммиченное и файлы вне
+репозитория туда не попадают, свою ветку сначала отправь и назови в --ref.
+К заданию команда сама добавляет запреты: без коннекторов, push и PR. Прав на
+запись в GitHub у сессии нет, поэтому правки она отдаёт диффом в ответе.
+
+--prepare добавляет подготовку машины: свежий git, Go той же версии, что здесь,
+lex, time и обычный пользователь вместо root. Без неё часть тестов упадёт.
+
+Копия лежит в ~/.cache/chooks/cloud/<репозиторий>. При первом запуске Claude Code
+спросит о доверии к этой папке, и команда остановится: ответить должен
+пользователь, один раз на репозиторий.
+
+Итог прочти инструментом list_events по номеру сессии (ToolSearch:
+select:mcp__claude-code-remote__list_events); он виден и на claude.ai/code.
+Расход идёт из той же подписки.`,
+		Example: "  chooks cloud graft --ref my-branch --prepare --task-file /tmp/task.md",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			call, err := commandRequest(cmd)
+			if err != nil {
+				return err
+			}
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			request.Repository = args[0]
+			if copies == "" {
+				cache, err := os.UserCacheDir()
+				if err != nil {
+					return err
+				}
+				copies = filepath.Join(cache, "chooks", "cloud")
+			}
+			launcher := cloudsession.Launcher{
+				HTTP: http.DefaultClient, APIBase: "https://api.github.com", CloneBase: "https://github.com",
+				Dir: call.Cwd, Copies: copies, Private: filepath.Join(home, "work"), Git: cloudGit, Claude: cloudClient,
+			}
+			if request.Prepare {
+				version, err := exec.CommandContext(cmd.Context(), "go", "env", "GOVERSION").Output()
+				if err != nil {
+					return fmt.Errorf("версия Go: %w", err)
+				}
+				launcher.GoVersion = cloudGoVersion(string(version))
+			}
+			session, err := launcher.Start(cmd.Context(), request)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "сессия %s, коммит %s\nhttps://claude.ai/code/%s\nитог: list_events с session_id %s\n",
+				session.ID, session.Commit, session.ID, session.ID)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&request.TaskFile, "task-file", "", "файл с заданием")
+	cmd.Flags().StringVar(&request.Ref, "ref", "", "опубликованная ветка, тег или коммит (по умолчанию основная ветка)")
+	cmd.Flags().BoolVar(&request.Prepare, "prepare", false, "подготовить машину для тестов")
+	cmd.Flags().StringVar(&copies, "copies", "", "где лежат папки копий (по умолчанию ~/.cache/chooks/cloud)")
+	if err := cmd.MarkFlagRequired("task-file"); err != nil {
+		panic(err)
+	}
+	return cmd
+}
+
+// cloudGoVersion — «go1.26.12-X:nodwarf5» → «1.26.12»
+func cloudGoVersion(version string) string {
+	version, _, _ = strings.Cut(strings.TrimSpace(version), "-")
+	return strings.TrimPrefix(version, "go")
+}
+
+// cloudGit запускает git; public — без настроек, помощников и учётных данных
+// пользователя: доступно только то, что видит любой
+func cloudGit(ctx context.Context, dir string, public bool, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, cloudGitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	if public {
+		cmd.Env = publicGitEnv(os.Environ(), dir)
+	}
+	output, err := cmd.Output()
+	if exit := new(exec.ExitError); errors.As(err, &exit) {
+		err = fmt.Errorf("git %s: %w: %s", args[0], err, bytes.TrimSpace(exit.Stderr))
+	}
+	return string(output), err
+}
+
+// publicGitEnv — окружение git без следов пользователя; home — пустая папка
+func publicGitEnv(environ []string, home string) []string {
+	env := []string{"HOME=" + home, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"}
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(name) {
+		case "PATH", "LANG", "TMPDIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY":
+			env = append(env, entry)
+		}
+	}
+	return env
+}
+
+// cloudClientEnv — окружение клиента: загрузка копии без вопроса, без
+// переменных вызвавшей сессии и без подмены модели
+func cloudClientEnv(environ []string) []string {
+	env := []string{"CCR_FORCE_BUNDLE=1", "CLAUDE_CODE_ASK_BEFORE_CLOUD_UPLOAD=0", "TERM=xterm-256color"}
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		if name != "CLAUDE_CONFIG_DIR" && (strings.HasPrefix(name, "CLAUDE") || strings.HasPrefix(name, "ANTHROPIC_")) ||
+			strings.HasPrefix(name, "CCR_") || name == "TERM" {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return env
+}
+
+var terminalCodes = regexp.MustCompile(`\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_=>78])|\r`)
+
+// trustReader читает терминал клиента и сообщает об окне доверия: ответить на
+// него может только пользователь, ждать дальше нечего
+type trustReader struct {
+	terminal io.Reader
+	found    context.CancelCauseFunc
+	seen     []byte
+}
+
+func (r *trustReader) Read(p []byte) (int, error) {
+	n, err := r.terminal.Read(p)
+	r.seen = append(r.seen, p[:n]...)
+	// Слова окна разделены управляющими кодами, а не только пробелами
+	plain := strings.Join(strings.Fields(terminalCodes.ReplaceAllString(string(r.seen), " ")), "")
+	if strings.Contains(plain, "Trustthisfolder?") || strings.Contains(plain, "Itrustthisfolder") {
+		r.found(cloudsession.ErrUntrusted)
+	}
+	return n, err
+}
+
+// cloudClient запускает claude в своём терминале: без него --cloud не
+// работает. Возвращает вывод без управляющих кодов
+func cloudClient(ctx context.Context, dir string, args []string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, cloudClientTimeout)
+	defer cancel()
+	ctx, untrusted := context.WithCancelCause(ctx)
+	defer untrusted(nil)
+	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd.Dir = dir
+	cmd.Env = cloudClientEnv(os.Environ())
+	cmd.WaitDelay = 5 * time.Second
+	terminal, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 50, Cols: 400})
+	if err != nil {
+		return "", err
+	}
+	defer terminal.Close()
+	copied := make(chan struct{})
+	var output bytes.Buffer
+	var readErr error
+	go func() {
+		defer close(copied)
+		_, readErr = io.Copy(&output, &trustReader{terminal: terminal, found: untrusted})
+	}()
+	err = cmd.Wait()
+	select {
+	case <-copied:
+	case <-time.After(cmd.WaitDelay):
+		terminal.Close()
+		<-copied
+	}
+	if err == nil && readErr != nil && !errors.Is(readErr, syscall.EIO) && !errors.Is(readErr, os.ErrClosed) {
+		err = readErr
+	}
+	if errors.Is(context.Cause(ctx), cloudsession.ErrUntrusted) {
+		err = cloudsession.ErrUntrusted
+	} else if ctx.Err() != nil {
+		err = fmt.Errorf("клиент не закончил за %s: %w", cloudClientTimeout, ctx.Err())
+	}
+	return terminalCodes.ReplaceAllString(output.String(), ""), err
+}

@@ -73,8 +73,10 @@ func (e Entry) stopMark() StopMark {
 		return StopMark{Kind: MarkUnchecked, Note: strings.TrimSpace(*e.Final)}
 	case strings.TrimSpace(*e.Final) == "":
 		return StopMark{Kind: MarkNoFact}
-	case !*e.Sourced:
-		// Ответ сам говорит, что утверждение не проверено
+	case *e.Marked:
+		// Ответ сам оговаривает итог: «по памяти», «со слов X». Источник при этом
+		// бывает, но судья путает его с просьбой ответить по памяти, поэтому
+		// оговорка важнее
 		return StopMark{Kind: MarkMarked}
 	}
 	return StopMark{Kind: MarkPassed}

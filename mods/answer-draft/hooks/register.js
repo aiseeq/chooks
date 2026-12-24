@@ -15,7 +15,7 @@ const LOOK = {
   checking: { label: 'ЧЕРНОВИК === НА ПРОВЕРКЕ', color: 'yellow' },
   passed: { label: 'ПРОВЕРЕНО', color: 'green' },
   nofact: { label: 'ФАКТОВ ДЛЯ ПРОВЕРКИ НЕТ', color: 'green' },
-  marked: { label: 'НЕ ПРОВЕРЕНО, СКАЗАНО В ОТВЕТЕ', color: 'yellow' },
+  marked: { label: 'С ОГОВОРКОЙ, СМ. ОТВЕТ', color: 'yellow' },
   returned: { label: 'ВОЗВРАЩЁН, ИТОГ НИЖЕ', color: 'red' },
   unchecked: { label: 'НЕ ПРОВЕРЕНО', color: 'red' },
   failed: { label: 'ПРОВЕРКА НЕ ОТВЕТИЛА', color: 'yellow' },

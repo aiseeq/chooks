@@ -66,7 +66,7 @@ func remindStaleSkills(ctx context.Context, eventName string, input *core.ToolIn
 		return selflaunch.StartSkillReloadCleanup(stateDir, textsDir, config.Logger.LogFile, now)
 	}
 	handoff := newSkillHandoff()
-	checker := skillreload.Checker{Context: ctx, StateDir: stateDir, Abs: request.Abs, Location: request.Location(), ScanBudget: skillScanBudget, Deadline: deadline, Substage: timer.setSubstage, StartCleanup: startCleanup, Ready: handoff.offer}
+	checker := skillreload.Checker{Context: ctx, StateDir: stateDir, Abs: request.Abs, Location: request.Location(), FullSections: config.Tools[skillReloadTool].FullSections, ScanBudget: skillScanBudget, Deadline: deadline, Substage: timer.setSubstage, StartCleanup: startCleanup, Ready: handoff.offer}
 	if awaitSkillCheck(ctx, timer, logger, eventName, input, func() {
 		result, err := checker.Check(skillreload.Event{
 			SessionID: input.SessionID, AgentID: input.AgentID, AgentType: input.AgentType, TranscriptPath: input.TranscriptPath,

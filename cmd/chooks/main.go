@@ -111,6 +111,7 @@ func execute(ctx context.Context, request hookctx.Context) int {
 		newClaimCheckBenchCmd(),
 		newUnderstandCasesCmd(),
 		newUnderstandBenchCmd(),
+		newCloudCmd(),
 		newDeliverAlertCmd(),
 		newSkillReloadCleanupCmd(),
 		newServeCmd(),

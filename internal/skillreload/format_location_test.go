@@ -18,10 +18,10 @@ func TestFormatInRequestLocation(t *testing.T) {
 	at := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	n := Notice{Kind: kindSkill, Name: "demo", LoadedAt: at, ChangedAt: at.Add(time.Minute)}
 	got := FormatIn([]Notice{n}, kathmandu)
-	if !strings.Contains(got, "22.11 15:45 +0545") || !strings.Contains(got, "22.11 15:46 +0545") {
+	if !strings.Contains(got, "22.11 15:46 +0545") {
 		t.Errorf("время не в поясе запроса: %s", got)
 	}
-	if utc := FormatIn([]Notice{n}, time.UTC); !strings.Contains(utc, "22.11 10:00 UTC") {
+	if utc := FormatIn([]Notice{n}, time.UTC); !strings.Contains(utc, "22.11 10:01 UTC") {
 		t.Errorf("время не в UTC: %s", utc)
 	}
 	fitted := fitBudget([]candidate{{notice: n}}, len(got)+len(noticeSeparator), kathmandu)
@@ -81,12 +81,15 @@ func TestStaleCopyNoticeSaysCopyIsOlder(t *testing.T) {
 	}
 	for _, n := range []Notice{notices[0], {Kind: kindMemory, Path: "/home/u/.claude/CLAUDE.md", LoadedAt: base.Add(5 * time.Hour), ChangedAt: base}} {
 		text := FormatIn([]Notice{n}, time.UTC)
-		if strings.Contains(text, "после того") || !strings.Contains(text, "старше файла") {
-			t.Errorf("подпись к старой копии: %s", text)
+		if !strings.Contains(text, "обновлены (27.11 20:27 UTC)") && !strings.Contains(text, "обновлён (27.11 20:27 UTC)") {
+			t.Errorf("шапка правки: %s", text)
+		}
+		if !strings.Contains(text, "дал тебе старую копию") {
+			t.Errorf("о старой копии не сказано: %s", text)
 		}
 	}
 	fresh := FormatIn([]Notice{{Kind: kindSkill, Name: "demo", LoadedAt: base, ChangedAt: base.Add(time.Minute)}}, time.UTC)
-	if !strings.Contains(fresh, "изменён после того, как попал тебе в контекст") {
-		t.Errorf("подпись к правке после загрузки: %s", fresh)
+	if !strings.Contains(fresh, "Скилл demo обновлён (27.11 20:28 UTC)") || strings.Contains(fresh, "старую копию") {
+		t.Errorf("шапка правки: %s", fresh)
 	}
 }

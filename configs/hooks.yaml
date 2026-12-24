@@ -27,6 +27,8 @@ tools:
   # PostToolBatch). Без ключа включено
   skill_reload:
     enabled: true
+    # Эти скиллы всегда получают большие правки разделами целиком
+    full_sections: []
 
   # Проверка понимания перед письмом другой сессии (SendMessage) и правкой файла
   # инструкций (Edit, Write, Bash с sub, sed -i, tee, перенаправлением):

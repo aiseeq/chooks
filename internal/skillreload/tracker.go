@@ -49,6 +49,8 @@ type tracker struct {
 	resolvePath func(string) string
 	// loc — пояс времени в тексте выдачи (Checker.Location); nil — time.Local
 	loc *time.Location
+	// fullSections — Checker.FullSections
+	fullSections []string
 }
 
 // apply применяет событие транскрипта к записи
@@ -399,7 +401,7 @@ func (t tracker) check(w *watched) (candidate, bool, error) {
 			break
 		}
 		changed, removed := changedSections(old, view.Text)
-		if len(changed)+len(removed) > 0 && sectionsSize(changed) <= sectionsLimit {
+		if len(changed)+len(removed) > 0 && sectionsSize(changed) <= sectionsLimitFor(w, old, view.Text, t.fullSections) {
 			notice.Full = changed
 			notice.Dropped = removed
 		}
@@ -409,6 +411,27 @@ func (t tracker) check(w *watched) (candidate, bool, error) {
 		return candidate{}, false, err
 	}
 	return candidate{w: w, notice: notice, base: base}, true, nil
+}
+
+// sectionsLimitFor — предел разделов целиком для правки этого файла
+func sectionsLimitFor(w *watched, oldText, newText string, configured []string) int {
+	if w.Kind == kindSkill && !fullSectionsSkill(w.Name, oldText, newText, configured) {
+		return shortSectionsLimit
+	}
+	return sectionsLimit
+}
+
+// fullSectionsSkill — большую правку скилла показать разделами: он назван в
+// настройке или в его тексте есть условие согласия пользователя, и новое
+// должно дойти до агента посреди работы
+func fullSectionsSkill(name, oldText, newText string, configured []string) bool {
+	if strings.Contains(oldText, "«да»") || strings.Contains(oldText, "«Да»") || strings.Contains(newText, "«да»") || strings.Contains(newText, "«Да»") {
+		return true
+	}
+	if i := strings.LastIndex(name, ":"); i >= 0 {
+		name = name[i+1:]
+	}
+	return slices.Contains(configured, name)
 }
 
 // announcedBySchema1 — эту правку уже объявила хук схемы 1 («вызови

@@ -127,6 +127,8 @@ var claudeRefusedOptions = sync.OnceValue(func() map[string]string {
 		"--mcp-config":      "добавляет MCP-серверы",
 		"--plugin-dir":      "добавляет плагин с его хуками и агентами",
 		"--plugin-url":      "скачивает и добавляет плагин с его хуками и агентами",
+		"--cloud":           "отправляет в облако текущую папку как есть, вместе с незакоммиченным; публичный репозиторий из разрешённых отдай командой «chooks cloud <репозиторий> --task-file <файл>» (chooks cloud -h)",
+		"--teleport":        "забирает облачную сессию в текущую папку; итог сессии, созданной «chooks cloud», прочти инструментом list_events (ToolSearch: select:mcp__claude-code-remote__list_events)",
 	}
 })
 

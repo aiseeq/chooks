@@ -78,6 +78,11 @@ func (s Store) MarkStop(sessionID string) (bool, error) {
 	})
 }
 
+// MarkWideSearch отмечает подсказку для сессии или отдельной работы агента.
+func (s Store) MarkWideSearch(sessionID, agentID string) (bool, error) {
+	return s.MarkStop("wide-" + sessionID + "-" + agentID)
+}
+
 // ResetStop снимает отметку подсказки на Stop. Записи нет или отметки нет —
 // файл не открывается на запись: UserPromptSubmit приходит на каждый ход
 func (s Store) ResetStop(sessionID string) error {

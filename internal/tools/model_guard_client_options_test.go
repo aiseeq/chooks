@@ -407,6 +407,9 @@ func TestModelGuardClientOptionsRefused(t *testing.T) {
 		{"debug file in project claude dir", "claude -p --model opus --debug-file /tmp/claude-tmp/w/.claude/settings.json hi", false, "каталог .claude"},
 		{"debug file beside temp dir", "claude -p --model opus --debug-file /tmpx/d.log hi", false, "вне временного каталога"},
 		// п. 10: тексты отказа
+		{"cloud session", "claude --cloud 'run the tests'", false, "chooks cloud <репозиторий> --task-file"},
+		{"cloud session with model", "claude --model opus --cloud 'run the tests'", false, "chooks cloud <репозиторий> --task-file"},
+		{"teleport", "claude --teleport session_01AbC", false, "list_events"},
 		{"unknown harmless option", "claude -p --model opus --thinking-display summarized hi", false, "--thinking-display клиента claude не в списке известных"},
 		{"writing subcommand lists readers", "claude config set -g model opus", false, "не в списке читающих: без отказа — только mcp list, mcp get <имя>, auth status, plugin list, plugins list, agents, logs <имя>, doctor"},
 		{"split word asks for quotes", "claude -p --model opus $CHOOKS_TEST_UNSET hi", false, "возьми слово в кавычки"},

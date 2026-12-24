@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aiseeq/chooks/internal/core"
@@ -15,8 +19,10 @@ import (
 // Обход большого дерева получает additionalContext, pgrep -f в той же
 // команде переписан в том же ответе
 func TestWideSearchHint(t *testing.T) {
-	t.Setenv("HOME", "/home/u")
+	home := t.TempDir()
 	config, logger := silentConfig(t)
+	req := hookctx.New(nil, nil, nil, []string{"HOME=" + home}, home, 1, 2)
+	ctx := hookctx.WithRequest(context.Background(), req)
 	cases := map[string]struct {
 		tool, command, updated string
 	}{
@@ -31,7 +37,7 @@ func TestWideSearchHint(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			writeAllowedOutput(&core.ToolInput{ToolName: c.tool, CWD: "/tmp", ToolInput: raw}, config, logger, &out)
+			writeAllowedOutputContext(ctx, &core.ToolInput{SessionID: name, ToolName: c.tool, CWD: home, ToolInput: raw}, config, logger, &out, "")
 			var got preToolUseOutput
 			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 				t.Fatalf("output %q: %v", out.String(), err)
@@ -48,9 +54,9 @@ func TestWideSearchHint(t *testing.T) {
 }
 
 func TestWideSearchHintXargsFileArguments(t *testing.T) {
-	t.Setenv("HOME", "/home/aisee")
 	config, logger := silentConfig(t)
-	req := hookctx.New(nil, nil, nil, []string{"HOME=/home/aisee"}, "/home/aisee", 1, 2)
+	home := t.TempDir()
+	req := hookctx.New(nil, nil, nil, []string{"HOME=" + home}, home, 1, 2)
 	ctx := hookctx.WithRequest(context.Background(), req)
 	cases := []struct {
 		name, command string
@@ -61,8 +67,8 @@ func TestWideSearchHintXargsFileArguments(t *testing.T) {
 		{"xargs -r without input", "xargs -r rg foo", false},
 		{"xargs -r empty list", "printf '' | xargs -r rg foo", false},
 		{"implicit cwd", "rg foo", true},
-		{"explicit wide path", "rg foo /home/aisee", true},
-		{"xargs explicit wide path", "xargs rg foo /home/aisee", true},
+		{"explicit wide path", "rg foo " + home, true},
+		{"xargs explicit wide path", "xargs rg foo " + home, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,7 +76,7 @@ func TestWideSearchHintXargsFileArguments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			input := &core.ToolInput{ToolName: "Bash", CWD: "/home/aisee", ToolInput: raw}
+			input := &core.ToolInput{SessionID: tc.name, ToolName: "Bash", CWD: home, ToolInput: raw}
 			got, err := wideSearchContext(ctx, input, config, logger)
 			if err != nil {
 				t.Fatal(err)
@@ -107,5 +113,61 @@ func TestWideSearchHintSilent(t *testing.T) {
 	writeAllowedOutput(&core.ToolInput{ToolName: "Bash", CWD: "/home/u/git/chooks", ToolInput: json.RawMessage(`{"command":"grep -r x ."}`)}, config, logger, &out)
 	if out.Len() != 0 {
 		t.Errorf("narrow search output = %q, want none", out.String())
+	}
+}
+
+// Подсказка одна на сессию и одна на работу суб-агента, в том числе при
+// одновременных вызовах; без номера сессии отметить её негде
+func TestWideSearchHintOncePerSession(t *testing.T) {
+	config, logger := silentConfig(t)
+	home := t.TempDir()
+	ctx := hookctx.WithRequest(context.Background(), hookctx.New(nil, nil, nil, []string{"HOME=" + home}, home, 1, 2))
+	hints := func(session, agent string, calls int) int {
+		t.Helper()
+		var given atomic.Int32
+		var wg sync.WaitGroup
+		for range calls {
+			wg.Go(func() {
+				input := &core.ToolInput{SessionID: session, AgentID: agent, ToolName: "Bash", CWD: home, ToolInput: json.RawMessage(`{"command":"rg foo"}`)}
+				got, err := wideSearchContext(ctx, input, config, logger)
+				if err != nil {
+					t.Error(err)
+				}
+				if got != "" {
+					given.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		return int(given.Load())
+	}
+	for _, c := range []struct {
+		name, session, agent string
+		calls, want          int
+	}{
+		{"одновременные вызовы сессии", "s1", "", 8, 1},
+		{"та же сессия позже", "s1", "", 1, 0},
+		{"суб-агент той же сессии", "s1", "a1", 8, 1},
+		{"другой суб-агент", "s1", "a2", 1, 1},
+		{"новая сессия", "s2", "", 1, 1},
+		{"без номера сессии", "", "", 2, 2},
+	} {
+		if got := hints(c.session, c.agent, c.calls); got != c.want {
+			t.Errorf("%s: подсказок %d, ждали %d", c.name, got, c.want)
+		}
+	}
+}
+
+// Каталог отметок не создаётся — подсказка всё равно показана
+func TestWideSearchHintWithoutState(t *testing.T) {
+	config, logger := silentConfig(t)
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".local"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := hookctx.WithRequest(context.Background(), hookctx.New(nil, nil, nil, []string{"HOME=" + home}, home, 1, 2))
+	input := &core.ToolInput{SessionID: "s1", ToolName: "Bash", CWD: home, ToolInput: json.RawMessage(`{"command":"rg foo"}`)}
+	if got, err := wideSearchContext(ctx, input, config, logger); err != nil || got == "" {
+		t.Errorf("подсказка %q, ошибка %v", got, err)
 	}
 }

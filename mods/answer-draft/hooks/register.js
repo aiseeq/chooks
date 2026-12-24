@@ -85,14 +85,15 @@ async function put($, id, step, mark, written) {
 // пометку «на проверке» навсегда
 //
 // Меняет его пометку на итог и возвращает { id, marks }. Ответ забывается только
-// после записи итога: сбой посередине повторит следующее событие
+// после записи итога: сбой посередине повторит следующее событие. Версия не даёт
+// запоздавшему событию стереть уже следующий ответ
 async function settle($, { turnId, isAborted }) {
   try {
-    const { value: open } = await $.state.get({ plugin: 'answer-draft', key: 'open' })
+    const { value: open, version } = await $.state.get({ plugin: 'answer-draft', key: 'open' })
     if (!open) return undefined
     const mark = isAborted ? { kind: 'aborted' } : markOf(await verdictOf($, open.since), open.turnId === turnId)
     const marks = await put($, open.id, open.step, mark)
-    await $.state.set({ plugin: 'answer-draft', key: 'open' }, null)
+    await $.state.set({ plugin: 'answer-draft', key: 'open' }, null, { ifVersion: version })
     return { id: open.id, marks }
   } catch (err) {
     $.ui.log('mark not settled: ' + err, { to: 'debug' })
@@ -118,6 +119,8 @@ export function register(on) {
     }
     const result = yield* next(e)
     if (isMainAnswer(e, result)) {
+      // Прежний ответ ещё открыт, если запись итога в начале шага не удалась
+      settled ??= await settle($, { turnId: e.turnId })
       const id = keyOf(result.answer)
       const own = e.turnId + ':' + e.index
       await $.state.set({ plugin: 'answer-draft', key: 'open' }, { id, step: own, turnId: e.turnId, since: await $.clock.now() })

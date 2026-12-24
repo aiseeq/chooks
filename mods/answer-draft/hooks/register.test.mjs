@@ -4,6 +4,7 @@ import { keyOf, markOf, register, withMark } from './register.js'
 
 function session({ verdict = { kind: 'passed' } } = {}) {
   const hooks = {}
+  let slow
   const calls = []
   const state = new Map()
   // Как в Claude Code: get внутри одного события читает состояние на его начало
@@ -16,11 +17,24 @@ function session({ verdict = { kind: 'passed' } } = {}) {
   let now = 1766587200000
   const failSet = { left: 0 }
   const $ = {
-    state: { get: async (r) => ({ value: moment.get(r.id ?? r.key) }), set: async (r, v) => { if (failSet.left-- > 0) throw new Error('set'); state.set(r.id ?? r.key, v) } },
+    state: {
+      get: async (r) => ({ value: moment.get(r.id ?? r.key), version: moment.get('version ' + (r.id ?? r.key)) ?? 0 }),
+      set: async (r, v, { ifVersion } = {}) => {
+        if (failSet.left-- > 0) throw new Error('set')
+        const key = r.id ?? r.key
+        const version = state.get('version ' + key) ?? 0
+        if (ifVersion !== undefined && ifVersion !== version) return { isSet: false, version }
+        state.set(key, v).set('version ' + key, version + 1)
+        return { isSet: true, version: version + 1 }
+      },
+    },
     session: { id: async () => 's' },
     clock: { now: async () => now },
     process: { run: async (argv) => {
       calls.push(argv)
+      const wait = slow
+      slow = undefined
+      await wait
       if (verdict instanceof Error) throw verdict
       if (verdict.exitCode) return { stderr: 'нет', stdout: '{"kind":"passed"}', ...verdict }
       return { exitCode: 0, stdout: JSON.stringify(verdict) }
@@ -42,6 +56,7 @@ function session({ verdict = { kind: 'passed' } } = {}) {
     failSet,
     state,
     tick: (ms) => { now += ms },
+    slowOnce: (promise) => { slow = promise },
     verdict: (v) => { verdict = v },
   }
 }
@@ -134,6 +149,45 @@ test('сбой записи итога: пометку сменит следую
     await s.step('Смотрю.', { turnId: 'u', toolUses: [{}] })
     assert.match(await s.draw('a', 'Ответ'), /=== ПРОВЕРЕНО/)
   }
+})
+
+test('запоздавший итог прежнего ответа не оставляет следующий на проверке', async () => {
+  const s = session()
+  await s.step('Первый', { turnId: 't' })
+  await s.draw('a', 'Первый')
+  let wake
+  s.slowOnce(new Promise((resolve) => { wake = resolve }))
+  const late = s.step('', { turnId: 't' })
+  await s.complete({ isAborted: true })
+  await s.step('Второй', { turnId: 'u' })
+  await s.draw('b', 'Второй')
+  wake()
+  await late
+  await s.complete()
+  assert.match(await s.draw('b', 'Второй'), /ПРОВЕРЕНО ===/)
+})
+
+test('сбой записи в начале шага, который сам даёт ответ', async () => {
+  const s = session()
+  await s.step('Первый', { turnId: 't' })
+  await s.draw('a', 'Первый')
+  s.failSet.left = 1
+  await s.step('Второй', { turnId: 't' })
+  assert.match(await s.draw('a', 'Первый'), /ВОЗВРАЩЁН/)
+  assert.match(await s.draw('b', 'Второй'), /ЧЕРНОВИК/)
+})
+
+test('два одинаковых ответа с разным исходом: перезагрузка не приписывает чужой', async () => {
+  const s = session({ verdict: { kind: 'unchecked' } })
+  await s.step('Готово.', { turnId: 'one' })
+  await s.draw('a', 'Готово.')
+  await s.complete()
+  s.verdict({ kind: 'passed' })
+  await s.step('Готово.', { turnId: 'two' })
+  await s.draw('b', 'Готово.')
+  await s.complete()
+  s.load()
+  assert.equal(await s.draw('a', 'Готово.'), 'Готово.')
 })
 
 test('classic.Stop не оборачивается: иначе ответа нет в транскрипте до конца хуков', () => {

@@ -23,9 +23,16 @@ new_enough || { echo "prepare: git is still $(git version)" >&2; exit 1; }
 goroot=$(cd / && GOTOOLCHAIN=go@GO_VERSION@ go env GOROOT)
 [ -d /usr/local/go-home ] || cp -a "$goroot" /usr/local/go-home
 ln -sf /usr/local/go-home/bin/go /usr/local/go-home/bin/gofmt /usr/bin/
-[ -x /usr/local/bin/lex ] || (cd / && GOBIN=/usr/local/bin go install github.com/aiseeq/lex/cmd/lex@latest)
+# lex reports its version only when built from a git clone
+if ! [ -x /usr/local/bin/lex ]; then
+  src=$(mktemp -d)
+  git clone -q https://github.com/aiseeq/lex.git "$src/lex"
+  (cd "$src/lex" && /usr/bin/go build -o /usr/local/bin/lex ./cmd/lex)
+fi
 
-id dev >/dev/null 2>&1 || useradd -m -s /bin/bash dev
+# Tests write commits under the system user's full name, and scripts expect bash as sh
+id dev >/dev/null 2>&1 || useradd -m -c dev -s /bin/bash dev
+ln -sf bash /bin/sh
 git config --system --get-all safe.directory | grep -qxF "$repo" || git config --system --add safe.directory "$repo"
 {
   echo '#!/bin/bash'
@@ -39,7 +46,7 @@ for name in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy SSL_
 done
 cd "$repo"
 exec setpriv --reuid=dev --regid=dev --init-groups env -i HOME=/home/dev USER=dev LOGNAME=dev SHELL=/bin/bash \
-  LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin:/home/dev/go/bin "${keep[@]}" "$@"
+  LANG=C.UTF-8 GOFLAGS=-modcacherw PATH=/usr/local/bin:/usr/bin:/bin:/home/dev/go/bin "${keep[@]}" "$@"
 DEV
 } > /usr/local/bin/dev
 chmod 755 /usr/local/bin/dev
@@ -49,4 +56,5 @@ dev git config --global user.name dev
 dev git config --global user.email dev@example.com
 dev go mod download
 
-echo "prepare: done: $(dev git version), $(dev go version), $(dev lex --version), user $(dev id -un)"
+lex_version=$(dev lex --version)
+echo "prepare: done: $(dev git version), $(dev go version), $lex_version, user $(dev id -un)"

@@ -18,7 +18,9 @@ import (
 	"github.com/creack/pty"
 	"github.com/spf13/cobra"
 
+	"github.com/aiseeq/chooks/internal/accounts"
 	"github.com/aiseeq/chooks/internal/cloudsession"
+	"github.com/aiseeq/chooks/internal/hookctx"
 )
 
 const (
@@ -53,6 +55,7 @@ lex, time и обычный пользователь вместо root. Без �
 
 Итог прочти инструментом list_events по номеру сессии (ToolSearch:
 select:mcp__claude-code-remote__list_events); он виден и на claude.ai/code.
+Сессия принадлежит учётке, с которой создана: под другой её не прочесть.
 Расход идёт из той же подписки.`,
 		Example: "  chooks cloud graft --ref my-branch --prepare --task-file /tmp/task.md",
 		Args:    cobra.ExactArgs(1),
@@ -88,8 +91,8 @@ select:mcp__claude-code-remote__list_events); он виден и на claude.ai/
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "сессия %s, коммит %s\nhttps://claude.ai/code/%s\nитог: list_events с session_id %s\n",
-				session.ID, session.Commit, session.ID, session.ID)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "сессия %s, коммит %s\nучётка: %s; после переключения на другую сессия не читается и отвечает «not found»\nhttps://claude.ai/code/%s\nитог: list_events с session_id %s\n",
+				session.ID, session.Commit, cloudAccount(call), session.ID, session.ID)
 			return err
 		},
 	}
@@ -101,6 +104,23 @@ select:mcp__claude-code-remote__list_events); он виден и на claude.ai/
 		panic(err)
 	}
 	return cmd
+}
+
+// cloudAccount — почта учётки, которой принадлежит сессия, или почему она не
+// известна: сессия уже создана, и её номер важнее
+func cloudAccount(request hookctx.Context) string {
+	paths, err := accounts.DefaultPaths(request)
+	if err != nil {
+		return fmt.Sprintf("неизвестна (%v)", err)
+	}
+	store, err := accounts.Load(paths)
+	if err != nil {
+		return fmt.Sprintf("неизвестна (%v)", err)
+	}
+	if email := store.ActiveEmail(); email != "" {
+		return email
+	}
+	return "неизвестна (в хранилище chooks account нет активной)"
 }
 
 // cloudGoVersion — «go1.26.12-X:nodwarf5» → «1.26.12»

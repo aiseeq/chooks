@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/aiseeq/chooks/internal/questioncheck"
 )
 
 // Пометка на экране следует исходу проверки: сбой судьи и чужая или прежняя
@@ -54,5 +56,26 @@ func TestReadStopMark(t *testing.T) {
 				t.Fatalf("mark %+v, err %v, want %+v", mark, err, tc.want)
 			}
 		})
+	}
+}
+
+// Время записи несёт свой сдвиг: летом и зимой начало остановки сверяется с
+// ним, а не с часом, вычтенным заранее
+func TestReadStopMarkUsesOffset(t *testing.T) {
+	for _, at := range []string{"2026-07-01T12:00:00+02:00", "2026-12-24T12:00:00+01:00"} {
+		started, err := time.Parse(time.RFC3339, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		final, yes, no := "тест прошёл", true, false
+		if err := questioncheck.AppendJSONL(JournalPath(dir), Entry{Time: at, SessionID: "s1", Event: EventStop, Outcome: OutcomePass, Final: &final, Sourced: &yes, Marked: &no}); err != nil {
+			t.Fatal(err)
+		}
+		for since, want := range map[time.Time]string{started.UTC().Add(900 * time.Millisecond): MarkPassed, started.UTC().Add(2 * time.Second): MarkFailed} {
+			if mark, err := ReadStopMark(dir, "s1", since); err != nil || mark.Kind != want {
+				t.Errorf("%s since %s: mark %+v, err %v, want %s", at, since, mark, err, want)
+			}
+		}
 	}
 }

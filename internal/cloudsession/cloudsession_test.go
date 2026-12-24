@@ -179,6 +179,12 @@ func TestStartRefuses(t *testing.T) {
 			git(t, w.Dir, "remote", "add", "origin", "git@github.com:aiseeq/graft.git")
 			write(t, filepath.Join(w.Dir, "a.txt"), "changed\n")
 		}, want: "есть незакоммиченное"},
+		"git не ответил": {set: func(_ *testing.T, w *world) {
+			w.Dir = filepath.Join(w.root, "source")
+			w.Git = func(context.Context, string, bool, ...string) (string, error) {
+				return "", errors.New("signal: killed")
+			}
+		}, want: "signal: killed"},
 		"ветка не отправлена": {request: Request{Ref: "absent"}, want: "сначала отправь ветку"},
 		"опция вместо ветки":  {request: Request{Ref: "--upload-pack=x"}, want: "нужна ветка"},
 		"версия Go": {set: func(_ *testing.T, w *world) { w.GoVersion = "devel" }, request: Request{Prepare: true},

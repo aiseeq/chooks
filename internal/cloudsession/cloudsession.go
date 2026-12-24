@@ -46,7 +46,7 @@ const Rules = `Rules of this session, they outrank the task below:
 var prepareScript string
 
 // ErrUntrusted — клиент спросил, доверять ли папке копии
-var ErrUntrusted = errors.New("Claude Code не доверяет папке копии")
+var ErrUntrusted = errors.New("папке копии Claude Code не доверяет")
 
 // Launcher — внешний мир запуска; тесты подменяют его
 type Launcher struct {
@@ -137,7 +137,7 @@ func (l Launcher) task(request Request) (string, error) {
 		path, err = request.TaskFile, nil
 	}
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("файл задания: %w", err)
 	}
 	private, err := l.private(path)
 	if err != nil {
@@ -169,13 +169,13 @@ func (l Launcher) task(request Request) (string, error) {
 func (l Launcher) private(path string) (bool, error) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("путь %s: %w", path, err)
 	}
 	root := l.Private
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolved
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return false, err
+		return false, fmt.Errorf("каталог закрытых проектов %s: %w", root, err)
 	}
 	for _, p := range []string{path, real} {
 		for _, r := range []string{l.Private, root} {
@@ -197,9 +197,15 @@ func (l Launcher) checkDir(ctx context.Context, repository string) error {
 	if private {
 		return fmt.Errorf("запуск из закрытых проектов (%s): в облако оттуда ничего не отдают", l.Private)
 	}
+	if !insideRepository(l.Dir) {
+		return nil
+	}
 	remotes, err := l.Git(ctx, l.Dir, false, "remote", "-v")
-	if err != nil || !regexp.MustCompile(`github\.com[:/]`+owner+`/`+repository+`(\.git)?\s`).MatchString(remotes) {
-		return nil //nolint:nilerr // каталог вне git или другой репозиторий: сверять нечего
+	if err != nil {
+		return fmt.Errorf("репозиторий папки %s: %w", l.Dir, err)
+	}
+	if !regexp.MustCompile(`github\.com[:/]`+owner+`/`+repository+`(\.git)?\s`).MatchString(remotes) {
+		return nil
 	}
 	status, err := l.Git(ctx, l.Dir, false, "status", "--porcelain")
 	if err != nil {
@@ -211,6 +217,20 @@ func (l Launcher) checkDir(ctx context.Context, repository string) error {
 	return nil
 }
 
+// insideRepository — в папке или выше неё есть .git
+func insideRepository(dir string) bool {
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+}
+
 // checkPublic — GitHub без входа отвечает, что репозиторий публичный
 func (l Launcher) checkPublic(ctx context.Context, repository string) error {
 	ctx, cancel := context.WithTimeout(ctx, publicTimeout)
@@ -218,7 +238,7 @@ func (l Launcher) checkPublic(ctx context.Context, repository string) error {
 	url := l.APIBase + "/repos/" + owner + "/" + repository
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("запрос %s: %w", url, err)
 	}
 	response, err := l.HTTP.Do(request)
 	if err != nil {
@@ -244,11 +264,11 @@ func (l Launcher) checkPublic(ctx context.Context, repository string) error {
 // lock не даёт двум запускам менять одну копию; второй ждёт первого
 func (l Launcher) lock(repository string) (func(), error) {
 	if err := os.MkdirAll(l.Copies, 0o755); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("папка копий: %w", err)
 	}
 	file, err := os.OpenFile(filepath.Join(l.Copies, repository+".lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("замок копии: %w", err)
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
 		return nil, errors.Join(err, file.Close())
@@ -262,7 +282,7 @@ func (l Launcher) lock(repository string) (func(), error) {
 func (l Launcher) clone(ctx context.Context, dir string, request Request) (string, error) {
 	url := l.CloneBase + "/" + owner + "/" + request.Repository + ".git"
 	if err := os.RemoveAll(dir); err != nil {
-		return "", err
+		return "", fmt.Errorf("прежняя копия: %w", err)
 	}
 	if _, err := l.Git(ctx, l.Copies, true, "clone", "--quiet", url, dir); err != nil {
 		return "", fmt.Errorf("копия %s: %w", url, err)

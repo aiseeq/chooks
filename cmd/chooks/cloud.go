@@ -188,7 +188,7 @@ func cloudClient(ctx context.Context, dir string, args []string) (string, error)
 	cmd.WaitDelay = 5 * time.Second
 	terminal, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 50, Cols: 400})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("запуск claude: %w", err)
 	}
 	defer terminal.Close()
 	copied := make(chan struct{})

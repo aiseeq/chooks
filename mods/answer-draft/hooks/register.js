@@ -118,7 +118,7 @@ export function register(on) {
       settled = await settle($, { turnId: e.turnId })
       step = e.turnId + ':' + e.index
     }
-    const result = yield* next(e)
+    const result = yield* next(e) //nolint:frontend-money-arithmetic glint#money-arithmetic-yield-star-1224
     if (isMainAnswer(e, result)) {
       // Прежний ответ ещё открыт, если запись итога в начале шага не удалась
       settled ??= await settle($, { turnId: e.turnId })

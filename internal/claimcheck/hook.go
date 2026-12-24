@@ -317,8 +317,7 @@ func (h Hook) secondAnswer(ctx context.Context, entry Entry, event StopEvent, st
 			ctx, cancel := context.WithTimeout(ctx, h.Budget)
 			defer cancel()
 			judged := entry
-			// Сбой судьи — в журнале своей строкой
-			if _, err := h.stopReasons(ctx, event, &judged, started); err == nil {
+			if _, err := h.stopReasons(ctx, event, &judged, started); err == nil { //nolint:error-checked-only-for-success stopReasons logs the failure in the journal before returning
 				entry = judged
 			}
 		}

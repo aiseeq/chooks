@@ -142,6 +142,10 @@ func sectionAt(lines []string, headings []int, line int) string {
 // вместе укладываются в этот размер; больше — просьба перечитать
 const sectionsLimit = 8192
 
+// shortSectionsLimit — тот же предел для скилла, которого нет среди
+// исключений: он нужен не в каждой работе, и агент вызовет его сам
+const shortSectionsLimit = 2048
+
 // preambleTitle — имя текста до первого заголовка
 const preambleTitle = "начало файла, до первого заголовка"
 

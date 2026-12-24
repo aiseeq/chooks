@@ -75,6 +75,8 @@ type ToolConfig struct {
 	ActivateOnClick bool `yaml:"activate_on_click"`
 
 	Prompt string `yaml:"prompt,omitempty"`
+	// FullSections — скиллы, для которых большие правки выдаются разделами
+	FullSections []string `yaml:"full_sections,omitempty"`
 }
 
 // LoadConfig загружает конфигурацию из файла.

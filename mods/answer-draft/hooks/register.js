@@ -61,6 +61,13 @@ export function withMark(marks, mark) {
 
 const isMainAnswer = (e, result) => e.agentId === undefined && result.toolUses.length === 0 && norm(result.answer) !== ''
 
+// Объявлена на верхнем уровне: в другие функции Claude Code передать $ не даёт
+async function put($, id, step, mark) {
+  const at = clock(await $.clock.now())
+  const { value } = await $.state.get({ plugin: 'answer-draft', key: 'mark', id })
+  await $.state.set({ plugin: 'answer-draft', key: 'mark', id }, withMark(value, { step, at, note: '', ...mark }))
+}
+
 export function register(on) {
   // Номер запроса к модели в главном цикле. Одинаковые тексты различает он:
   // сообщение помнит, при каком запросе его нарисовали впервые, и берёт только
@@ -70,19 +77,13 @@ export function register(on) {
   // Ключ ответа, чья проверка ещё не кончилась
   let open
 
-  const put = async ($, id, mark) => {
-    const at = clock(await $.clock.now())
-    const { value } = await $.state.get({ plugin: 'answer-draft', key: 'mark', id })
-    await $.state.set({ plugin: 'answer-draft', key: 'mark', id }, withMark(value, { step, at, note: '', ...mark }))
-  }
-
   // Пометка ставится, как только ответ модели закончен, до запуска Stop-хуков
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) step++
     const result = yield* next(e)
     if (isMainAnswer(e, result)) {
       open = keyOf(result.answer)
-      await put($, open, { kind: 'checking' })
+      await put($, open, step, { kind: 'checking' })
     }
     return result
   })
@@ -92,9 +93,9 @@ export function register(on) {
     const id = keyOf(e.last_assistant_message)
     const started = await $.clock.now()
     open = id
-    await put($, id, { kind: 'checking' })
+    await put($, id, step, { kind: 'checking' })
     const result = await next(e)
-    await put($, id, markOf(await verdictOf($, e.session_id, started), result?.block))
+    await put($, id, step, markOf(await verdictOf($, e.session_id, started), result?.block))
     open = undefined
     return result
   })
@@ -102,7 +103,7 @@ export function register(on) {
   // Прерванный ход до Stop-хуков не доходит: пометка не остаётся «на проверке»
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined && e.isAborted && open !== undefined) {
-      await put($, open, { kind: 'aborted' })
+      await put($, open, step, { kind: 'aborted' })
       open = undefined
     }
     return next(e)

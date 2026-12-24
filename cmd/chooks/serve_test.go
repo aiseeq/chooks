@@ -969,7 +969,7 @@ var (
 	fixtureClock  = regexp.MustCompile(`\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(\.\d+)?`)
 	fixtureTSVNum = regexp.MustCompile(`(?m)^([^\t]*\t[^\t]*\t[^\t]*)\t\d+\t\d+`)
 	fixtureStages = regexp.MustCompile(`=\d+(ms)?`)
-	fixtureMS     = regexp.MustCompile(`(elapsed_ms|timeout_ms|latency_ms|ms)=\d+`)
+	fixtureMS     = regexp.MustCompile(`(elapsed_ms|timeout_ms|ms)=\d+`)
 	fixtureJSONMS = regexp.MustCompile(`"(latency_ms|slot_wait_ms)":\d+`)
 )
 
@@ -1241,6 +1241,9 @@ func TestDaemonSessionHooksMatchCLI(t *testing.T) {
 // an empty result would otherwise make a daemon that skipped claim-stop look equal.
 func TestDaemonClaimStopMatchesCLI(t *testing.T) {
 	zone := "Asia/Tokyo"
+	if _, offset := time.Now().Zone(); offset == 9*3600 {
+		zone = "UTC" // пояс вызова обязан отличаться от пояса процесса демона
+	}
 	transcriptText := `{"type":"user","message":{"role":"user","content":"сделай"},"timestamp":"2026-11-23T00:00:00Z","origin":{"kind":"human"}}` + "\n" +
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Готово: тест прошёл."}]},"timestamp":"2026-11-23T00:00:05Z"}` + "\n"
 	runs := filepath.Join(t.TempDir(), "cli-runs")

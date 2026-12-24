@@ -572,6 +572,8 @@ func TestInputTimesLocal(t *testing.T) {
 	}
 	// Пояс вызова хука важнее пояса процесса, и только вызовам он нужен тоже
 	in.Location = time.FixedZone("JST", 9*3600)
+	in.Context.RecentTools = []Tool{{Time: "2026-12-09T02:10:00Z", Name: "Read"}}
+	in.Context.MatchingTools = []Tool{{Time: "2026-12-09T02:11:00Z", Name: "Grep"}}
 	for _, callsOnly := range []bool{false, true} {
 		in.CallsOnly = callsOnly
 		data, err := json.Marshal(in)

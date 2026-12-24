@@ -66,7 +66,8 @@ func TestStopLateMarkJoinsFinalJudge(t *testing.T) {
 	}})
 	h.Prompt = "v9"
 	got := h.Stop(context.Background(), stopEvent(t))
-	if !got.Block || !strings.Contains(got.Reason, lateText) || !strings.Contains(got.Reason, "Итоговое утверждение: «тест прошёл»") {
+	if !got.Block || !strings.Contains(got.Reason, lateText) || !strings.Contains(got.Reason, "Итоговое утверждение: «тест прошёл»") ||
+		!strings.Contains(got.Reason, "Учти это в том же ответе") || strings.Contains(got.Reason, "ответь одной строкой") {
 		t.Fatalf("outcome %+v", got)
 	}
 	if entries := journal(t, h); !slices.Equal(outcomes(entries), []string{OutcomeBlock}) || timeMarked(entries) != 1 {

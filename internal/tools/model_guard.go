@@ -2782,7 +2782,7 @@ func modelValueFlag(name, flag string) bool {
 // candidatesFromArgs — модели из слов клиента. Слова claude — пары «опция
 // значение» из scanClaudeArguments: --opt=value и кластеры там уже разобраны
 func candidatesFromArgs(name string, args []word, files modelFiles) []modelCandidate {
-	if name == "worker" && !workerBench(args) {
+	if name == "worker" && workerChecksModel(args) {
 		return nil
 	}
 	var agentOverrides map[string]bool
@@ -2800,11 +2800,15 @@ func candidatesFromArgs(name string, args []word, files modelFiles) []modelCandi
 	return found
 }
 
-// workerBench — есть ли у worker флаг --bench: с ним worker берёт модель вне
-// списка без допуска, и её судит хук. Без него worker сам сверяет модель со
-// списком и с допуском тикета, который назван в брифе: хук брифа не видит
-func workerBench(args []word) bool {
-	return slices.ContainsFunc(args, func(arg word) bool {
+// workerChecksModel — сверит ли модель сам worker: run и ask сверяют её со
+// списком и с допуском тикета, который назван в брифе, а хук брифа не видит.
+// С --bench worker берёт модель вне списка без допуска, а worker pc запускает
+// чужую команду: там модель судит хук
+func workerChecksModel(args []word) bool {
+	if len(args) == 0 || args[0].text != "run" && args[0].text != "ask" {
+		return false
+	}
+	return !slices.ContainsFunc(args, func(arg word) bool {
 		flag, _, _ := strings.Cut(arg.text, "=")
 		return flag == "--bench" || flag == "-bench"
 	})

@@ -85,9 +85,10 @@ async function put($, id, step, mark, written) {
 // пометку «на проверке» навсегда
 //
 // Меняет его пометку на итог и возвращает { id, marks }. Ответ забывается только
-// после записи итога: сбой посередине повторит следующее событие. Версия не даёт
-// запоздавшему событию стереть уже следующий ответ
-async function settle($, { turnId, isAborted }) {
+// после записи итога: сорванная запись сразу повторяется, а если сорвалась и
+// вторая, её повторит следующее событие. Версия не даёт запоздавшему событию
+// стереть уже следующий ответ
+async function settle($, { turnId, isAborted }, retry = true) {
   try {
     const { value: open, version } = await $.state.get({ plugin: 'answer-draft', key: 'open' })
     if (!open) return undefined
@@ -97,7 +98,7 @@ async function settle($, { turnId, isAborted }) {
     return { id: open.id, marks }
   } catch (err) {
     $.ui.log('mark not settled: ' + err, { to: 'debug' })
-    return undefined
+    return retry ? settle($, { turnId, isAborted }, false) : undefined
   }
 }
 

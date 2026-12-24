@@ -75,8 +75,7 @@ func (e Entry) stopMark() StopMark {
 		return StopMark{Kind: MarkNoFact}
 	case *e.Marked:
 		// Ответ сам оговаривает итог: «по памяти», «со слов X». Источник при этом
-		// бывает, но судья путает его с просьбой ответить по памяти, поэтому
-		// оговорка важнее
+		// бывает, но это чужие слова, а не своя проверка: оговорка важнее
 		return StopMark{Kind: MarkMarked}
 	}
 	return StopMark{Kind: MarkPassed}

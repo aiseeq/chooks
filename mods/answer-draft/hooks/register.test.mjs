@@ -137,12 +137,23 @@ test('после перезагрузки старый ответ не берё�
   assert.equal(await s.draw('old', 'Готово.'), 'Готово.')
 })
 
-test('сбой записи итога: пометку сменит следующее событие', async () => {
+test('один сбой записи итога: рамка сменяется в том же конце хода', async () => {
+  for (const isAborted of [false, true]) {
+    const s = session()
+    await s.step('Ответ')
+    await s.draw('a', 'Ответ')
+    s.failSet.left = 1
+    await s.complete({ isAborted })
+    assert.match(await s.draw('a', 'Ответ'), isAborted ? /ХОД ПРЕРВАН/ : /ПРОВЕРЕНО ===/)
+  }
+})
+
+test('два сбоя записи итога подряд: пометку сменит следующее событие', async () => {
   for (const isAborted of [false, true]) {
     const s = session()
     await s.step('Ответ', { turnId: 't' })
     await s.draw('a', 'Ответ')
-    s.failSet.left = 1
+    s.failSet.left = 2
     await s.complete({ isAborted })
     assert.match(await s.draw('a', 'Ответ'), /ЧЕРНОВИК/)
     s.failSet.left = 0
@@ -171,7 +182,7 @@ test('сбой записи в начале шага, который сам да
   const s = session()
   await s.step('Первый', { turnId: 't' })
   await s.draw('a', 'Первый')
-  s.failSet.left = 1
+  s.failSet.left = 2
   await s.step('Второй', { turnId: 't' })
   assert.match(await s.draw('a', 'Первый'), /ВОЗВРАЩЁН/)
   assert.match(await s.draw('b', 'Второй'), /ЧЕРНОВИК/)

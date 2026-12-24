@@ -5,14 +5,12 @@ set -euo pipefail
 repo=$(git rev-parse --show-toplevel)
 export DEBIAN_FRONTEND=noninteractive
 
-# Tools the tests expect in /usr/bin; the machine's own git is older than the tests need
+# Tools the tests expect in /usr/bin. The machine's own git is older than the tests need,
+# and the network rules let in its sources but no newer package
 need_git=2.54
 new_enough() { [ "$(printf '%s\n' "$need_git" "$(/usr/bin/git version | cut -d' ' -f3)" | sort -V | head -1)" = "$need_git" ]; }
 apt-get update -qq || true
 [ -x /usr/bin/time ] || apt-get install -y -qq time
-if ! new_enough; then
-  add-apt-repository -y ppa:git-core/ppa && apt-get update -qq && apt-get install -y -qq git || true
-fi
 if ! new_enough; then
   apt-get install -y -qq build-essential libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev gettext
   src=$(mktemp -d)

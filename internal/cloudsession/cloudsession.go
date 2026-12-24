@@ -204,7 +204,7 @@ func (l Launcher) checkDir(ctx context.Context, repository string) error {
 	if err != nil {
 		return fmt.Errorf("репозиторий папки %s: %w", l.Dir, err)
 	}
-	if !regexp.MustCompile(`github\.com[:/]`+owner+`/`+repository+`(\.git)?\s`).MatchString(remotes) {
+	if !regexp.MustCompile(`github\.com[:/]` + owner + `/` + repository + `(\.git)?\s`).MatchString(remotes) {
 		return nil
 	}
 	status, err := l.Git(ctx, l.Dir, false, "status", "--porcelain")
@@ -288,12 +288,13 @@ func (l Launcher) clone(ctx context.Context, dir string, request Request) (strin
 		return "", fmt.Errorf("копия %s: %w", url, err)
 	}
 	if request.Ref != "" {
-		commit, err := l.Git(ctx, dir, true, "rev-parse", "--verify", "--quiet", "origin/"+request.Ref+"^{commit}")
-		if err != nil {
-			commit, err = l.Git(ctx, dir, true, "rev-parse", "--verify", "--quiet", request.Ref+"^{commit}")
-		}
-		if err != nil {
-			return "", fmt.Errorf("--ref %s: на %s такого нет, сначала отправь ветку", request.Ref, url)
+		// Сначала ветка, потом тег или коммит
+		commit, branchErr := l.Git(ctx, dir, true, "rev-parse", "--verify", "origin/"+request.Ref+"^{commit}")
+		if branchErr != nil {
+			var err error
+			if commit, err = l.Git(ctx, dir, true, "rev-parse", "--verify", request.Ref+"^{commit}"); err != nil {
+				return "", fmt.Errorf("--ref %s: на %s такого нет, сначала отправь ветку: %w", request.Ref, url, errors.Join(branchErr, err))
+			}
 		}
 		if _, err := l.Git(ctx, dir, true, "checkout", "--quiet", "-B", "cloud", strings.TrimSpace(commit)); err != nil {
 			return "", err

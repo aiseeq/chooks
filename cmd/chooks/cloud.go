@@ -33,7 +33,7 @@ const (
 // newCloudCmd создаёт команду запуска облачной сессии
 func newCloudCmd() *cobra.Command {
 	var request cloudsession.Request
-	var copyDir string
+	var bare bool
 	cmd := &cobra.Command{
 		Use:   "cloud <репозиторий> --task-file <файл>",
 		Short: "Отдать задание облачной сессии Claude на публичном репозитории",
@@ -46,8 +46,9 @@ func newCloudCmd() *cobra.Command {
 К заданию команда сама добавляет запреты: без коннекторов, push и PR. Прав на
 запись в GitHub у сессии нет, поэтому правки она отдаёт диффом в ответе.
 
---prepare добавляет подготовку машины: свежий git, Go той же версии, что здесь,
-lex, time и обычный пользователь вместо root. Без неё часть тестов упадёт.
+Машину сессия сначала готовит, это около минуты: свежий git, Go той же версии,
+что здесь, lex, time и обычный пользователь вместо root. Без этого часть тестов
+падает. Заданию без сборки и тестов хватит --no-prepare.
 
 Копия лежит в ~/.cache/chooks/cloud/repo, одной папке на все репозитории. При
 первом запуске Claude Code спросит о доверии к ней, и команда остановится:
@@ -57,7 +58,7 @@ lex, time и обычный пользователь вместо root. Без �
 select:mcp__claude-code-remote__list_events); он виден и на claude.ai/code.
 Сессия принадлежит учётке, с которой создана: под другой её не прочесть.
 Расход идёт из той же подписки.`,
-		Example: "  chooks cloud graft --ref my-branch --prepare --task-file /tmp/task.md",
+		Example: "  chooks cloud graft --ref my-branch --task-file /tmp/task.md",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			call, err := commandRequest(cmd)
@@ -69,16 +70,14 @@ select:mcp__claude-code-remote__list_events); он виден и на claude.ai/
 				return err
 			}
 			request.Repository = args[0]
-			if copyDir == "" {
-				cache, err := os.UserCacheDir()
-				if err != nil {
-					return err
-				}
-				copyDir = filepath.Join(cache, "chooks", "cloud", "repo")
+			cache, err := os.UserCacheDir()
+			if err != nil {
+				return err
 			}
+			request.Prepare = !bare
 			launcher := cloudsession.Launcher{
 				HTTP: http.DefaultClient, APIBase: "https://api.github.com", CloneBase: "https://github.com",
-				Dir: call.Cwd, Copy: copyDir, Private: filepath.Join(home, "work"), Git: cloudGit, Claude: cloudClient,
+				Dir: call.Cwd, Copy: filepath.Join(cache, "chooks", "cloud", "repo"), Private: filepath.Join(home, "work"), Git: cloudGit, Claude: cloudClient,
 			}
 			if request.Prepare {
 				version, err := exec.CommandContext(cmd.Context(), "go", "env", "GOVERSION").Output()
@@ -98,8 +97,7 @@ select:mcp__claude-code-remote__list_events); он виден и на claude.ai/
 	}
 	cmd.Flags().StringVar(&request.TaskFile, "task-file", "", "файл с заданием")
 	cmd.Flags().StringVar(&request.Ref, "ref", "", "опубликованная ветка, тег или коммит (по умолчанию основная ветка)")
-	cmd.Flags().BoolVar(&request.Prepare, "prepare", false, "подготовить машину для тестов")
-	cmd.Flags().StringVar(&copyDir, "copy", "", "папка копии, стирается при каждом запуске (по умолчанию ~/.cache/chooks/cloud/repo)")
+	cmd.Flags().BoolVar(&bare, "no-prepare", false, "не готовить машину: заданию не нужны ни сборка, ни тесты")
 	if err := cmd.MarkFlagRequired("task-file"); err != nil {
 		panic(err)
 	}
@@ -159,17 +157,21 @@ func publicGitEnv(environ []string, home string) []string {
 	return env
 }
 
-// cloudClientEnv — окружение клиента: загрузка копии без вопроса, без
-// переменных вызвавшей сессии и без подмены модели
+// cloudClientEnv — окружение клиента: загрузка копии без вопроса и только то,
+// что нужно ему самому. Ключи, модель и переменные вызвавшей сессии остаются здесь
 func cloudClientEnv(environ []string) []string {
 	env := []string{"CCR_FORCE_BUNDLE=1", "CLAUDE_CODE_ASK_BEFORE_CLOUD_UPLOAD=0", "TERM=xterm-256color"}
 	for _, entry := range environ {
 		name, _, _ := strings.Cut(entry, "=")
-		if name != "CLAUDE_CONFIG_DIR" && (strings.HasPrefix(name, "CLAUDE") || strings.HasPrefix(name, "ANTHROPIC_")) ||
-			strings.HasPrefix(name, "CCR_") || name == "TERM" {
-			continue
+		switch strings.ToUpper(name) {
+		case "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "CLAUDE_CONFIG_DIR",
+			"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR":
+			env = append(env, entry)
+		default:
+			if strings.HasPrefix(name, "LC_") || strings.HasPrefix(name, "XDG_") {
+				env = append(env, entry)
+			}
 		}
-		env = append(env, entry)
 	}
 	return env
 }

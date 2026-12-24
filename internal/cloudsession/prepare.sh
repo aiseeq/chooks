@@ -21,7 +21,8 @@ new_enough || { echo "prepare: git is still $(git version)" >&2; exit 1; }
 
 # Go of the home machine, where /usr/bin finds it
 goroot=$(cd / && GOTOOLCHAIN=go@GO_VERSION@ go env GOROOT)
-[ -d /usr/local/go-home ] || cp -a "$goroot" /usr/local/go-home
+rm -rf /usr/local/go-home
+cp -a "$goroot" /usr/local/go-home
 ln -sf /usr/local/go-home/bin/go /usr/local/go-home/bin/gofmt /usr/bin/
 # lex reports its version only when built from a git clone
 if ! [ -x /usr/local/bin/lex ]; then
@@ -56,5 +57,8 @@ dev git config --global user.name dev
 dev git config --global user.email dev@example.com
 dev go mod download
 
+git_version=$(dev git version)
+go_version=$(dev go version)
 lex_version=$(dev lex --version)
-echo "prepare: done: $(dev git version), $(dev go version), $lex_version, user $(dev id -un)"
+user=$(dev id -un)
+echo "prepare: done: $git_version, $go_version, $lex_version, user $user"

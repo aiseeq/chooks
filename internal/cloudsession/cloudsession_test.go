@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // world — запуск с настоящим git, поддельными GitHub и клиентом
@@ -240,6 +241,24 @@ func TestStartKeepsForeignFolder(t *testing.T) {
 	}
 }
 
+// Копию держит соседний запуск: ждём, а отмена ожидание кончает
+func TestStartWaitsForCopy(t *testing.T) {
+	w := newWorld(t)
+	unlock, err := w.lock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := w.lock(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("занятая копия: %v", err)
+	}
+	time.AfterFunc(300*time.Millisecond, unlock)
+	if _, err := w.start(Request{}); err != nil {
+		t.Errorf("освобождённая копия: %v", err)
+	}
+}
+
 // Чужие правки рядом не мешают: дерево другого репозитория и чистое дерево
 // этого же
 func TestStartFromOtherTrees(t *testing.T) {
@@ -268,6 +287,11 @@ func TestStartWithoutSessionID(t *testing.T) {
 	w.Claude = func(context.Context, string, []string) (string, error) { return "Trust this folder?", ErrUntrusted }
 	if _, err := w.start(Request{}); !errors.Is(err, ErrUntrusted) || !strings.Contains(err.Error(), w.Copy) || strings.Contains(err.Error(), "могла создаться") {
 		t.Errorf("недоверенная папка: %v", err)
+	}
+	w.output = "View: https://claude.ai/code/session_01A"
+	w.Claude = func(context.Context, string, []string) (string, error) { return w.output, nil }
+	if session, err := w.start(Request{}); err == nil {
+		t.Errorf("оборванный номер принят: %+v", session)
 	}
 	failed := errors.New("exit status 1")
 	w.Claude = func(context.Context, string, []string) (string, error) { return "", failed }

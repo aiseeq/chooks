@@ -34,6 +34,9 @@ const (
 // publicTimeout — срок ответа GitHub о том, что репозиторий публичный
 const publicTimeout = 15 * time.Second
 
+// lockTimeout — сколько ждать соседний запуск: его загрузка копии и клиент
+const lockTimeout = 10 * time.Minute
+
 // Rules — запреты, с которых начинается каждое задание
 const Rules = `Rules of this session, they outrank the task below:
 - Do not use any connector or MCP server, even if one is available.
@@ -79,7 +82,8 @@ type Session struct {
 }
 
 var (
-	sessionURL = regexp.MustCompile(`claude\.ai/code/(session_[A-Za-z0-9]+)`)
+	// Номер полный, только если вывод на нём не оборвался
+	sessionURL = regexp.MustCompile(`claude\.ai/code/(session_[A-Za-z0-9]+)[?\s]`)
 	goVersion  = regexp.MustCompile(`^\d+\.\d+(\.\d+)?$`)
 )
 
@@ -101,7 +105,7 @@ func (l Launcher) Start(ctx context.Context, request Request) (Session, error) {
 	if err := l.checkPublic(ctx, request.Repository); err != nil {
 		return Session{}, err
 	}
-	unlock, err := l.lock()
+	unlock, err := l.lock(ctx)
 	if err != nil {
 		return Session{}, err
 	}
@@ -260,8 +264,9 @@ func (l Launcher) checkPublic(ctx context.Context, repository string) error {
 	return nil
 }
 
-// lock не даёт двум запускам менять одну копию; второй ждёт первого
-func (l Launcher) lock() (func(), error) {
+// lock не даёт двум запускам менять одну копию; второй ждёт первого, пока не
+// кончится lockTimeout
+func (l Launcher) lock(ctx context.Context) (func(), error) {
 	parent := filepath.Dir(l.Copy)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return nil, fmt.Errorf("папка копий: %w", err)
@@ -270,10 +275,22 @@ func (l Launcher) lock() (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("замок копии: %w", err)
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
-		return nil, errors.Join(err, file.Close())
+	ctx, cancel := context.WithTimeout(ctx, lockTimeout)
+	defer cancel()
+	for {
+		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { file.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			return nil, errors.Join(fmt.Errorf("замок копии: %w", err), file.Close())
+		}
+		select {
+		case <-ctx.Done():
+			return nil, errors.Join(fmt.Errorf("копию %s держит другой запуск: %w", l.Copy, ctx.Err()), file.Close())
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
-	return func() { file.Close() }, nil
 }
 
 // checkOwnCopy — на месте копии пусто или прошлая копия с публичного адреса;

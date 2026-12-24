@@ -17,13 +17,14 @@ import (
 func TestCloudClient(t *testing.T) {
 	bin := t.TempDir()
 	script := "#!/bin/sh\n[ -t 0 ] && [ -t 1 ] || { echo no terminal; exit 1; }\n" +
-		"printf '\\033[1mView:\\033[0m https://claude.ai/code/session_x\\r\\n'\necho \"$1 $CCR_FORCE_BUNDLE $CLAUDE_CODE_ASK_BEFORE_CLOUD_UPLOAD [$CLAUDECODE$ANTHROPIC_MODEL]\"\n"
+		"printf '\\033[1mView:\\033[0m https://claude.ai/code/session_x\\r\\n'\necho \"$1 $CCR_FORCE_BUNDLE $CLAUDE_CODE_ASK_BEFORE_CLOUD_UPLOAD [$CLAUDECODE$ANTHROPIC_MODEL$SOME_TOKEN]\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("CLAUDECODE", "1")
 	t.Setenv("ANTHROPIC_MODEL", "other")
+	t.Setenv("SOME_TOKEN", "secret")
 	output, err := cloudClient(context.Background(), t.TempDir(), []string{"--cloud"})
 	if want := "View: https://claude.ai/code/session_x\n--cloud 1 0 []\n"; err != nil || output != want {
 		t.Errorf("вывод %q, %v; нужен %q", output, err, want)

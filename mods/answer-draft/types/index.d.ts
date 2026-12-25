@@ -2,7 +2,8 @@ declare module 'claude-code' {
   interface PluginState {
     'answer-draft': {
       mark: StateFamily<{ step: string; kind: string; at: string; note: string }[]>
-      open: { id: string; step: string; turnId: string; since: number } | null
+      open: { id: string; step: string; since: number; then?: string } | null
+      waiting: { id: string; step: string }[]
     }
   }
 }

@@ -487,7 +487,7 @@ func TestClaimStopHook(t *testing.T) {
 			}
 			var out stopBlockOutput
 			if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || out.Decision != "block" ||
-				!strings.Contains(out.Reason, "«тест прошёл». Чем проверить: go test") || !strings.Contains(out.Reason, "под той же пометкой") {
+				!strings.Contains(out.Reason, "«тест прошёл». Чем проверить: go test") || !strings.Contains(out.Reason, "под пометкой «ЧЕРНОВИК, НА ПРОВЕРКЕ»") {
 				t.Fatalf("block output %q %v", stdout.String(), err)
 			}
 		})

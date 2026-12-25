@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestDraftText(t *testing.T) {
+func TestFindDraft(t *testing.T) {
 	for _, tc := range []struct{ name, answer, want string }{
 		{"рамка из знаков", "Ответ Ивану:\n\n=== ЧЕРНОВИК, НА ПРОВЕРКЕ ===\n\nРелиз завтра.", "Релиз завтра."},
 		{"голая строка", "Готово.\n\nЧЕРНОВИК, НА ПРОВЕРКЕ\n\nРелиз завтра.", "Релиз завтра."},
@@ -19,7 +19,11 @@ func TestDraftText(t *testing.T) {
 		{"код из нескольких строк", "**ЧЕРНОВИК, НА ПРОВЕРКЕ**\n`Релиз\nзавтра`\nДальше.", "Релиз\nзавтра"},
 		{"код до пометки не входит", "```\ngo test\n```\n**ЧЕРНОВИК, НА ПРОВЕРКЕ**\nРелиз завтра.", "Релиз завтра."},
 		{"код внутри строки — не абзац", "**ЧЕРНОВИК, НА ПРОВЕРКЕ**\n`main` и `dev` слиты, релиз завтра", "`main` и `dev` слиты, релиз завтра"},
+		{"проверенный текст", "Исправил срок.\n\n**ТЕКСТ ПРОВЕРЕН.** Ивану:\n\n`Релиз завтра.`\n\nПроверил: `a07277f212cc98040`", "Релиз завтра."},
+		{"проверенный и новый черновик", "=== ТЕКСТ ПРОВЕРЕН ===\nРелиз завтра.\n=== ЧЕРНОВИК, НА ПРОВЕРКЕ ===\nТест готов.", "Релиз завтра.\n\nТест готов."},
 
+		{"рассказ о проверенном", "Пометку «ТЕКСТ ПРОВЕРЕН» ставим после проверки.\nДальше.", ""},
+		{"проверен строчными", "Текст проверен.\nДальше.", ""},
 		{"обычный ответ", "Тест прошёл, файл на месте.", ""},
 		{"рассказ в кавычках", "Тексты показываем с пометкой «ЧЕРНОВИК, НА ПРОВЕРКЕ», потом пишем итог.\nДальше.", ""},
 		{"рассказ с начала строки", "ЧЕРНОВИК, НА ПРОВЕРКЕ — так помечен текст для людей.\nДальше.", ""},
@@ -33,8 +37,8 @@ func TestDraftText(t *testing.T) {
 		{"слова рамки мода", "ЧЕРНОВИК === НА ПРОВЕРКЕ === 12:00 ===\nДальше.", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := DraftText(tc.answer); got != tc.want {
-				t.Fatalf("DraftText(%q) = %q, want %q", tc.answer, got, tc.want)
+			if got := FindDraft(tc.answer).Text; got != tc.want {
+				t.Fatalf("FindDraft(%q) = %q, want %q", tc.answer, got, tc.want)
 			}
 		})
 	}
@@ -61,7 +65,7 @@ func TestStopJudgesDraftText(t *testing.T) {
 				ev("user", "2026-01-01T00:00:00Z", "напиши Ивану"),
 				ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "text", "text": answer}}),
 			)
-			got := h.Stop(context.Background(), StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: answer, Draft: DraftText(answer), StopHookActive: tc.active})
+			got := h.Stop(context.Background(), StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: answer, Draft: FindDraft(answer).Text, StopHookActive: tc.active})
 			if got.Block != tc.block || tc.block && !strings.Contains(got.Reason, "«Пётр согласовал»") {
 				t.Fatalf("outcome %+v", got)
 			}
@@ -76,5 +80,22 @@ func TestStopJudgesDraftText(t *testing.T) {
 				t.Fatalf("journal %+v", entries)
 			}
 		})
+	}
+}
+
+func TestHasCheckedLine(t *testing.T) {
+	for answer, want := range map[string]bool{
+		"Текст проверен.\n\nПроверил: `a07277f212cc98040`":     true,
+		"Готово.\n**Проверил:** нет\nПроверил: a6ff00216c546c": true,
+		"Проверил: `af0ee4d509ba6cec2` (только текст 1)":       true,
+		"Проверил в 19:43: журнал обновился":                   false,
+		"Проверил: всё на месте":                               false,
+		"Рядом стоит строка «Проверил: a07277f212cc98040»":     false,
+		"> Проверил: a07277f212cc98040":                        false,
+		"```\nПроверил: a07277f212cc98040\n```":                false,
+	} {
+		if got := HasCheckedLine(answer); got != want {
+			t.Errorf("HasCheckedLine(%q) = %v, want %v", answer, got, want)
+		}
 	}
 }

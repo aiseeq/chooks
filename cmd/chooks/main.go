@@ -109,6 +109,7 @@ func execute(ctx context.Context, request hookctx.Context) int {
 
 		newClaimCheckInputCmd(),
 		newClaimVerdictCmd(),
+		newAnswerMarksCmd(),
 		newClaimCheckBenchCmd(),
 		newUnderstandCasesCmd(),
 		newUnderstandBenchCmd(),
@@ -446,7 +447,7 @@ func handleLostHook(ctx context.Context, hookType string, lost bool, data []byte
 	}
 	if hookType == hookClaimStop {
 		input := parseSessionInputForRequest(logger, hookType, data, &request)
-		if claimcheck.DraftText(input.LastAssistantMessage) == "" {
+		if claimcheck.FindDraft(input.LastAssistantMessage).Text == "" {
 			return true, exitAllowed, nil
 		}
 		if input.StopHookActive {

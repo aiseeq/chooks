@@ -189,7 +189,7 @@ func sessionNameOf(ctx context.Context, logger core.Logger) string {
 // outcomeNoDraft — в ответе нет текста для людей, проверять нечего
 const outcomeNoDraft = "no_draft"
 
-// runClaimStop — Stop-хук claim-stop: текст для людей под пометкой черновика с
+// runClaimStop — Stop-хук claim-stop: текст для людей под пометкой черновика или проверенного с
 // утверждением без проверки не заканчивает ход, агент получает флаг. Ответ без
 // такого текста не проверяется совсем. Сбой судьи ход не держит
 func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger core.Logger, out io.Writer) {
@@ -205,7 +205,7 @@ func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger 
 	if input.AgentID != "" {
 		return
 	}
-	draft := claimcheck.DraftText(input.LastAssistantMessage)
+	draft := claimcheck.FindDraft(input.LastAssistantMessage).Text
 	if draft == "" {
 		logger.Info("claim check stop", "session", input.SessionID, "outcome", outcomeNoDraft)
 		return

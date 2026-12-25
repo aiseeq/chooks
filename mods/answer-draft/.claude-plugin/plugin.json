@@ -1,1 +1,1 @@
-{"name":"answer-draft","version":"0.0.1","description":"Marks the final answer as a draft while the Stop hooks check it, then redraws the mark with the verdict","author":{"name":"chooks"},"types":"./types/index.d.ts"}
+{"name":"answer-draft","version":"0.1.0","description":"Frames an answer that carries a text for other people as a draft until its check ends","author":{"name":"chooks"},"types":"./types/index.d.ts"}

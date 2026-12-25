@@ -126,7 +126,7 @@ tasks:
       - go build ./...
       - go test -json -timeout 0 ./...
   mod-test:
-    desc: тесты мода answer-draft (пометка ответа на экране) в node, без Claude Code
+    desc: тесты мода answer-draft (рамка черновика на экране) в node, без Claude Code
     run: [node --test mods/answer-draft/hooks/register.test.mjs]
 
 # go fix -diff ./... после go vet: модернизаторы тулчейна не оставляют правок.

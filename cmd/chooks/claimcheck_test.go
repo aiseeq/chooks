@@ -499,13 +499,15 @@ func TestClaimStopDraftEventTime(t *testing.T) {
 	clean := fixedAsker{answer: `{"final":"","sourced":true,"marked":false,"evidence":""}`, calls: new(int)}
 	for _, tc := range []struct {
 		name   string
+		mark   string
 		judge  claimcheck.Asker // nil — настоящий, который не собрать: нет списка моделей
 		active bool
 		want   string // исход в журнале
 	}{
-		{"первый ответ", clean, false, "pass"},
-		{"второй ответ", clean, true, "second_answer"},
-		{"судьи нет", nil, false, "error"},
+		{"первый ответ", "ЧЕРНОВИК, НА ПРОВЕРКЕ", clean, false, "pass"},
+		{"проверенный текст", "ТЕКСТ ПРОВЕРЕН", clean, false, "pass"},
+		{"второй ответ", "ЧЕРНОВИК, НА ПРОВЕРКЕ", clean, true, "second_answer"},
+		{"судьи нет", "ЧЕРНОВИК, НА ПРОВЕРКЕ", nil, false, "error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newClaimEnv(t)
@@ -514,7 +516,7 @@ func TestClaimStopDraftEventTime(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := e.request(&stdout)
-			answer := "**ЧЕРНОВИК, НА ПРОВЕРКЕ.** Ивану:\n\nВстреча сегодня на " + time.Now().In(request.Location()).Add(5*time.Minute).Format("15:04")
+			answer := "**" + tc.mark + ".** Ивану:\n\nВстреча сегодня на " + time.Now().In(request.Location()).Add(5*time.Minute).Format("15:04")
 			deps := claimDeps{judge: tc.judge, notify: func(string, string) error { return nil }}
 			ctx := context.WithValue(hookctx.WithRequest(context.Background(), request), claimDepsKey{}, deps)
 			config, logger := silentConfig(t)

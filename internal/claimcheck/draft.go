@@ -183,7 +183,7 @@ func afterText(line, mark string) (string, bool) {
 	}
 	rest = strings.TrimRight(strings.TrimLeft(rest, draftDecor+".:)"), draftDecor)
 	if beforeMark().MatchString(before) {
-		return rest, tail == "" || inline || note || tail[0] == '=' || label
+		return rest, strings.Trim(tail, draftDecor) == "" || inline || note || tail[0] == '=' || label
 	}
 	if boldLabel().MatchString(before) {
 		return rest, tail == "" || inline || label
@@ -205,9 +205,10 @@ var boldLabel = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[\s#\p{So}\x{fe0f}-]*\*\*[^*]+\*\*[\s\p{So}\x{fe0f}]*$`)
 })
 
-// checkedLine — строка «Проверил: <id>» с номером проверки свежего агента
+// checkedLine — строка «Проверил: <id>» с номером проверки: id суб-агента
+// (a07277f212cc98040) или бойца (1222-0823-ask)
 var checkedLine = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile("^[^\\p{L}\\d`>]*Проверил:[ *]*`?[0-9a-z][0-9a-z-]{5,}")
+	return regexp.MustCompile("^[^\\p{L}\\d`>]*Проверил:[ *]*`?(?:a[0-9a-f]{7,}|(?:0[1-9]|1[0-2])[0-3]\\d-[0-2]\\d[0-5]\\d)")
 })
 
 // HasCheckedLine — в ответе есть итог проверки свежим агентом. Чем она

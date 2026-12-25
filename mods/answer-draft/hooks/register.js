@@ -18,12 +18,15 @@ const TIMEOUT_MS = 5000
 // Сколько пометок держать у одного текста (одинаковые ответы) и сколько
 // черновиков ждут свежего агента
 const MARKS_KEPT = 8
+const WAITING_KEPT = 64
 
 const LOOK = {
   checking: { label: 'ЧЕРНОВИК === НА ПРОВЕРКЕ', color: 'yellow' },
   comparing: { label: 'ТЕКСТ ПРОВЕРЕН === СВЕРЯЮ ФАКТЫ', color: 'yellow' },
   passed: { label: 'ПРОВЕРЕНО', color: 'green' },
   unnumbered: { label: 'НЕТ НОМЕРА ПРОВЕРКИ, ТЕКСТ СЧИТАЙ ЧЕРНОВИКОМ', color: 'yellow' },
+  resumed: { label: 'ОТВЕТ ВОЗВРАЩЁН НА ДОРАБОТКУ, ИТОГ НИЖЕ', color: 'yellow' },
+  unread: { label: 'ИТОГ СВЕРКИ ФАКТОВ НЕ ПОЛУЧЕН', color: 'yellow' },
   concluded: { label: 'ПРОВЕРКА ЗАКОНЧЕНА, ИТОГ НИЖЕ', color: 'yellow' },
   returned: { label: 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН, ИТОГ НИЖЕ', color: 'red' },
   unchecked: { label: 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', color: 'red' },
@@ -80,37 +83,64 @@ export function withMark(marks, mark) {
 const isMainAnswer = (e, result) => e.agentId === undefined && result.toolUses.length === 0 && norm(result.answer) !== ''
 
 // Функции с $ объявлены на верхнем уровне: в другие Claude Code передать его не даёт
-//
+
+// Сорванная запись повторяется один раз
+async function save($, address, value, options) {
+  try {
+    return await $.state.set(address, value, options)
+  } catch (err) {
+    $.ui.log('state not saved, trying again: ' + err, { to: 'debug' })
+    return $.state.set(address, value, options)
+  }
+}
+
 // fresh — пометки, записанные раньше в том же событии: $.state.get внутри одного
 // события своих записей не видит
 async function put($, { id, step }, mark, fresh) {
   const at = clock(await $.clock.now())
-  const { value } = await $.state.get({ plugin: 'answer-draft', key: 'mark', id })
+  const { value } = await $.state.get({ plugin: 'answer-draft', key: 'frame', id })
   const marks = withMark(fresh.get(id) ?? value, { step, at, note: '', ...mark })
-  await $.state.set({ plugin: 'answer-draft', key: 'mark', id }, marks)
+  await save($, { plugin: 'answer-draft', key: 'frame', id }, marks)
   fresh.set(id, marks)
 }
 
-// Ответ, чья остановка не кончилась: { id, step, since, then }, then — пометка,
-// если claim-stop не нашёл непроверенного факта. Лежит в состоянии,
-// а не в переменной: перезагрузка мода его не теряет. Забывается только после
-// записи пометки: сорванная запись сразу повторяется, а если сорвалась и вторая,
-// её повторит следующее событие. Версия не даёт запоздавшему событию стереть уже
-// следующий черновик. Возвращает step покрасневшего черновика
-async function settle($, { isAborted }, fresh, retry = true) {
+// Ответ, чья остановка не кончилась: { id, step, since, then, ended }, then —
+// пометка, если claim-stop не нашёл непроверенного факта. Лежит в состоянии, а не
+// в переменной: перезагрузка мода его не теряет. Забывается только после записи
+// пометки, сорванную запись повторит следующее событие. Версия не даёт
+// запоздавшему событию стереть уже следующий ответ.
+//
+// isEnd — конец хода turnId; без него это новый запрос к модели. Возвращает step
+// покрасневшего ответа
+async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
   try {
     const { value: open, version } = await $.state.get({ plugin: 'answer-draft', key: 'open' })
     if (!open) return undefined
-    const sessionId = await $.session.id()
-    const red = redOf(await ask($, ['claim-verdict', '--session', sessionId, '--since-ms', String(open.since)]))
-    const mark = red ?? (isAborted ? { kind: 'aborted' } : open.then && { kind: open.then })
+    const isOwn = open.step.startsWith(turnId + ':')
+    if (isEnd && !isOwn) return undefined
+    const query = ['claim-verdict', '--session', await $.session.id(), '--since-ms', String(open.since)]
+    const verdict = (await ask($, query)) ?? (await ask($, query))
+    const red = redOf(verdict)
+    const mark = red ?? calmOf(open, { isRead: verdict !== undefined, isEnd: isEnd || open.ended, isOwn, isAborted })
     if (mark) await put($, open, mark, fresh)
-    await $.state.set({ plugin: 'answer-draft', key: 'open' }, null, { ifVersion: version })
+    // Исход не прочитан: его спросит ещё раз следующий запрос
+    const rest = isEnd && verdict === undefined ? { ...open, ended: !isAborted } : null
+    await save($, { plugin: 'answer-draft', key: 'open' }, rest, { ifVersion: version })
     return red && open.step
   } catch (err) {
     $.ui.log('mark not settled: ' + err, { to: 'debug' })
-    return retry ? settle($, { isAborted }, fresh, false) : undefined
+    return undefined
   }
+}
+
+// Пометка ответа, в котором claim-stop ничего не нашёл; undefined — прежняя.
+// Зелёная — только в конце того же хода и при прочитанном исходе: ход пошёл
+// дальше — ответ вернул какой-то Stop-хук
+function calmOf({ then }, { isRead, isEnd, isOwn, isAborted }) {
+  if (isAborted) return { kind: 'aborted' }
+  if (then !== 'passed') return then && { kind: then }
+  if (isRead && isEnd) return { kind: 'passed' }
+  return { kind: isOwn && !isEnd ? 'resumed' : 'unread' }
 }
 
 // Ответ готов, Stop-хуки ещё не запускались. Итог агента относится к прежним
@@ -122,23 +152,30 @@ async function mark($, answer, step, redStep, fresh) {
     const { value } = await $.state.get({ plugin: 'answer-draft', key: 'waiting' })
     let waiting = value ?? []
     if (checked) {
+      const left = []
       for (const prior of waiting) {
-        const { value: marks } = await $.state.get({ plugin: 'answer-draft', key: 'mark', id: prior.id })
+        const { value: marks } = await $.state.get({ plugin: 'answer-draft', key: 'frame', id: prior.id })
         const kind = marks?.find((m) => m.step === prior.step)?.kind
         // Красная пометка точнее отсылки к итогу
-        if (prior.step !== redStep && (kind === 'checking' || kind === 'aborted')) await put($, prior, { kind: 'concluded' }, fresh)
+        if (prior.step === redStep || (kind !== 'checking' && kind !== 'aborted')) continue
+        try {
+          await put($, prior, { kind: 'concluded' }, fresh)
+        } catch (err) {
+          $.ui.log('draft not concluded: ' + err, { to: 'debug' })
+          left.push(prior)
+        }
       }
-      waiting = []
+      waiting = left
     }
     if (draft || verified) {
       const own = { id: keyOf(answer), step }
       // Рамка у ответа одна: с новым черновиком рядом зелёной она не станет
       const then = draft ? undefined : checked ? 'passed' : 'unnumbered'
-      await $.state.set({ plugin: 'answer-draft', key: 'open' }, { ...own, since: await $.clock.now(), then })
+      await save($, { plugin: 'answer-draft', key: 'open' }, { ...own, since: await $.clock.now(), then })
       await put($, own, { kind: draft ? 'checking' : 'comparing' }, fresh)
-      if (draft) waiting = [...waiting, own].slice(-MARKS_KEPT)
+      if (draft) waiting = [...waiting, own].slice(-WAITING_KEPT)
     }
-    await $.state.set({ plugin: 'answer-draft', key: 'waiting' }, waiting)
+    await save($, { plugin: 'answer-draft', key: 'waiting' }, waiting)
   } catch (err) {
     // Рамка не важнее ответа: сбой записи ход не срывает
     $.ui.log('answer not marked: ' + err, { to: 'debug' })
@@ -157,28 +194,28 @@ export function register(on) {
     const fresh = new Map()
     let redStep
     if (e.agentId === undefined) {
-      redStep = await settle($, {}, fresh)
+      redStep = await settle($, { turnId: e.turnId }, fresh)
       step = e.turnId + ':' + e.index
     }
-    const result = yield* next(e) //nolint:frontend-money-arithmetic glint#money-arithmetic-yield-star-1224
+    const result = yield* next(e)
     if (isMainAnswer(e, result)) await mark($, result.answer, e.turnId + ':' + e.index, redStep, fresh)
     return result
   })
 
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) await settle($, { isAborted: e.isAborted }, new Map())
+    if (e.agentId === undefined) await settle($, { turnId: e.turnId, isEnd: true, isAborted: e.isAborted }, new Map())
     return next(e)
   })
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    const { value } = await $.state.get({ plugin: 'answer-draft', key: 'mark', id: keyOf(e.props.text) })
+    const { value } = await $.state.get({ plugin: 'answer-draft', key: 'frame', id: keyOf(e.props.text) })
     if (!firstDrawn.has(e.requestId)) firstDrawn.set(e.requestId, step ?? (value?.length === 1 ? value[0].step : null))
     const drawn = await next(e)
     const own = firstDrawn.get(e.requestId)
     const mark = value?.find((m) => m.step === own)
-    if (mark === undefined) return drawn
+    const look = LOOK[mark?.kind]
+    if (look === undefined) return drawn
     const { Box, Text } = $.ui.resolve(e)
-    const look = LOOK[mark.kind]
     const checking = mark.kind === 'checking' || mark.kind === 'comparing'
     const line = '=== ' + look.label + ' === ' + mark.at + ' ===' + (mark.note ? ' «' + mark.note + '»' : '')
     const rule = () => Text({ color: look.color, bold: checking, children: [line] })

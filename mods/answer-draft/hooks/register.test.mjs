@@ -20,6 +20,8 @@ function session({ verdict = { kind: 'passed' }, marksFail = false } = {}) {
   let index = 0
   let now = 1766587200000
   const failSet = { left: 0 }
+  const colors = []
+  let turn
   const $ = {
     state: {
       get: async (r) => ({ value: moment.get(r.id ?? r.key), version: moment.get('version ' + (r.id ?? r.key)) ?? 0 }),
@@ -48,17 +50,20 @@ function session({ verdict = { kind: 'passed' }, marksFail = false } = {}) {
       if (verdict.exitCode) return { stderr: 'нет', stdout: '{"kind":"passed"}', ...verdict }
       return { exitCode: 0, stdout: JSON.stringify(verdict) }
     } },
-    ui: { log() {}, resolve: () => ({ Box: (p) => p.children.join('\n'), Text: (p) => p.children[0] }) },
+    ui: { log() {}, resolve: () => ({ Box: (p) => p.children.join('\n'), Text: (p) => { colors.push(p.color); return p.children[0] } }) },
   }
-  const draw = (requestId, text) => hooks['ui.render']($, { requestId, props: { text } }, async () => text)
+  const draw = (requestId, text) => { colors.length = 0; return drawing(requestId, text) }
+  const drawing = (requestId, text) => hooks['ui.render']($, { requestId, props: { text } }, async () => text)
   return {
     draw,
+    color: () => [...new Set(colors)].join(),
     async step(answer, { toolUses = [], agentId, during, turnId = answer } = {}) {
+      if (agentId === undefined) turn = turnId
       const next = async function* () { await during?.(); yield { kind: 'text' }; return { answer, toolUses } }
       const stream = hooks['turn.step']($, { agentId, turnId, index: index++ }, next)
       while (!(await stream.next()).done);
     },
-    complete: (e = {}) => hooks['turn.complete']($, { isAborted: false, ...e }, async () => ({})),
+    complete: (e = {}) => hooks['turn.complete']($, { isAborted: false, turnId: turn, ...e }, async () => ({})),
     hooks,
     load,
     calls,
@@ -69,6 +74,105 @@ function session({ verdict = { kind: 'passed' }, marksFail = false } = {}) {
     verdict: (v) => { verdict = v },
   }
 }
+
+const GREEN = /=== ПРОВЕРЕНО ===/
+const FULL = READY + 'текст' + CHECKED
+
+test('зелёная — только в конце своего хода', async () => {
+  // Продолжение того же хода: ответ вернул какой-то Stop-хук
+  const s = session({ verdict: { kind: 'failed' } })
+  await s.step(FULL, { turnId: 't' })
+  await s.draw('a', FULL)
+  await s.step('Перепроверяю.', { turnId: 't', toolUses: [{}] })
+  await s.complete()
+  assert.match(await s.draw('a', FULL), /ОТВЕТ ВОЗВРАЩЁН НА ДОРАБОТКУ/)
+  assert.equal(s.color(), 'yellow')
+  // Конец чужого хода и конец суб-агента сверку не заканчивают
+  for (const foreign of [{ turnId: 'old' }, { agentId: 'x' }]) {
+    const n = session({ verdict: { kind: 'returned', note: 'факт' } })
+    await n.step(FULL, { turnId: 't' })
+    await n.draw('a', FULL)
+    n.verdict({ kind: 'passed' })
+    await n.complete(foreign)
+    assert.match(await n.draw('a', FULL), /СВЕРЯЮ ФАКТЫ/)
+    n.verdict({ kind: 'returned', note: 'факт' })
+    await n.complete()
+    assert.match(await n.draw('a', FULL), /НЕ ОТПРАВЛЯЙ/)
+  }
+  // Конца хода не было слышно
+  const lost = session()
+  await lost.step(FULL, { turnId: 't' })
+  await lost.draw('a', FULL)
+  await lost.step('Дальше.', { turnId: 'u' })
+  assert.match(await lost.draw('a', FULL), /ИТОГ СВЕРКИ ФАКТОВ НЕ ПОЛУЧЕН/)
+})
+
+test('непрочитанный исход зелёной рамки не даёт, его читает следующий запрос', async () => {
+  for (const broken of [new Error('timeout'), { exitCode: 1 }]) {
+    for (const [later, want, color] of [[{ kind: 'returned', note: 'факт' }, /НЕ ОТПРАВЛЯЙ.*«факт»/, 'red'], [{ kind: 'passed' }, GREEN, 'green']]) {
+      const s = session({ verdict: broken })
+      await s.step(FULL, { turnId: 't' })
+      await s.draw('a', FULL)
+      await s.complete()
+      assert.match(await s.draw('a', FULL), /ИТОГ СВЕРКИ ФАКТОВ НЕ ПОЛУЧЕН/)
+      assert.equal(s.color(), 'yellow')
+      s.verdict(later)
+      await s.step('Дальше.', { turnId: 'u' })
+      assert.match(await s.draw('a', FULL), want)
+      assert.equal(s.color(), color)
+    }
+  }
+})
+
+test('цвет: зелёная одна, красные — непроверенный факт', async () => {
+  const cases = [
+    [FULL, { kind: 'passed' }, 'yellow', 'green'],
+    [FULL, { kind: 'failed' }, 'yellow', 'green'],
+    [FULL, { kind: 'returned' }, 'yellow', 'red'],
+    [FULL, { kind: 'unchecked' }, 'yellow', 'red'],
+    [READY + 'текст', { kind: 'passed' }, 'yellow', 'yellow'],
+    [DRAFT + 'текст', { kind: 'passed' }, 'yellow', 'yellow'],
+  ]
+  for (const [text, verdict, before, after] of cases) {
+    const s = session({ verdict })
+    await s.step(text)
+    await s.draw('a', text)
+    assert.equal(s.color(), before)
+    await s.complete()
+    await s.draw('a', text)
+    assert.equal(s.color(), after, text + verdict.kind)
+  }
+})
+
+test('сбой записи отсылки к итогу: повтор, затем следующий итог', async () => {
+  for (const left of [1, 2]) {
+    const s = session()
+    await s.step(DRAFT)
+    await s.draw('a', DRAFT)
+    await s.complete()
+    s.failSet.left = left
+    await s.step('Готово.' + CHECKED)
+    s.failSet.left = 0
+    if (left === 2) {
+      assert.match(await s.draw('a', DRAFT), FRAME)
+      await s.step('Ещё раз.' + CHECKED)
+    }
+    assert.match(await s.draw('a', DRAFT), /ИТОГ НИЖЕ/)
+  }
+})
+
+test('девятый черновик не вытесняет первый, пометка неизвестного вида не рисуется', async () => {
+  const s = session()
+  for (let i = 0; i < 9; i++) {
+    await s.step(DRAFT + i)
+    await s.draw('m' + i, DRAFT + i)
+    await s.complete()
+  }
+  await s.step('Готово.' + CHECKED)
+  assert.match(await s.draw('m0', DRAFT + 0), /ИТОГ НИЖЕ/)
+  s.state.set(keyOf(DRAFT + 0), [{ step: DRAFT + 0 + ':0', kind: 'nofact', at: '', note: '' }])
+  assert.equal(await s.draw('m0', DRAFT + 0), DRAFT + 0)
+})
 
 const FRAME = /^=== ЧЕРНОВИК === НА ПРОВЕРКЕ .*\n[^]*\n=== ЧЕРНОВИК/
 
@@ -232,7 +336,7 @@ test('сбой chooks или записи рамки ответ не срыва�
   await broken.step(DRAFT)
   assert.equal(await broken.draw('a', DRAFT), DRAFT)
   const s = session()
-  s.failSet.left = 1
+  s.failSet.left = 2
   await s.step(DRAFT)
   assert.equal(await s.draw('a', DRAFT), DRAFT)
 })

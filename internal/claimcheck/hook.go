@@ -180,6 +180,17 @@ type StopEvent struct {
 	TranscriptPath string
 	StopHookActive bool
 	LastMessage    string
+	// Draft — текст для людей из ответа (DraftText): судится он, промптом
+	// PromptOutbound; пусто — судится весь ответ
+	Draft string
+}
+
+// text — что в ответе судится
+func (e StopEvent) text() string {
+	if e.Draft != "" {
+		return e.Draft
+	}
+	return e.LastMessage
 }
 
 // SendEvent — письмо из входа PreToolUse SendMessage
@@ -232,6 +243,9 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	started := h.now()
 	entry := Entry{Time: started.Format(time.RFC3339), Session: event.Name, SessionID: event.SessionID,
 		Transcript: event.TranscriptPath, Event: EventStop}
+	if event.Draft != "" {
+		entry.Channel = draftChannel
+	}
 	if FinalOnly(h.Prompt) {
 		entry.Prompt = h.Prompt
 	}
@@ -247,7 +261,7 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	reasons, err := h.stopReasons(ctx, event, &judged, started)
 	// Отправка ответа — запуск хука: на 752 живых ответах он позже записи
 	// ответа в транскрипте не больше чем на 0,4 с (тикет claim-stop-future-time-on)
-	late := h.lateMarks(event.LastMessage, started)
+	late := h.lateMarks(event.text(), started)
 	if err != nil { //nolint:silent-error-handling stopReasons logs the failure in the journal before returning
 		if len(late) == 0 {
 			return Outcome{Result: judged.Outcome}
@@ -281,13 +295,18 @@ func (h Hook) stopReasons(ctx context.Context, event StopEvent, entry *Entry, st
 		entry.Outcome = h.fail(*entry, started, FailInput, err).Result
 		return nil, err
 	}
-	if FinalOnly(h.Prompt) {
+	if event.Draft != "" {
+		input.Channel = draftChannel
+	} else if FinalOnly(h.Prompt) {
 		input.Answer = mask(event.LastMessage)
 		input.CallsOnly = CallsOnly(h.Prompt)
 	}
 	verdict, err := h.verdict(ctx, entry, input, started)
 	if err != nil {
 		return nil, err
+	}
+	if event.Draft != "" {
+		return draftReasons(*entry, event.Draft), nil
 	}
 	if FinalOnly(h.Prompt) {
 		return finalReasons(*entry), nil
@@ -306,10 +325,10 @@ func (h Hook) stopReasons(ctx context.Context, event StopEvent, entry *Entry, st
 // не сверяются, иначе петля. Судья итога зовётся, но возврата не даёт: исход
 // остаётся в полях записи second_answer, без них — судья не ответил
 func (h Hook) secondAnswer(ctx context.Context, entry Entry, event StopEvent, started time.Time) Outcome {
-	text := event.LastMessage
+	text := event.text()
 	entry.Answer = questioncheck.Excerpt(text, answerExcerpt)
 	var late []TimeMark
-	if strings.Contains(strings.TrimSpace(text), "\n") {
+	if strings.Contains(strings.TrimSpace(event.LastMessage), "\n") {
 		late = h.lateMarks(text, started)
 	}
 	if len(late) == 0 {
@@ -460,7 +479,7 @@ func (h Hook) Outbound(ctx context.Context, event OutboundEvent) Outcome {
 		return h.fail(entry, started, FailState, err)
 	}
 	statePath = strings.TrimSuffix(statePath, ".json") + ".outbound.json"
-	input, err := h.waitLine(ctx, event.TranscriptPath, &event, false, func(r *row) bool {
+	input, err := h.waitLine(ctx, event.TranscriptPath, h.buildOptions(&event), &event, false, func(r *row) bool {
 		for i := range r.Blocks {
 			if b := &r.Blocks[i]; b.Type == "tool_use" && b.ID == event.ToolUseID {
 				return true
@@ -484,12 +503,30 @@ func (h Hook) Outbound(ctx context.Context, event OutboundEvent) Outcome {
 // на одном и том же тексте со ссылкой он то пропускал, то отказывал (стенд и
 // живой прогон 22.12, outbound-claim-check-1221)
 func OutboundReason(e Entry, channel, text string) string {
-	if e.Final == nil || strings.TrimSpace(*e.Final) == "" || *e.Sourced || *e.Marked || sourceBeside(text, *e.Final) {
+	if !unsourced(e, text) {
 		return ""
 	}
 	return fmt.Sprintf("Проверка утверждений (claim-check): в тексте людям (%s) есть утверждение без проверки в этой сессии: «%s». Чем проверить: %s. "+
 		"До отправки проверь его сам или пометь в тексте источник (ссылка на сообщение, комментарий или тикет, где это видно) либо что оно не проверено. "+
 		"Если флаг неверен, тот же текст без изменений пройдёт без повторной проверки.", channel, *e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."))
+}
+
+// unsourced — судья нашёл в тексте людям утверждение без источника и пометки
+func unsourced(e Entry, text string) bool { return e.openFinal() && !sourceBeside(text, *e.Final) }
+
+// draftReasons — причина возврата ответа с черновиком; пусто — замечаний нет.
+// Черновик пользователь уже видит и может отправить: возврат просит
+// исправленный текст, а не молчаливую замену
+func draftReasons(e Entry, text string) []string {
+	if !unsourced(e, text) {
+		return nil
+	}
+	return []string{fmt.Sprintf("Проверка утверждений (claim-check): в тексте для людей под пометкой «%s» есть утверждение без проверки в этой сессии: «%s». Чем проверить: %s. "+
+		"Пользователь этот текст уже видит и может отправить: проверь утверждение и ответь сразу, до другой работы. "+
+		"Подтвердилось — одна короткая строка: чем и когда проверено; текст не повторяй. "+
+		"Неверно — одной фразой назови, что было неверно, и дай исправленный текст целиком под той же пометкой. "+
+		"Проверить нечем — назови источник в самом тексте или скажи одной строкой, что именно не проверено.",
+		draftMark, *e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."))}
 }
 
 // sourceMark — источник или пометка в тексте: ссылка на страницу, номер
@@ -767,7 +804,9 @@ func failReason(ctx context.Context, err error) string {
 // входа Stop: ждём, пока последний ответ в нём совпадёт с last_assistant_message
 func (h Hook) stopInput(ctx context.Context, event StopEvent) (*Input, error) {
 	want := normalizeSpace(event.LastMessage)
-	return h.waitLine(ctx, event.TranscriptPath, nil, true, func(r *row) bool {
+	options := h.buildOptions(nil)
+	options.Answer = event.Draft
+	return h.waitLine(ctx, event.TranscriptPath, options, nil, true, func(r *row) bool {
 		got := normalizeSpace(messageText(r.Blocks))
 		return got != "" && (strings.Contains(want, got) || strings.Contains(got, want))
 	})
@@ -775,7 +814,7 @@ func (h Hook) stopInput(ctx context.Context, event StopEvent) (*Input, error) {
 
 // sendInput — вход судьи на вызове письма: строка с tool_use этого вызова
 func (h Hook) sendInput(ctx context.Context, event SendEvent) (*Input, error) {
-	return h.waitLine(ctx, event.TranscriptPath, nil, false, func(r *row) bool {
+	return h.waitLine(ctx, event.TranscriptPath, h.buildOptions(nil), nil, false, func(r *row) bool {
 		for i := range r.Blocks {
 			b := &r.Blocks[i]
 			if b.Type != "tool_use" || !isSend(b.Name) {
@@ -797,7 +836,7 @@ func (h Hook) sendInput(ctx context.Context, event SendEvent) (*Input, error) {
 // waitLine ждёт в транскрипте запись find и строит на ней вход судьи;
 // outbound — действие наружу: судится его текст, а не ответ хода (nil — ответ
 // хода)
-func (h Hook) waitLine(ctx context.Context, path string, outbound *OutboundEvent, latest bool, find func(*row) bool) (*Input, error) {
+func (h Hook) waitLine(ctx context.Context, path string, options Options, outbound *OutboundEvent, latest bool, find func(*row) bool) (*Input, error) {
 	if path == "" {
 		return nil, errors.New("no transcript path in hook input")
 	}
@@ -836,11 +875,10 @@ func (h Hook) waitLine(ctx context.Context, path string, outbound *OutboundEvent
 			continue
 		}
 		if found >= 0 {
-			return h.buildAt(ctx, path, found, h.buildOptions(outbound))
+			return h.buildAt(ctx, path, found, options)
 		}
 		if time.Now().After(deadline) {
 			if outbound != nil && !cursor.lineStartUnknown {
-				options := h.buildOptions(outbound)
 				options.Pending = &PendingCall{ID: outbound.ToolUseID, Name: outbound.ToolName, Input: outbound.ToolInput, Time: h.now().UTC().Format(time.RFC3339Nano)}
 				return h.buildAt(ctx, path, cursor.offset, options)
 			}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/aiseeq/chooks/internal/claimcheck"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/desktop"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -444,15 +445,18 @@ func handleLostHook(ctx context.Context, hookType string, lost bool, data []byte
 		return true, exitBlocked, fmt.Errorf("проверка прервана, повтори команду")
 	}
 	if hookType == hookClaimStop {
-		input, err := core.ParseToolInput(data)
-		if err == nil && input.StopHookActive {
+		input := parseSessionInputForRequest(logger, hookType, data, &request)
+		if claimcheck.DraftText(input.LastAssistantMessage) == "" {
+			return true, exitAllowed, nil
+		}
+		if input.StopHookActive {
 			reason, _ := ctx.Value(fallbackReasonKey{}).(string)
 			if _, writeErr := io.WriteString(request.Stderr, hookproxy.LostMessage(reason)); writeErr != nil {
 				logger.Warn("lost hook message not written", "hook", hookType, "error", writeErr)
 			}
 			return true, exitError, nil
 		}
-		return true, exitBlocked, fmt.Errorf("судья утверждений прерван обрывом демона: перепроверь свои утверждения в ответе")
+		return true, exitBlocked, fmt.Errorf("проверка текста для людей прервана обрывом демона: перепроверь его утверждения")
 	}
 	reason, _ := ctx.Value(fallbackReasonKey{}).(string)
 	if _, err := io.WriteString(request.Stderr, hookproxy.LostMessage(reason)); err != nil {

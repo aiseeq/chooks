@@ -1245,7 +1245,7 @@ func TestDaemonClaimStopMatchesCLI(t *testing.T) {
 		zone = "UTC" // пояс вызова обязан отличаться от пояса процесса демона
 	}
 	transcriptText := `{"type":"user","message":{"role":"user","content":"сделай"},"timestamp":"2026-11-23T00:00:00Z","origin":{"kind":"human"}}` + "\n" +
-		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Готово: тест прошёл."}]},"timestamp":"2026-11-23T00:00:05Z"}` + "\n"
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + stopDraft + `"}]},"timestamp":"2026-11-23T00:00:05Z"}` + "\n"
 	runs := filepath.Join(t.TempDir(), "cli-runs")
 	ts := startServer(t, nil)
 	call := func(helper string) (fixture, proxyRun) {
@@ -1262,7 +1262,7 @@ func TestDaemonClaimStopMatchesCLI(t *testing.T) {
 		})
 		input, err := json.Marshal(map[string]any{"session_id": "s1", "cwd": f.work,
 			"transcript_path": filepath.Join(f.root, "transcript.jsonl"), "hook_event_name": "Stop",
-			"last_assistant_message": "Готово: тест прошёл."})
+			"last_assistant_message": stopDraft})
 		if err != nil {
 			t.Fatal(err)
 		}

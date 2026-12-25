@@ -46,7 +46,7 @@ func TestWaitLineSkipsOversizedAppendedLine(t *testing.T) {
 	defer cancel()
 	sent := false
 	want := int64(len(r4Prompt) + len(r4Call) + len(line))
-	got, err := testHook(t, nil).waitLine(ctx, path, nil, true, func(r *row) bool {
+	got, err := testHook(t, nil).waitLine(ctx, path, Options{}, nil, true, func(r *row) bool {
 		if !sent {
 			sent = true
 			r6Append(t, path, line[cut:], r4Answer)

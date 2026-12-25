@@ -186,8 +186,12 @@ func sessionNameOf(ctx context.Context, logger core.Logger) string {
 	return name
 }
 
-// runClaimStop — Stop-хук claim-stop: ответ с утверждениями без проверки не
-// заканчивает ход, агент получает флаги. Сбой судьи ход не держит
+// outcomeNoDraft — в ответе нет текста для людей, проверять нечего
+const outcomeNoDraft = "no_draft"
+
+// runClaimStop — Stop-хук claim-stop: текст для людей под пометкой черновика с
+// утверждением без проверки не заканчивает ход, агент получает флаг. Ответ без
+// такого текста не проверяется совсем. Сбой судьи ход не держит
 func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger core.Logger, out io.Writer) {
 	if !claimEnabled(config) {
 		return
@@ -201,11 +205,16 @@ func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger 
 	if input.AgentID != "" {
 		return
 	}
+	draft := claimcheck.DraftText(input.LastAssistantMessage)
+	if draft == "" {
+		logger.Info("claim check stop", "session", input.SessionID, "outcome", outcomeNoDraft)
+		return
+	}
 	budget := claimStopBudget
 	if deps := claimDepsOf(ctx); deps.stopBudget > 0 {
 		budget = deps.stopBudget
 	}
-	hook, err := newClaimHook(ctx, config, logger, budget)
+	hook, err := newClaimHook(ctx, outboundConfig(config), logger, budget)
 	if err != nil {
 		logger.Warn("claim check unavailable, stop let through", "error", err)
 		return
@@ -216,6 +225,7 @@ func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger 
 		TranscriptPath: input.TranscriptPath,
 		StopHookActive: input.StopHookActive,
 		LastMessage:    input.LastAssistantMessage,
+		Draft:          draft,
 	})
 	logger.Info("claim check stop", "session", input.SessionID, "outcome", outcome.Result)
 	if !outcome.Block {
@@ -237,6 +247,19 @@ func splitReason(r tools.Rebuilt) string {
 	}
 	return "Проверка утверждений (claim-check): " + what + ", поэтому текст людям до отправки не прочитать. " +
 		"Раздели команду: сначала подготовь файл с готовым текстом, следующей командой отправь его."
+}
+
+// outboundConfig — настройки с судьёй текста людям вместо судьи писем
+func outboundConfig(config *core.Config) *core.Config {
+	outbound := *config
+	outbound.Tools = maps.Clone(config.Tools)
+	if outbound.Tools == nil {
+		outbound.Tools = make(map[string]core.ToolConfig)
+	}
+	tool := outbound.Tools[claimCheckTool]
+	tool.Prompt = claimcheck.PromptOutbound
+	outbound.Tools[claimCheckTool] = tool
+	return &outbound
 }
 
 // runClaimOutbound проверяет текст людям из команды Bash (тикет
@@ -266,15 +289,7 @@ func runClaimOutbound(ctx context.Context, input *core.ToolInput, sends []tools.
 	if deps := claimDepsOf(ctx); deps.sendBudget > 0 {
 		budget = deps.sendBudget
 	}
-	outbound := *config
-	outbound.Tools = maps.Clone(config.Tools)
-	if outbound.Tools == nil {
-		outbound.Tools = make(map[string]core.ToolConfig)
-	}
-	tool := outbound.Tools[claimCheckTool]
-	tool.Prompt = claimcheck.PromptOutbound
-	outbound.Tools[claimCheckTool] = tool
-	hook, err := newClaimHook(ctx, &outbound, logger, budget)
+	hook, err := newClaimHook(ctx, outboundConfig(config), logger, budget)
 	if err != nil {
 		logger.Warn("claim check unavailable, outbound let through", "error", err)
 		return claimcheck.Outcome{Result: claimcheck.OutcomeError}

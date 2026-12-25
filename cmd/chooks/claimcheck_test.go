@@ -35,8 +35,13 @@ type claimEnv struct {
 	env             []string
 }
 
+// stopDraft — ответ с текстом для людей: только такой claim-stop и судит
+const stopDraft = "**ЧЕРНОВИК, НА ПРОВЕРКЕ.** Готово: тест прошёл."
+
 const (
-	claimAnswerFlag = `{"claims":[{"text":"тест прошёл","verdict":"unchecked","basis":"нет вызова go test","could_check":"go test ./..."}]}`
+	// claimAnswerFlag — отказ в обеих схемах: письма (claims) и текста людям
+	// (final), заглушка codex у них одна
+	claimAnswerFlag = `{"claims":[{"text":"тест прошёл","verdict":"unchecked","basis":"нет вызова go test","could_check":"go test ./..."}],"final":"тест прошёл","sourced":false,"marked":false,"evidence":"go test ./..."}`
 	understandFix   = `{"verdict":"fix","fixes":[{"quote":"напиши","action":"тест прошёл","why":"в реплике этого нет","fix":"убери"}]}`
 )
 
@@ -340,7 +345,7 @@ func TestLostJudgeHooksDoNotCallJudgeAgain(t *testing.T) {
 					"tool_use_id": "toolu_1", "tool_input": map[string]any{"to": "git-admin", "message": claimLetter}})
 				deps.understand = fixedUnderstandAsker{calls: &calls}
 			} else {
-				answer := "Готово: тест прошёл."
+				answer := stopDraft
 				transcript := writeStopTranscript(t, e.root, answer)
 				input, _ = json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "hook_event_name": "Stop",
 					"stop_hook_active": false, "last_assistant_message": answer})
@@ -361,7 +366,7 @@ func TestLostJudgeHooksDoNotCallJudgeAgain(t *testing.T) {
 			code, err := runHook(ctx, hook)
 			wantMessage := "проверка прервана, повтори команду"
 			if hook == hookClaimStop {
-				wantMessage = "судья утверждений прерван обрывом демона: перепроверь свои утверждения в ответе"
+				wantMessage = "проверка текста для людей прервана обрывом демона: перепроверь его утверждения"
 			}
 			if code != exitBlocked || err == nil || err.Error() != wantMessage {
 				t.Fatalf("lost hook result = %d, %v; want code %d and %q", code, err, exitBlocked, wantMessage)
@@ -371,11 +376,24 @@ func TestLostJudgeHooksDoNotCallJudgeAgain(t *testing.T) {
 			}
 		})
 	}
+	t.Run("claim-stop without draft passes", func(t *testing.T) {
+		e := newClaimEnv(t)
+		var stdout, stderr bytes.Buffer
+		request := e.request(&stdout)
+		request.Stdin = strings.NewReader(`{"session_id":"s1","last_assistant_message":"Готово: тест прошёл."}`)
+		request.Stderr = &stderr
+		ctx := context.WithValue(context.Background(), fallbackReasonKey{}, hookproxy.LostPrefix+"test disconnect")
+		ctx = context.WithValue(ctx, cliTerminationKey{}, func(int) {})
+		ctx = hookctx.WithRequest(ctx, request)
+		if code, err := runHook(ctx, hookClaimStop); code != exitAllowed || err != nil || stdout.Len() != 0 {
+			t.Fatalf("lost claim-stop without draft = %d, %v, stdout %q; want silent pass", code, err, stdout.String())
+		}
+	})
 	t.Run("claim-stop active does not block", func(t *testing.T) {
 		e := newClaimEnv(t)
 		var stdout, stderr bytes.Buffer
 		request := e.request(&stdout)
-		request.Stdin = strings.NewReader(`{"session_id":"s1","stop_hook_active":true}`)
+		request.Stdin = strings.NewReader(`{"session_id":"s1","stop_hook_active":true,"last_assistant_message":"` + stopDraft + `"}`)
 		request.Stderr = &stderr
 		ctx := context.WithValue(context.Background(), fallbackReasonKey{}, hookproxy.LostPrefix+"test disconnect")
 		ctx = context.WithValue(ctx, cliTerminationKey{}, func(int) {})
@@ -423,20 +441,22 @@ func TestLostUnderstandCheckRecoversStoredDenial(t *testing.T) {
 // claim-stop: флаг — JSON decision block с reason; stop_hook_active —
 // выход без судьи; выключенный ключ — без судьи
 func TestClaimStopHook(t *testing.T) {
-	answer := "Готово: тест прошёл."
 	for _, tc := range []struct {
 		name      string
+		answer    string
 		active    bool
 		disabled  bool
 		wantBlock bool
 		wantCalls int
 	}{
-		{"flag", false, false, true, 1},
-		{"stop hook active", true, false, false, 0},
-		{"disabled", false, true, false, 0},
+		{"flag", stopDraft, false, false, true, 1},
+		{"stop hook active", stopDraft, true, false, false, 1},
+		{"disabled", stopDraft, false, true, false, 0},
+		{"обычный ответ", "Готово: тест прошёл.", false, false, false, 0},
+		{"рассказ о пометке", "Текст показываем с пометкой «ЧЕРНОВИК, НА ПРОВЕРКЕ», тест прошёл.", false, false, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newClaimEnv(t)
+			e, answer := newClaimEnv(t), tc.answer
 			lines := []string{
 				`{"type":"user","message":{"role":"user","content":"сделай"},"timestamp":"2026-11-23T00:00:00Z","origin":{"kind":"human"}}`,
 				`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + answer + `"}]},"timestamp":"2026-11-23T00:00:05Z"}`,
@@ -467,7 +487,7 @@ func TestClaimStopHook(t *testing.T) {
 			}
 			var out stopBlockOutput
 			if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || out.Decision != "block" ||
-				!strings.Contains(out.Reason, "«тест прошёл» — unchecked: нет вызова go test") || !strings.Contains(out.Reason, "Чего проверить нечем") {
+				!strings.Contains(out.Reason, "«тест прошёл». Чем проверить: go test") || !strings.Contains(out.Reason, "под той же пометкой") {
 				t.Fatalf("block output %q %v", stdout.String(), err)
 			}
 		})
@@ -483,8 +503,8 @@ func TestClaimStopLateMark(t *testing.T) {
 		judge claimcheck.Asker // nil — настоящий, который не собрать: нет списка моделей
 		want  []string         // исходы в журнале
 	}{
-		{"вперёд", 5 * time.Minute, fixedAsker{answer: `{"claims":[]}`, calls: new(int)}, []string{"block"}},
-		{"назад", -5 * time.Minute, fixedAsker{answer: `{"claims":[]}`, calls: new(int)}, []string{"pass"}},
+		{"вперёд", 5 * time.Minute, fixedAsker{answer: `{"final":"","sourced":true,"marked":false,"evidence":""}`, calls: new(int)}, []string{"block"}},
+		{"назад", -5 * time.Minute, fixedAsker{answer: `{"final":"","sourced":true,"marked":false,"evidence":""}`, calls: new(int)}, []string{"pass"}},
 		{"вперёд, судьи нет", 5 * time.Minute, nil, []string{"error", "block"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -494,7 +514,7 @@ func TestClaimStopLateMark(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := e.request(&stdout)
-			answer := "Готово, на " + time.Now().In(request.Location()).Add(tc.shift).Format("15:04")
+			answer := "**ЧЕРНОВИК, НА ПРОВЕРКЕ.** Готово, на " + time.Now().In(request.Location()).Add(tc.shift).Format("15:04")
 			deps := claimDeps{judge: tc.judge, notify: func(string, string) error { return nil }}
 			ctx := context.WithValue(hookctx.WithRequest(context.Background(), request), claimDepsKey{}, deps)
 			config, logger := silentConfig(t)
@@ -547,7 +567,7 @@ func writeStopTranscript(t *testing.T, dir, answer string) string {
 // claimcheck-account-single-1216)
 func TestClaimStopFailoverByWorkerPick(t *testing.T) {
 	e := newClaimEnv(t)
-	answer := "Готово: тест прошёл."
+	answer := stopDraft
 	transcript := writeStopTranscript(t, e.root, answer)
 	home := filepath.Join(e.root, "home")
 	work, personal := filepath.Join(home, ".codex"), filepath.Join(home, ".codex-personal")
@@ -584,7 +604,7 @@ func TestClaimStopFailoverByWorkerPick(t *testing.T) {
 // журнале сбой limit с причинами worker
 func TestClaimStopNoWorkerAccount(t *testing.T) {
 	e := newClaimEnv(t)
-	answer := "Готово: тест прошёл."
+	answer := stopDraft
 	transcript := writeStopTranscript(t, e.root, answer)
 	var stdout bytes.Buffer
 	req := e.request(&stdout, "FAKE_CODEX_DELAY=0", "FAKE_WORKER_NONE=1")
@@ -608,7 +628,7 @@ func TestClaimStopNoWorkerAccount(t *testing.T) {
 // хвостом stderr worker
 func TestClaimStopWorkerPickError(t *testing.T) {
 	e := newClaimEnv(t)
-	answer := "Готово: тест прошёл."
+	answer := stopDraft
 	transcript := writeStopTranscript(t, e.root, answer)
 	var stdout bytes.Buffer
 	req := e.request(&stdout, "FAKE_CODEX_DELAY=0", "FAKE_WORKER_FAIL=1")
@@ -673,7 +693,7 @@ func TestClaimStopSIGTERMKillsJudge(t *testing.T) {
 		t.Error("adopted test descendants were not reaped")
 	})
 	e := newClaimEnv(t)
-	answer := "Готово: тест прошёл."
+	answer := stopDraft
 	transcript := writeStopTranscript(t, e.root, answer)
 	if err := os.MkdirAll(filepath.Join(e.root, "tmp"), 0o700); err != nil {
 		t.Fatal(err)

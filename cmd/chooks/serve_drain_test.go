@@ -245,7 +245,7 @@ func TestProxyLostDaemonHooks(t *testing.T) {
 		{name: "stop-failure repeats", hook: hookStopFailure, input: `{"session_id":"s","hook_event_name":"StopFailure","error":"rate_limit"}`, compareCLI: true, retry: true, telemetry: true, wantState: core.StateError},
 		{name: "notification repeats", hook: hookNotification, input: `{"session_id":"s","hook_event_name":"Notification","notification_type":"permission_prompt","message":"нужен ответ"}`, compareCLI: true, retry: true, telemetry: true, wantState: core.StateWaiting},
 		{name: "understand-check requires command retry", hook: hookUnderstandCheck, input: `{}`, code: exitBlocked, lostMessage: "проверка прервана, повтори команду", telemetry: true},
-		{name: "claim-stop requires stop retry", hook: hookClaimStop, input: `{}`, code: exitBlocked, lostMessage: "судья утверждений прерван обрывом демона: перепроверь свои утверждения в ответе", telemetry: true},
+		{name: "claim-stop requires stop retry", hook: hookClaimStop, input: `{"last_assistant_message":"` + stopDraft + `"}`, code: exitBlocked, lostMessage: "проверка текста для людей прервана обрывом демона: перепроверь его утверждения", telemetry: true},
 		{name: "night-hint repeats", hook: hookNightHint, input: `{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"проверь подсказку"}`, wantStdout: "additionalContext", compareCLI: true, retry: true, telemetry: true, nightLocked: true, nightHint: true},
 		{name: "statusline is not repeated", hook: hookStatusLine, input: `{}`, code: exitError, lostMessage: "после «принято», хук не повторён"},
 	}

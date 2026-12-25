@@ -84,13 +84,13 @@ const isMainAnswer = (e, result) => e.agentId === undefined && result.toolUses.l
 
 // Функции с $ объявлены на верхнем уровне: в другие Claude Code передать его не даёт
 
-// Сорванная запись повторяется один раз
-async function save($, address, value, options) {
+// Сорванная запись повторяется один раз. Адрес состояния Claude Code велит
+// писать в самом вызове $.state, поэтому сюда приходит готовый вызов
+async function twice(write) {
   try {
-    return await $.state.set(address, value, options)
-  } catch (err) {
-    $.ui.log('state not saved, trying again: ' + err, { to: 'debug' })
-    return $.state.set(address, value, options)
+    return await write()
+  } catch {
+    return write()
   }
 }
 
@@ -100,7 +100,7 @@ async function put($, { id, step }, mark, fresh) {
   const at = clock(await $.clock.now())
   const { value } = await $.state.get({ plugin: 'answer-draft', key: 'frame', id })
   const marks = withMark(fresh.get(id) ?? value, { step, at, note: '', ...mark })
-  await save($, { plugin: 'answer-draft', key: 'frame', id }, marks)
+  await twice(() => $.state.set({ plugin: 'answer-draft', key: 'frame', id }, marks))
   fresh.set(id, marks)
 }
 
@@ -125,7 +125,7 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     if (mark) await put($, open, mark, fresh)
     // Исход не прочитан: его спросит ещё раз следующий запрос
     const rest = isEnd && verdict === undefined && !isAborted ? open : null
-    await save($, { plugin: 'answer-draft', key: 'open' }, rest, { ifVersion: version })
+    await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, rest, { ifVersion: version }))
     return red && open.step
   } catch (err) {
     $.ui.log('mark not settled: ' + err, { to: 'debug' })
@@ -172,11 +172,12 @@ async function mark($, answer, step, redStep, fresh) {
       const own = { id: keyOf(answer), step }
       // Рамка у ответа одна: с новым черновиком рядом зелёной она не станет
       const then = draft ? undefined : checked ? 'passed' : 'unnumbered'
-      await save($, { plugin: 'answer-draft', key: 'open' }, { ...own, since: await $.clock.now(), then })
+      const since = await $.clock.now()
+      await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, { ...own, since, then }))
       await put($, own, { kind: draft ? 'checking' : 'comparing' }, fresh)
       if (draft) waiting = [...waiting, own].slice(-WAITING_KEPT)
     }
-    await save($, { plugin: 'answer-draft', key: 'waiting' }, waiting)
+    await twice(() => $.state.set({ plugin: 'answer-draft', key: 'waiting' }, waiting))
   } catch (err) {
     // Рамка не важнее ответа: сбой записи ход не срывает
     $.ui.log('answer not marked: ' + err, { to: 'debug' })

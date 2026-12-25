@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { keyOf, redOf, register, withMark } from './register.js'
 
@@ -384,6 +385,14 @@ test('мод перезагружен посреди проверки: рамк�
 
 test('classic.Stop не оборачивается: иначе ответа нет в транскрипте до конца хуков', () => {
   assert.deepEqual(Object.keys(session().hooks).sort(), ['turn.complete', 'turn.step', 'ui.render'])
+})
+
+// С адресом в переменной Claude Code мод не загружает, а подставной $ его принимает
+test('адрес состояния записан в самом вызове', () => {
+  const source = readFileSync(new URL('./register.js', import.meta.url), 'utf8')
+  const calls = source.match(/\$\.state\.\w+\(.*/g)
+  assert.ok(calls.length >= 8)
+  for (const call of calls) assert.match(call, /^\$\.state\.(get|set)\(\{ plugin: 'answer-draft', key: '\w+'/)
 })
 
 test('keyOf, redOf, withMark', () => {

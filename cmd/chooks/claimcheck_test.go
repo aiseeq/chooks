@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -494,18 +493,19 @@ func TestClaimStopHook(t *testing.T) {
 	}
 }
 
-// claim-stop сверяет метки ответа с часами: метка вперёд
-// возвращает ход без замечаний судьи и без самого судьи, с признаком в журнале
-func TestClaimStopLateMark(t *testing.T) {
+// Время в тексте для людей — чаще встреча, чем проверка: claim-stop его не
+// сверяет ни в первом ответе, ни во втором, ни без судьи
+func TestClaimStopDraftEventTime(t *testing.T) {
+	clean := fixedAsker{answer: `{"final":"","sourced":true,"marked":false,"evidence":""}`, calls: new(int)}
 	for _, tc := range []struct {
-		name  string
-		shift time.Duration
-		judge claimcheck.Asker // nil — настоящий, который не собрать: нет списка моделей
-		want  []string         // исходы в журнале
+		name   string
+		judge  claimcheck.Asker // nil — настоящий, который не собрать: нет списка моделей
+		active bool
+		want   string // исход в журнале
 	}{
-		{"вперёд", 5 * time.Minute, fixedAsker{answer: `{"final":"","sourced":true,"marked":false,"evidence":""}`, calls: new(int)}, []string{"block"}},
-		{"назад", -5 * time.Minute, fixedAsker{answer: `{"final":"","sourced":true,"marked":false,"evidence":""}`, calls: new(int)}, []string{"pass"}},
-		{"вперёд, судьи нет", 5 * time.Minute, nil, []string{"error", "block"}},
+		{"первый ответ", clean, false, "pass"},
+		{"второй ответ", clean, true, "second_answer"},
+		{"судьи нет", nil, false, "error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newClaimEnv(t)
@@ -514,12 +514,13 @@ func TestClaimStopLateMark(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := e.request(&stdout)
-			answer := "**ЧЕРНОВИК, НА ПРОВЕРКЕ.** Готово, на " + time.Now().In(request.Location()).Add(tc.shift).Format("15:04")
+			answer := "**ЧЕРНОВИК, НА ПРОВЕРКЕ.** Ивану:\n\nВстреча сегодня на " + time.Now().In(request.Location()).Add(5*time.Minute).Format("15:04")
 			deps := claimDeps{judge: tc.judge, notify: func(string, string) error { return nil }}
 			ctx := context.WithValue(hookctx.WithRequest(context.Background(), request), claimDepsKey{}, deps)
 			config, logger := silentConfig(t)
-			data, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": writeStopTranscript(t, e.root, answer),
-				"hook_event_name": "Stop", "last_assistant_message": answer})
+			transcript := writeStopTranscript(t, e.root, strings.ReplaceAll(answer, "\n", `\n`))
+			data, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript,
+				"hook_event_name": "Stop", "last_assistant_message": answer, "stop_hook_active": tc.active})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -528,21 +529,9 @@ func TestClaimStopLateMark(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var outcomes []string
-			marked := false
-			for _, entry := range readJournal(t, claimcheck.JournalPath(stateDir)) {
-				outcomes = append(outcomes, entry["outcome"].(string))
-				marked = entry["time_marks"] != nil
-				if tc.judge == nil && entry["account"] != nil {
-					t.Errorf("account %v tried without a judge", entry["account"])
-				}
-			}
-			block := tc.shift > 0
-			if !slices.Equal(outcomes, tc.want) || marked != block {
-				t.Fatalf("journal %v, marked %v", outcomes, marked)
-			}
-			if got := strings.Contains(stdout.String(), "Время в ответе позже его отправки"); got != block {
-				t.Fatalf("blocked %v: %q", got, stdout.String())
+			entries := readJournal(t, claimcheck.JournalPath(stateDir))
+			if len(entries) != 1 || entries[0]["outcome"] != tc.want || entries[0]["time_marks"] != nil || stdout.Len() != 0 {
+				t.Fatalf("journal %v, stdout %q", entries, stdout.String())
 			}
 		})
 	}

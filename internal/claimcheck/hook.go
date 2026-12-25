@@ -261,7 +261,7 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	reasons, err := h.stopReasons(ctx, event, &judged, started)
 	// Отправка ответа — запуск хука: на 752 живых ответах он позже записи
 	// ответа в транскрипте не больше чем на 0,4 с (тикет claim-stop-future-time-on)
-	late := h.lateMarks(event.text(), started)
+	late := h.stopLateMarks(event, started)
 	if err != nil { //nolint:silent-error-handling stopReasons logs the failure in the journal before returning
 		if len(late) == 0 {
 			return Outcome{Result: judged.Outcome}
@@ -329,7 +329,7 @@ func (h Hook) secondAnswer(ctx context.Context, entry Entry, event StopEvent, st
 	entry.Answer = questioncheck.Excerpt(text, answerExcerpt)
 	var late []TimeMark
 	if strings.Contains(strings.TrimSpace(event.LastMessage), "\n") {
-		late = h.lateMarks(text, started)
+		late = h.stopLateMarks(event, started)
 	}
 	if len(late) == 0 {
 		if FinalOnly(h.Prompt) && strings.TrimSpace(text) != "" {
@@ -350,7 +350,16 @@ func (h Hook) secondAnswer(ctx context.Context, entry Entry, event StopEvent, st
 	return Outcome{Block: true, Reason: reason, Result: OutcomeBlock}
 }
 
-// lateMarks — метки ответа позже его отправки
+// stopLateMarks — метки ответа позже его отправки. В тексте для людей время —
+// чаще встреча или релиз, чем проверка, его не сверяем
+func (h Hook) stopLateMarks(event StopEvent, sent time.Time) []TimeMark {
+	if event.Draft != "" {
+		return nil
+	}
+	return h.lateMarks(event.LastMessage, sent)
+}
+
+// lateMarks — метки текста позже его отправки
 func (h Hook) lateMarks(text string, sent time.Time) []TimeMark {
 	if h.LateMarks == nil {
 		return nil

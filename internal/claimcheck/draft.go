@@ -2,8 +2,10 @@ package claimcheck
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 const (
@@ -28,60 +30,97 @@ type Draft struct {
 	Pending, Verified bool
 }
 
-// FindDraft ищет текст для людей под пометкой draftMark или verifiedMark. Пометка начинает строку («=== ЧЕРНОВИК, НА ПРОВЕРКЕ ===», «**ЧЕРНОВИК, НА
-// ПРОВЕРКЕ.** Кому:») или закрывает подпись с адресатом («Текст Ивану,
-// ЧЕРНОВИК, НА ПРОВЕРКЕ:»). Упоминание во фразе, цитата и блок кода — рассказ о
-// пометке, а не черновик.
-//
-// Текст для копирования стоит в коде: абзацами `…` или блоком ```. Тогда он и
-// есть всё, что взято в код после пометки, — у второго адресата своей пометки
-// часто нет, — а сводка вокруг в него не входит. Без кода текст — всё от
-// пометки до draftEnd или конца ответа
+// FindDraft ищет текст для людей под пометкой draftMark или verifiedMark (вид
+// строки с пометкой — afterText). Пометок бывает несколько, у каждой свой текст
 func FindDraft(answer string) Draft {
 	var found Draft
-	var code, plain []string
-	marked, ended := false, false
+	var texts []string
+	var part *draftPart
+	finish := func() {
+		if part == nil {
+			return
+		}
+		if text := part.text(); text != "" {
+			texts = append(texts, text)
+			found.Pending = found.Pending || part.mark == draftMark
+			found.Verified = found.Verified || part.mark == verifiedMark
+		}
+	}
 	var block codeBlock
 	for line := range strings.Lines(answer) {
 		line = strings.TrimSpace(line)
 		text, inCode := block.next(line)
-		rest, mark := "", ""
 		if !inCode {
-			rest, mark = afterMark(line)
+			if rest, mark := afterMark(line); mark != "" {
+				finish()
+				part = &draftPart{mark: mark}
+				part.add(rest, false)
+				continue
+			}
 		}
-		found.Pending = found.Pending || mark == draftMark
-		found.Verified = found.Verified || mark == verifiedMark
-		switch {
-		case inCode:
-			if marked && text != "" {
-				code = append(code, text)
-			}
-			if marked && !ended {
-				plain = append(plain, text)
-			}
-		case mark != "":
-			marked, ended = true, false
-			plain = append(plain, strings.Trim(rest, draftDecor+".:"))
-		case !marked:
-		case strings.Trim(line, draftDecor) == draftEnd:
-			ended = true
-		case !ended:
-			plain = append(plain, line)
+		if part != nil {
+			part.add(text, inCode)
 		}
 	}
-	if len(code) > 0 {
-		found.Text = strings.Join(code, "\n")
-		return found
-	}
-	found.Text = strings.TrimSpace(strings.Join(plain, "\n"))
-	if strings.Trim(found.Text, draftDecor+"\n") == "" {
-		return Draft{}
-	}
+	finish()
+	found.Text = strings.Join(texts, "\n")
 	return found
 }
 
+// draftPart — строки ответа от пометки до следующей пометки
+type draftPart struct {
+	mark string
+	// all — строки до draftEnd, code — из них взятые в код, after — код после
+	// draftEnd: у второго адресата своей пометки часто нет
+	all, code, after []string
+	// plain — текст начался обычной строкой, а не кодом
+	plain, ended bool
+}
+
+func (p *draftPart) add(line string, inCode bool) {
+	switch {
+	case !inCode && strings.Trim(line, draftDecor) == draftEnd:
+		p.ended = true
+	case p.ended:
+		// Команда или путь под концом черновика — не текст для людей
+		if inCode && cyrillic(line) {
+			p.after = append(p.after, line)
+		}
+	default:
+		p.all = append(p.all, line)
+		if inCode && line != "" {
+			p.code = append(p.code, line)
+		}
+		// Строка с двоеточием на конце — подпись над текстом («Ивану:»)
+		if !inCode && len(p.code) == 0 && strings.Trim(line, draftDecor) != "" && !isLabel(line) {
+			p.plain = true
+		}
+	}
+}
+
+// text — сам текст. Между пометкой и draftEnd всё — он. Без draftEnd текст для
+// копирования стоит в коде сразу под пометкой, и сводка вокруг в него не
+// входит; начался обычной строкой — он идёт до конца ответа
+func (p *draftPart) text() string {
+	lines := p.all
+	if !p.ended && !p.plain && len(p.code) > 0 {
+		lines = p.code
+	}
+	text := strings.TrimSpace(strings.Join(append(slices.Clone(lines), p.after...), "\n"))
+	if strings.Trim(text, draftDecor+"\n") == "" {
+		return ""
+	}
+	return text
+}
+
+func isLabel(line string) bool { return strings.HasSuffix(strings.TrimRight(line, draftDecor), ":") }
+
+func cyrillic(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Cyrillic, r) })
+}
+
 // codeBlock — разбор кода по строкам: блок ``` или ~~~ и абзац, целиком
-// взятый в обратные кавычки, в том числе из нескольких строк
+// взятый в обратные кавычки, в том числе из нескольких строк и пунктом списка
 type codeBlock struct{ closing string }
 
 // next — текст строки без кавычек и признак, что строка — код
@@ -94,7 +133,7 @@ func (b *codeBlock) next(line string) (string, bool) {
 				return "", true
 			}
 		}
-		rest, quoted := strings.CutPrefix(line, "`")
+		rest, quoted := strings.CutPrefix(strings.TrimPrefix(line, "- "), "`")
 		if !quoted || rest == "" {
 			return line, false
 		}
@@ -132,23 +171,43 @@ func afterMark(line string) (rest, mark string) {
 	return "", ""
 }
 
+// afterText узнаёт пометку в начале строки («=== ПОМЕТКА ===», «**ПОМЕТКА.**
+// Кому:», «**ПОМЕТКА** (пояснение):») и после подписи с адресатом («**Текст
+// Ивану, ПОМЕТКА**», «Ивану — ПОМЕТКА:»). Упоминание во фразе, в кавычках и
+// цитата — рассказ о пометке, а не черновик
 func afterText(line, mark string) (string, bool) {
 	before, rest, found := strings.Cut(line, mark)
-	if !found {
+	quoted := strings.Count(before, "`")%2 == 1 || strings.Count(before, "«") > strings.Count(before, "»")
+	if !found || quoted || strings.HasPrefix(line, ">") {
 		return "", false
 	}
-	// За пометкой — конец строки, рамка, точка или двоеточие; буква, кавычка,
-	// запятая и тире продолжают фразу
-	tail := strings.TrimLeft(rest, " \t*_")
-	if tail != "" && !strings.ContainsRune(".:=", rune(tail[0])) {
-		return "", false
+	bare := strings.Trim(line, draftDecor)
+	tail := strings.TrimLeft(rest, " \t*_)")
+	// После двоеточия или точки стоит сам текст, прочее — подпись к нему
+	inline := tail != "" && strings.ContainsRune(".:", rune(tail[0]))
+	label := strings.HasSuffix(bare, ":")
+	if !inline && label || strings.HasPrefix(tail, ".") && label {
+		rest = ""
 	}
-	if strings.Trim(before, draftDecor) == "" {
-		return rest, true
+	rest = strings.TrimRight(strings.TrimLeft(rest, draftDecor+".:)"), draftDecor)
+	if beforeMark().MatchString(before) {
+		return rest, tail == "" || inline || tail[0] == '=' || label
 	}
-	label := strings.HasSuffix(strings.TrimRight(before, " \t*_"), ",") && strings.HasPrefix(tail, ":")
-	return rest, label && !strings.HasPrefix(line, ">")
+	// Подпись отделена от пометки знаком; вся строка — заголовок, а не фраза
+	name := strings.TrimRight(before, " \t*_")
+	separated := strings.HasSuffix(name, "—") || name != "" && strings.ContainsRune(",.:(-", rune(name[len(name)-1]))
+	heading := strings.Trim(tail, draftDecor+".") == "" &&
+		(strings.HasPrefix(line, "#") || strings.HasPrefix(line, "=") || strings.HasPrefix(strings.TrimLeft(line, headingLead), "**") && strings.HasSuffix(line, "**"))
+	return rest, separated && (heading || strings.HasPrefix(tail, ":") || strings.HasPrefix(tail, "(") && label)
 }
+
+// headingLead — знаки перед жирным заголовком: список и значок
+const headingLead = " \t#-❓✅⏳⚠\ufe0f"
+
+// beforeMark — перед пометкой только оформление, значок и номер
+var beforeMark = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[\s=*_#—\p{So}\x{fe0f}-]*(?:\d+[.)][\s*_]*)?$`)
+})
 
 // checkedLine — строка «Проверил: <id>» с номером проверки свежего агента
 var checkedLine = sync.OnceValue(func() *regexp.Regexp {

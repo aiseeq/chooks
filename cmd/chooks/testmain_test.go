@@ -152,7 +152,7 @@ var sharedEntries = []string{
 	// skill-reload: отметка суточной чистки и каталог текстов скиллов
 	"skill-reload/.last-cleanup", "skill-reload/texts",
 	// каталоги записей сессий: живой хук создаёт их при первой записи
-	"night-hint", "skill-reload", "understand-check", "sessions", "question-judge",
+	"night-hint", "wide-search-hint", "skill-reload", "understand-check", "sessions", "question-judge",
 }
 
 // sharedEntry — общая ли запись rel (путь от каталога под сверкой)

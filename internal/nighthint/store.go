@@ -78,9 +78,15 @@ func (s Store) MarkStop(sessionID string) (bool, error) {
 	})
 }
 
-// MarkWideSearch отмечает подсказку для сессии или отдельной работы агента.
+// MarkWideSearch отмечает подсказку для сессии или отдельной работы
+// суб-агента; false — она уже дана. Каталог у этих записей свой. Имя, как у
+// skill-reload, начинается с сессии: по нему отличают запись живой сессии
 func (s Store) MarkWideSearch(sessionID, agentID string) (bool, error) {
-	return s.MarkStop("wide-" + sessionID + "-" + agentID)
+	name := sessionID
+	if agentID != "" {
+		name += "." + agentID
+	}
+	return s.MarkStop(name)
 }
 
 // ResetStop снимает отметку подсказки на Stop. Записи нет или отметки нет —

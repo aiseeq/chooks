@@ -13,6 +13,7 @@ import (
 
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
+	"github.com/aiseeq/chooks/internal/nighthint"
 	"github.com/aiseeq/chooks/internal/tools"
 )
 
@@ -154,6 +155,26 @@ func TestWideSearchHintOncePerSession(t *testing.T) {
 	} {
 		if got := hints(c.session, c.agent, c.calls); got != c.want {
 			t.Errorf("%s: подсказок %d, ждали %d", c.name, got, c.want)
+		}
+	}
+}
+
+// Запись живой сессии тесты узнают по имени: иначе её появление во время
+// прогона сошло бы за запись теста в настоящий HOME
+func TestWideSearchMarkNamedBySession(t *testing.T) {
+	store := nighthint.Store{Dir: t.TempDir()}
+	for _, agent := range []string{"", "a1b2c3"} {
+		if first, err := store.MarkWideSearch("12345678-1234-1234-1234-123456789abc", agent); err != nil || !first {
+			t.Fatalf("отметка %v, ошибка %v", first, err)
+		}
+	}
+	entries, err := os.ReadDir(store.Dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("записей %d, ошибка %v", len(entries), err)
+	}
+	for _, entry := range entries {
+		if !liveSession.MatchString(entry.Name()) {
+			t.Errorf("имя %s не похоже на запись живой сессии", entry.Name())
 		}
 	}
 }

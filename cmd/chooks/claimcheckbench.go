@@ -107,8 +107,8 @@ type claimBench struct {
 	jobs      int
 	timeout   time.Duration
 	prefilter bool
-	// final — ответ судьи по схеме v6 (final, sourced, marked), как у хука с
-	// промптами v6–v8: flag — возврат хода, попадание — flag на итог,
+	// final — ответ судьи по схеме v6 (final, sourced, marked), как у судьи
+	// текста людям: flag — возврат хода, попадание — flag на итог,
 	// совпадающий с text строки
 	final bool
 }
@@ -149,7 +149,7 @@ func newClaimCheckBenchCmd() *cobra.Command {
 на строку набора и прогон. Итог строки — flag, если судья дал unchecked или
 wrong-time; попадание — flag на утверждение, совпадающее с text строки. Ответ,
 который не разобрался, — сбой, не flag. --final — ответ по схеме v6 (final,
-sourced, marked), как у хука с промптами v6–v8: flag — возврат хода, попадание —
+sourced, marked), как у судьи текста людям: flag — возврат хода, попадание —
 flag на итог, совпадающий с text строки. --raw — сырые ответы в JSONL.
 --judge-stub <каталог> — вместо модели ответы из файлов <ref>.json.
 --prefilter — строку без признаков факта судья не видит, итог — не flag.
@@ -212,7 +212,7 @@ flag на итог, совпадающий с text строки. --raw — сы�
 	cmd.Flags().IntVar(&bench.jobs, "jobs", 4, "сколько судей звать одновременно")
 	cmd.Flags().DurationVar(&bench.timeout, "timeout", 3*time.Minute, "предел на один вызов судьи")
 	cmd.Flags().BoolVar(&bench.prefilter, "prefilter", false, "строки без признаков факта не отдавать судье")
-	cmd.Flags().BoolVar(&bench.final, "final", false, "ответ судьи по схеме v6 (final, sourced, marked), как у хука с промптами v6–v8")
+	cmd.Flags().BoolVar(&bench.final, "final", false, "ответ судьи по схеме v6 (final, sourced, marked), как у судьи текста людям")
 	cmd.Flags().StringVar(&recorded, "judge-stub", "", "каталог записанных ответов <ref>.json вместо модели")
 	cmd.Flags().StringVar(&outPath, "out", "", "файл TSV (по умолчанию stdout)")
 	cmd.Flags().StringVar(&rawPath, "raw", "", "файл JSONL сырых ответов судьи")

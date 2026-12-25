@@ -8,7 +8,7 @@ import (
 )
 
 // v8Transcript — прошлый ход с проверкой файла и текущий ход с go test:
-// судья v8 должен видеть вывод вызова хода и проверку прошлого хода
+// судья текста для людей видит вывод вызова хода и проверку прошлого хода
 func v8Transcript(t *testing.T) string {
 	return fixture(t,
 		ev("user", "2026-01-01T00:00:00Z", "проверь файл"),
@@ -18,20 +18,19 @@ func v8Transcript(t *testing.T) string {
 		ev("user", "2026-01-01T00:01:00Z", "сделай"),
 		ev("assistant", "2026-01-01T00:01:01Z", []any{map[string]any{"type": "tool_use", "id": "c1", "name": "Bash", "input": map[string]any{"command": "go test"}}}),
 		map[string]any{"type": "user", "timestamp": "2026-01-01T00:01:02Z", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "c1", "content": "ok tests passed"}}}},
-		ev("assistant", "2026-01-01T00:01:03Z", []any{map[string]any{"type": "text", "text": lastAnswer}}),
+		ev("assistant", "2026-01-01T00:01:03Z", []any{map[string]any{"type": "text", "text": draftAnswer}}),
 	)
 }
 
-func judgeBody(t *testing.T, prompt string) map[string]json.RawMessage {
+func stopJudgeBody(t *testing.T) map[string]json.RawMessage {
 	t.Helper()
 	j := &bodyJudge{}
-	h := testHook(t, j)
-	h.Prompt = prompt
-	event := StopEvent{SessionID: "s1", TranscriptPath: v8Transcript(t), LastMessage: lastAnswer}
+	h := stopHook(t, j)
+	event := StopEvent{SessionID: "s1", TranscriptPath: v8Transcript(t), LastMessage: draftAnswer, Draft: lastAnswer}
 	if got := h.Stop(context.Background(), event); got.Result != OutcomePass {
 		t.Fatalf("%+v", got)
 	}
-	if e := journal(t, h); len(e) == 0 || e[len(e)-1].Prompt != prompt {
+	if e := journal(t, h); len(e) == 0 || e[len(e)-1].Prompt != PromptOutbound {
 		t.Fatalf("journal %+v", e)
 	}
 	var body map[string]json.RawMessage
@@ -41,8 +40,8 @@ func judgeBody(t *testing.T, prompt string) map[string]json.RawMessage {
 	return body
 }
 
-func TestV8StopJudgeSeesOutputAndEarlierChecks(t *testing.T) {
-	body := judgeBody(t, "v8")
+func TestStopJudgeSeesOutputAndEarlierChecks(t *testing.T) {
+	body := stopJudgeBody(t)
 	var answer string
 	var calls []Tool
 	var ctx struct {
@@ -61,20 +60,6 @@ func TestV8StopJudgeSeesOutputAndEarlierChecks(t *testing.T) {
 	}
 	if len(ctx.RecentTools) != 1 || ctx.RecentTools[0].Input == "" || ctx.RecentTools[0].Output != "report.md" {
 		t.Fatalf("context %s", body["context"])
-	}
-}
-
-func TestV6StopJudgeSeesNoOutputNorContext(t *testing.T) {
-	body := judgeBody(t, "v6")
-	if body["context"] != nil {
-		t.Fatalf("v6 got context: %s", body["context"])
-	}
-	var calls []map[string]json.RawMessage
-	if err := json.Unmarshal(body["turnTools"], &calls); err != nil {
-		t.Fatal(err)
-	}
-	if len(calls) != 1 || calls[0]["output"] != nil {
-		t.Fatalf("v6 turnTools %s", body["turnTools"])
 	}
 }
 
@@ -169,22 +154,6 @@ func TestHugePromptBuildsWithoutContext(t *testing.T) {
 	}
 }
 
-func TestV8tStopJudgeSeesOutputWithoutContext(t *testing.T) {
-	for _, prompt := range []string{"v8t", "v9"} {
-		body := judgeBody(t, prompt)
-		if body["context"] != nil {
-			t.Fatalf("%s got context: %s", prompt, body["context"])
-		}
-		var calls []Tool
-		if err := json.Unmarshal(body["turnTools"], &calls); err != nil {
-			t.Fatal(err)
-		}
-		if len(calls) != 1 || calls[0].Output != "ok tests passed" {
-			t.Fatalf("%s turnTools %s", prompt, body["turnTools"])
-		}
-	}
-}
-
 // v9 — промпт v8 и правило «Ход процесса»; остальные версии своих текстов
 func TestPromptText(t *testing.T) {
 	v9 := PromptText("v9")
@@ -208,5 +177,12 @@ func TestNoContextSkipsContextBuild(t *testing.T) {
 	}
 	if len(in.Context.MatchingTools) != 0 || len(in.Context.RecentTools) != 0 {
 		t.Fatalf("NoContext built context: %+v", in.Context)
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), `"context"`) || !strings.Contains(string(body), `"turnTools"`) {
+		t.Fatalf("NoContext input: %s", body)
 	}
 }

@@ -20,32 +20,7 @@ func (j *bodyJudge) Ask(_ context.Context, _ string, body string) (string, quest
 	return `{"final":"","sourced":false,"marked":false,"evidence":""}`, questioncheck.Usage{}, nil
 }
 
-func TestV6StopJudgeInput(t *testing.T) {
-	j := &bodyJudge{}
-	h := testHook(t, j)
-	h.Prompt = "v6"
-	event := stopEvent(t)
-	if got := h.Stop(context.Background(), event); got.Result != OutcomePass {
-		t.Fatalf("%+v", got)
-	}
-	var body map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(j.body), &body); err != nil {
-		t.Fatal(err)
-	}
-	var answer string
-	var calls []map[string]json.RawMessage
-	if err := json.Unmarshal(body["answer"], &answer); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(body["turnTools"], &calls); err != nil {
-		t.Fatal(err)
-	}
-	if len(body) != 3 || body["userPrompt"] == nil || answer != event.LastMessage || len(calls) != 1 || calls[0]["output"] != nil || calls[0]["input"] == nil {
-		t.Fatalf("judge body: %s", j.body)
-	}
-}
-
-func TestV6Stop(t *testing.T) {
+func TestStopFinalVerdict(t *testing.T) {
 	for _, tc := range []struct {
 		name, answer, outcome string
 		block                 bool
@@ -58,8 +33,7 @@ func TestV6Stop(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := &stubJudge{answer: func(string) (string, error) { return tc.answer, nil }}
-			h := testHook(t, j)
-			h.Prompt = "v6"
+			h := stopHook(t, j)
 			got := h.Stop(context.Background(), stopEvent(t))
 			if got.Result != tc.outcome || got.Block != tc.block {
 				t.Fatalf("%+v", got)
@@ -68,7 +42,7 @@ func TestV6Stop(t *testing.T) {
 				t.Fatal(got.Reason)
 			}
 			e := journal(t, h)
-			if len(e) == 0 || e[len(e)-1].Prompt != "v6" {
+			if len(e) == 0 || e[len(e)-1].Prompt != PromptOutbound {
 				t.Fatalf("journal %+v", e)
 			}
 			if tc.outcome != OutcomeError && (e[len(e)-1].Final == nil || e[len(e)-1].Sourced == nil || e[len(e)-1].Marked == nil || e[len(e)-1].Evidence == nil) {

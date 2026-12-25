@@ -86,8 +86,7 @@ func TestStopJudgesDraftText(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			judge := &outboundJudge{reply: func(string) string { return tc.reply }}
-			h := testHook(t, judge)
-			h.Prompt = PromptOutbound
+			h := stopHook(t, judge)
 			path := fixture(t,
 				ev("user", "2026-01-01T00:00:00Z", "напиши Ивану"),
 				ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "text", "text": answer}}),
@@ -111,15 +110,15 @@ func TestStopJudgesDraftText(t *testing.T) {
 }
 
 // Источник в том же предложении снимает возврат, даже когда судья его не засчитал
-func TestDraftReasonsSourceBeside(t *testing.T) {
+func TestDraftReasonSourceBeside(t *testing.T) {
 	final, evidence, no := "Пётр согласовал", "переписка", false
 	entry := Entry{Final: &final, Evidence: &evidence, Sourced: &no, Marked: &no}
-	for text, want := range map[string]int{
-		"Пётр согласовал.": 1,
-		"Пётр согласовал: https://example.com/browse/AB-1?focusedCommentId=7": 0,
+	for text, want := range map[string]bool{
+		"Пётр согласовал.": true,
+		"Пётр согласовал: https://example.com/browse/AB-1?focusedCommentId=7": false,
 	} {
-		if got := draftReasons(entry, text); len(got) != want {
-			t.Errorf("draftReasons(%q) = %q, want %d", text, got, want)
+		if got := draftReason(entry, text); (got != "") != want {
+			t.Errorf("draftReason(%q) = %q, want a reason: %v", text, got, want)
 		}
 	}
 }

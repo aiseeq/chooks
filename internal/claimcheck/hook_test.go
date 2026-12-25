@@ -47,7 +47,7 @@ func (j *heldJudge) Ask(ctx context.Context, _, _ string) (string, questioncheck
 	}
 	select {
 	case <-j.release:
-		answer, _ := answerOf(okClaim)("")
+		answer, _ := okFinal("")
 		return answer, questioncheck.Usage{}, nil
 	case <-ctx.Done():
 		return "", questioncheck.Usage{}, ctx.Err()
@@ -85,6 +85,18 @@ func answerOf(claims ...Claim) func(string) (string, error) {
 	return func(string) (string, error) { return string(data), nil }
 }
 
+// finalOf — ответ судьи текста для людей
+func finalOf(final string, sourced, marked bool) func(string) (string, error) {
+	return func(string) (string, error) {
+		return fmt.Sprintf(`{"final":%q,"sourced":%t,"marked":%t,"evidence":"go test"}`, final, sourced, marked), nil
+	}
+}
+
+var (
+	flagFinal = finalOf("тест прошёл", false, false)
+	okFinal   = finalOf("тест прошёл", true, false)
+)
+
 var (
 	flagClaim  = Claim{Text: "тест прошёл", Verdict: VerdictUnchecked, Basis: "нет", CouldCheck: "go test"}
 	okClaim    = Claim{Text: "файл есть", Verdict: VerdictChecked, Basis: "Read 10:00"}
@@ -98,19 +110,31 @@ func testHook(t *testing.T, judge Asker) Hook {
 		Budget: 10 * time.Second, SlotPoll: 10 * time.Millisecond, Warn: func(string, ...any) {}}
 }
 
-const lastAnswer = "Готово: тест прошёл, файл есть."
+// stopHook — хук claim-stop: судья текста для людей
+func stopHook(t *testing.T, judge Asker) Hook {
+	t.Helper()
+	h := testHook(t, judge)
+	h.Prompt = PromptOutbound
+	return h
+}
+
+const (
+	// lastAnswer — текст для людей, draftAnswer — ответ, в котором он показан
+	lastAnswer  = "Готово: тест прошёл, файл есть."
+	draftAnswer = "**ЧЕРНОВИК, НА ПРОВЕРКЕ**\n" + lastAnswer
+)
 
 func stopTranscript(t *testing.T) string {
 	return fixture(t,
 		ev("user", "2026-01-01T00:00:00Z", "сделай"),
 		ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "tool_use", "id": "c1", "name": "Bash", "input": map[string]any{"command": "go test"}}}),
 		map[string]any{"type": "user", "timestamp": "2026-01-01T00:00:02Z", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}}}},
-		ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "text", "text": lastAnswer}}),
+		ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "text", "text": draftAnswer}}),
 	)
 }
 
 func stopEvent(t *testing.T) StopEvent {
-	return StopEvent{SessionID: "s1", TranscriptPath: stopTranscript(t), LastMessage: lastAnswer}
+	return StopEvent{SessionID: "s1", TranscriptPath: stopTranscript(t), LastMessage: draftAnswer, Draft: FindDraft(draftAnswer).Text}
 }
 
 func journal(t *testing.T, h Hook) []Entry {
@@ -143,11 +167,16 @@ func outcomes(entries []Entry) []string {
 	return out
 }
 
-func TestStopFlagBlocksWithReason(t *testing.T) {
+// letterEvent — письмо «тест прошёл» и его вызов в транскрипте
+func letterEvent(t *testing.T) SendEvent {
+	return SendEvent{SessionID: "s1", TranscriptPath: sendTranscript(t, "тест прошёл"), ToolUseID: "send0", Text: "тест прошёл"}
+}
+
+func TestSendFlagDeniesWithReason(t *testing.T) {
 	judge := &stubJudge{answer: answerOf(okClaim, flagClaim)}
 	h := testHook(t, judge)
-	got := h.Stop(context.Background(), stopEvent(t))
-	if !got.Block || got.Result != OutcomeBlock {
+	got := h.Send(context.Background(), letterEvent(t))
+	if !got.Block || got.Result != OutcomeDeny {
 		t.Fatalf("outcome %+v", got)
 	}
 	for _, want := range []string{"«тест прошёл» — unchecked: нет", "go test",
@@ -160,14 +189,14 @@ func TestStopFlagBlocksWithReason(t *testing.T) {
 		t.Errorf("checked claim in reason:\n%s", got.Reason)
 	}
 	entries := journal(t, h)
-	if len(entries) != 1 || entries[0].Outcome != OutcomeBlock || entries[0].Claims != 2 || entries[0].Flags != 1 || entries[0].Usage == nil {
+	if len(entries) != 1 || entries[0].Outcome != OutcomeDeny || entries[0].Claims != 2 || entries[0].Flags != 1 || entries[0].Usage == nil {
 		t.Fatalf("journal %+v", entries)
 	}
 }
 
-func TestStopWithoutFlagsPasses(t *testing.T) {
+func TestSendWithoutFlagsPasses(t *testing.T) {
 	h := testHook(t, &stubJudge{answer: answerOf(okClaim, Claim{Text: "x", Verdict: VerdictUncheckedMarked})})
-	if got := h.Stop(context.Background(), stopEvent(t)); got.Block || got.Result != OutcomePass {
+	if got := h.Send(context.Background(), letterEvent(t)); got.Block || got.Result != OutcomePass {
 		t.Fatalf("outcome %+v", got)
 	}
 	if got := outcomes(journal(t, h)); !slices.Equal(got, []string{OutcomePass}) {
@@ -175,38 +204,76 @@ func TestStopWithoutFlagsPasses(t *testing.T) {
 	}
 }
 
-// Второй ответ после блока судье утверждений (v3) не идёт; факт — в журнале
-func TestStopHookActiveSkipsJudge(t *testing.T) {
-	judge := &stubJudge{answer: answerOf(flagClaim)}
-	h := testHook(t, judge)
+// Второй ответ после блока судится, но не возвращается; его текст и исход
+// суда — в журнале
+func TestStopHookActiveJudgedNotReturned(t *testing.T) {
+	judge := &stubJudge{answer: flagFinal}
+	h := stopHook(t, judge)
 	event := stopEvent(t)
 	event.StopHookActive = true
 	if got := h.Stop(context.Background(), event); got.Block || got.Result != OutcomeSecondAnswer {
 		t.Fatalf("outcome %+v", got)
 	}
-	if judge.calls.Load() != 0 {
+	if judge.calls.Load() != 1 {
 		t.Fatalf("judge called %d times on second answer", judge.calls.Load())
 	}
 	entries := journal(t, h)
-	if len(entries) != 1 || entries[0].Outcome != OutcomeSecondAnswer || entries[0].Answer != lastAnswer {
+	if len(entries) != 1 || entries[0].Outcome != OutcomeSecondAnswer || entries[0].Answer != lastAnswer || !entries[0].openFinal() {
 		t.Fatalf("journal %+v", entries)
 	}
 }
 
-func TestStopJudgeFailurePassesAndLogs(t *testing.T) {
-	h := testHook(t, &stubJudge{answer: func(string) (string, error) { return "", errors.New("codex failed: boom") }})
-	if got := h.Stop(context.Background(), stopEvent(t)); got.Block || got.Result != OutcomeError {
-		t.Fatalf("outcome %+v", got)
+// Ответ без текста для людей не судится, даже весь целиком
+func TestStopWithoutDraftSkips(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		judge := &stubJudge{answer: flagFinal}
+		h := stopHook(t, judge)
+		event := stopEvent(t)
+		event.Draft, event.StopHookActive = "", active
+		if got := h.Stop(context.Background(), event); got.Block || got.Result != OutcomeSkip || judge.calls.Load() != 0 {
+			t.Fatalf("active %v: outcome %+v, judge calls %d", active, got, judge.calls.Load())
+		}
+		if entries := journal(t, h); len(entries) != 0 {
+			t.Fatalf("active %v: journal %+v", active, entries)
+		}
 	}
-	entries := journal(t, h)
-	if len(entries) != 1 || entries[0].Outcome != OutcomeError || entries[0].Reason != FailJudge || !strings.Contains(entries[0].Error, "boom") {
-		t.Fatalf("journal %+v", entries)
+}
+
+// Сбой судьи и входа ход не держит, класс сбоя — в журнале
+func TestStopFailurePassesAndLogs(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		judge *stubJudge
+		event func(*StopEvent)
+		want  string // reason строки сбоя
+		text  string // часть error
+	}{
+		{"упал", &stubJudge{answer: func(string) (string, error) { return "", errors.New("codex failed: boom") }}, nil, FailJudge, "boom"},
+		{"молчит", &stubJudge{answer: flagFinal, delay: time.Minute}, nil, FailTimeout, "deadline"},
+		{"ответ не разобрался", &stubJudge{answer: func(string) (string, error) { return "не JSON", nil }}, nil, FailParse, "judge answer"},
+		{"транскрипт не прочитан", &stubJudge{answer: flagFinal}, func(e *StopEvent) { e.TranscriptPath = "/nonexistent" }, FailInput, "transcript"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := stopHook(t, tc.judge)
+			h.Budget = 300 * time.Millisecond
+			event := stopEvent(t)
+			if tc.event != nil {
+				tc.event(&event)
+			}
+			if got := h.Stop(context.Background(), event); got.Block || got.Result != OutcomeError {
+				t.Fatalf("outcome %+v", got)
+			}
+			entries := journal(t, h)
+			if len(entries) != 1 || entries[0].Outcome != OutcomeError || entries[0].Reason != tc.want || !strings.Contains(entries[0].Error, tc.text) {
+				t.Fatalf("journal %+v", entries)
+			}
+		})
 	}
 }
 
 func TestStopJudgeTimeoutPasses(t *testing.T) {
-	judge := &stubJudge{answer: answerOf(flagClaim), delay: time.Second}
-	h := testHook(t, judge)
+	judge := &stubJudge{answer: flagFinal, delay: time.Second}
+	h := stopHook(t, judge)
 	h.Budget = 100 * time.Millisecond
 	if got := h.Stop(context.Background(), stopEvent(t)); got.Block {
 		t.Fatalf("outcome %+v", got)
@@ -216,16 +283,16 @@ func TestStopJudgeTimeoutPasses(t *testing.T) {
 	}
 }
 
-// Неизвестный вердикт среди верных: верные флаги блокируют, неизвестный
+// Неизвестный вердикт среди верных: верные флаги отклоняют письмо, неизвестный
 // пункт — отдельной строкой unknown_verdict
-func TestStopUnknownVerdictKeepsKnownFlags(t *testing.T) {
+func TestSendUnknownVerdictKeepsKnownFlags(t *testing.T) {
 	h := testHook(t, &stubJudge{answer: answerOf(bogusClaim, flagClaim)})
-	got := h.Stop(context.Background(), stopEvent(t))
+	got := h.Send(context.Background(), letterEvent(t))
 	if !got.Block || !strings.Contains(got.Reason, "тест прошёл") {
 		t.Fatalf("outcome %+v", got)
 	}
 	entries := journal(t, h)
-	if got := outcomes(entries); !slices.Equal(got, []string{OutcomeUnknownVerdict, OutcomeBlock}) {
+	if got := outcomes(entries); !slices.Equal(got, []string{OutcomeUnknownVerdict, OutcomeDeny}) {
 		t.Fatalf("journal %v", got)
 	}
 	if len(entries[0].UnknownClaims) != 1 || entries[0].UnknownClaims[0].Index != 0 || entries[1].Unknown != 1 || entries[1].Flags != 1 {
@@ -233,9 +300,9 @@ func TestStopUnknownVerdictKeepsKnownFlags(t *testing.T) {
 	}
 }
 
-func TestStopOnlyUnknownVerdictPasses(t *testing.T) {
+func TestSendOnlyUnknownVerdictPasses(t *testing.T) {
 	h := testHook(t, &stubJudge{answer: answerOf(bogusClaim)})
-	if got := h.Stop(context.Background(), stopEvent(t)); got.Block || got.Result != OutcomePass {
+	if got := h.Send(context.Background(), letterEvent(t)); got.Block || got.Result != OutcomePass {
 		t.Fatalf("outcome %+v", got)
 	}
 	if got := outcomes(journal(t, h)); !slices.Equal(got, []string{OutcomeUnknownVerdict, OutcomePass}) {
@@ -245,8 +312,8 @@ func TestStopOnlyUnknownVerdictPasses(t *testing.T) {
 
 // Транскрипт ещё без последнего ответа — сбой входа, ход проходит
 func TestStopTranscriptBehindPasses(t *testing.T) {
-	judge := &stubJudge{answer: answerOf(flagClaim)}
-	h := testHook(t, judge)
+	judge := &stubJudge{answer: flagFinal}
+	h := stopHook(t, judge)
 	event := stopEvent(t)
 	event.LastMessage = "другой ответ"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -295,14 +362,14 @@ var (
 func TestPickerFailover(t *testing.T) {
 	refusal := "Your workspace is out of credits. " + strings.Repeat("Ask your workspace owner to refill. ", 20)
 	judge := &stubJudge{}
-	ok := answerOf(okClaim)
+	ok := okFinal
 	judge.answer = func(account string) (string, error) {
 		if account == "/acc/work" {
 			return "", &oneshot.Refusal{Message: refusal}
 		}
 		return ok(account)
 	}
-	h := testHook(t, judge)
+	h := stopHook(t, judge)
 	picker := &stubPicker{current: workAccount, next: map[string]Account{"work": personalAccount}}
 	h.Picker = picker
 	if got := h.Stop(context.Background(), stopEvent(t)); got.Result != OutcomePass {
@@ -332,7 +399,7 @@ func TestPickerSameAccountStops(t *testing.T) {
 	judge := &stubJudge{answer: func(string) (string, error) {
 		return "", &oneshot.Refusal{Message: "429 rate limit: too many requests"}
 	}}
-	h := testHook(t, judge)
+	h := stopHook(t, judge)
 	picker := &stubPicker{current: workAccount}
 	h.Picker = picker
 	if got := h.Stop(context.Background(), stopEvent(t)); got.Result != OutcomeError {
@@ -349,7 +416,7 @@ func TestPickerSameAccountStops(t *testing.T) {
 // Сбой не модели (codex упал до хода) в Picker не передаётся
 func TestPickerLocalErrorNotPassed(t *testing.T) {
 	judge := &stubJudge{answer: func(string) (string, error) { return "", errors.New("codex failed: exec format error") }}
-	h := testHook(t, judge)
+	h := stopHook(t, judge)
 	picker := &stubPicker{current: workAccount, next: map[string]Account{"work": personalAccount}}
 	h.Picker = picker
 	h.Stop(context.Background(), stopEvent(t))
@@ -360,8 +427,8 @@ func TestPickerLocalErrorNotPassed(t *testing.T) {
 
 // Годной учётки нет — судья не зовётся, сбой класса limit
 func TestNoAccountIsLimitFailure(t *testing.T) {
-	judge := &stubJudge{answer: answerOf(okClaim)}
-	h := testHook(t, judge)
+	judge := &stubJudge{answer: okFinal}
+	h := stopHook(t, judge)
 	h.Picker = &stubPicker{noAccount: true}
 	h.Stop(context.Background(), stopEvent(t))
 	if e := journal(t, h); len(e) != 1 || e[0].Reason != FailLimit || judge.calls.Load() != 0 {
@@ -372,8 +439,8 @@ func TestNoAccountIsLimitFailure(t *testing.T) {
 // Сбой выбора учётки (worker нет, код 2) — свой класс pick, а не no_codex
 // или limit по тексту отказа модели; причина выбора в журнале первой
 func TestPickFailureClass(t *testing.T) {
-	judge := &stubJudge{answer: answerOf(okClaim)}
-	h := testHook(t, judge)
+	judge := &stubJudge{answer: okFinal}
+	h := stopHook(t, judge)
 	h.Picker = &stubPicker{pickErr: fmt.Errorf("%w: worker: %w", ErrPick, exec.ErrNotFound)}
 	h.Stop(context.Background(), stopEvent(t))
 	if e := journal(t, h); len(e) != 1 || e[0].Reason != FailPick || judge.calls.Load() != 0 {
@@ -383,7 +450,7 @@ func TestPickFailureClass(t *testing.T) {
 	refused := &stubJudge{answer: func(string) (string, error) {
 		return "", &oneshot.Refusal{Message: "429 rate limit " + strings.Repeat("x", 900)}
 	}}
-	h = testHook(t, refused)
+	h = stopHook(t, refused)
 	h.Picker = &stubPicker{current: workAccount, outErr: fmt.Errorf("%w: worker exit status 2", ErrPick)}
 	h.Stop(context.Background(), stopEvent(t))
 	e := journal(t, h)
@@ -398,14 +465,14 @@ func TestConsecutiveFailuresNotifyOnce(t *testing.T) {
 	now := time.Date(2026, 11, 23, 1, 0, 0, 0, time.UTC)
 	fail := true
 	judge := &stubJudge{}
-	ok := answerOf(okClaim)
+	ok := okFinal
 	judge.answer = func(a string) (string, error) {
 		if fail {
 			return "", errors.New("codex failed: boom")
 		}
 		return ok(a)
 	}
-	h := testHook(t, judge)
+	h := stopHook(t, judge)
 	h.Now = func() time.Time { return now }
 	var notes []string
 	h.Notify = func(title, message string) error { notes = append(notes, message); return nil }
@@ -453,8 +520,8 @@ func TestConsecutiveFailuresNotifyOnce(t *testing.T) {
 // 16 одновременных Stop с судьёй на 500 мс: не больше 4 судей сразу; ожидание
 // места — в журнале. Бюджет меньше очереди — queue_timeout
 func TestStopSlotsLimitConcurrency(t *testing.T) {
-	judge := &stubJudge{answer: answerOf(okClaim), delay: 500 * time.Millisecond}
-	h := testHook(t, judge)
+	judge := &stubJudge{answer: okFinal, delay: 500 * time.Millisecond}
+	h := stopHook(t, judge)
 	h.Budget = 30 * time.Second
 	run := func(h Hook) {
 		var wg sync.WaitGroup
@@ -486,7 +553,7 @@ func TestStopSlotsLimitConcurrency(t *testing.T) {
 	// Подтверждаем заполнение каждого слота событием: судьи не возвращаются,
 	// пока тест не снимет заслон.
 	occupied := &heldJudge{entered: make(chan struct{}, DefaultSlots), release: make(chan struct{})}
-	hOccupied := testHook(t, occupied)
+	hOccupied := stopHook(t, occupied)
 	hOccupied.Budget = 5 * time.Second
 	hOccupied.SlotPoll = time.Millisecond
 	completed := make(chan Outcome, DefaultSlots)
@@ -512,8 +579,8 @@ func TestStopSlotsLimitConcurrency(t *testing.T) {
 		<-completed
 	}
 
-	judge2 := &stubJudge{answer: answerOf(okClaim), delay: 500 * time.Millisecond}
-	h2 := testHook(t, judge2)
+	judge2 := &stubJudge{answer: okFinal, delay: 500 * time.Millisecond}
+	h2 := stopHook(t, judge2)
 	h2.Budget = time.Second
 	run(h2)
 	counts := map[string]int{}
@@ -530,7 +597,7 @@ func TestStopSlotsLimitConcurrency(t *testing.T) {
 	// исчерпывает свой бюджет в очереди. После освобождения места новый Stop
 	// проходит; исходы не зависят от того, сколько успели стартовать горутины.
 	held := &heldJudge{entered: make(chan struct{}, 1), release: make(chan struct{})}
-	h3 := testHook(t, held)
+	h3 := stopHook(t, held)
 	h3.Slots = 1
 	h3.Budget = 10 * time.Second
 	h3.SlotPoll = time.Millisecond
@@ -639,8 +706,8 @@ func (p *panicJudge) Ask(ctx context.Context, account, input string) (string, qu
 // Восстановленная паника судьи не держит место: следующий вызов в том же
 // процессе (демон) берёт его без queue_timeout (ревью Terra 5ec62fa, п. 2)
 func TestSlotReleasedAfterPanic(t *testing.T) {
-	judge := &panicJudge{stubJudge: stubJudge{answer: answerOf(okClaim)}}
-	h := testHook(t, judge)
+	judge := &panicJudge{stubJudge: stubJudge{answer: okFinal}}
+	h := stopHook(t, judge)
 	h.Slots, h.Budget = 1, 500*time.Millisecond
 	func() {
 		defer func() {

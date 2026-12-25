@@ -56,7 +56,7 @@ func longTranscript(t *testing.T) string {
 	write(ev("user", "2026-01-01T00:00:00Z", "сделай"))
 	write(ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "tool_use", "id": "c1", "name": "Bash", "input": map[string]any{"command": "go test"}}}))
 	write(map[string]any{"type": "user", "timestamp": "2026-01-01T00:00:02Z", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}}}})
-	write(ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "text", "text": lastAnswer}}))
+	write(ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "text", "text": draftAnswer}}))
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -93,13 +93,13 @@ func TestStopInputReadsTailOnly(t *testing.T) {
 	path := longTranscript(t)
 	h := testHook(t, nil)
 	before := readChars(t)
-	input, err := h.stopInput(context.Background(), StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: lastAnswer})
+	input, err := h.stopInput(context.Background(), StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: draftAnswer, Draft: lastAnswer})
 	read := readChars(t) - before
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(input.Answer, lastAnswer) || len(input.TurnTools) != 1 {
-		t.Fatalf("input answer %q, turn tools %d; want last turn", input.Answer, len(input.TurnTools))
+	if input.Answer != lastAnswer || input.AnswerTime != "2026-01-01T00:00:03Z" || len(input.TurnTools) != 1 {
+		t.Fatalf("input answer %q at %s, turn tools %d; want last turn", input.Answer, input.AnswerTime, len(input.TurnTools))
 	}
 	if read > readLimitMB<<20 {
 		t.Errorf("stop input read %d MB of a %d MB transcript; want at most %d MB", read>>20, historyMB, readLimitMB)

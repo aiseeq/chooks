@@ -67,12 +67,12 @@ func TestStopInputFindsAnswerBehindMegabyteLines(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	input, err := testHook(t, nil).stopInput(ctx, StopEvent{TranscriptPath: path, LastMessage: "zebra"})
+	input, err := testHook(t, nil).stopInput(ctx, StopEvent{TranscriptPath: path, LastMessage: "zebra", Draft: "zebra"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(input.Answer, "zebra") {
-		t.Fatalf("answer %q", input.Answer)
+	if input.Answer != "zebra" || input.UserPrompt == nil || input.UserPrompt.Text != "original" {
+		t.Fatalf("answer %q, prompt %+v", input.Answer, input.UserPrompt)
 	}
 }
 

@@ -51,7 +51,7 @@ func longTurnTranscript(t *testing.T, calls, lines, words int) (string, int) {
 // Поэтому CPU — только потолок 40 с против катастрофы вроде прежнего
 // кубического отбора (больше 300 с); замедление без роста байт ниже потолка
 // тест не ловит. Тесты меряют полный режим (Options{}); режим CallsOnly,
-// который хук включает при prompt v6 и v7, здесь не мерится (тикет
+// который включает claim-check-input --calls-only, здесь не мерится (тикет
 // claim-calls-only-measure). Сборка с -race меряет не боевой код (байты до
 // +57 %, CPU ×5,4), там числа идут только в журнал теста
 const (
@@ -194,11 +194,11 @@ func slowBuild(delay time.Duration) func(context.Context, string, int64, Options
 func TestMeasureStopKeepsBudgetWhenInputIsSlow(t *testing.T) {
 	path := fixture(t, ev("user", "2026-01-01T00:00:00Z", "вопрос"),
 		ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "text", "text": "ответ"}}))
-	hook := testHook(t, &stubJudge{answer: answerOf(okClaim)})
+	hook := stopHook(t, &stubJudge{answer: flagFinal})
 	hook.Budget = 500 * time.Millisecond
 	hook.Build = slowBuild(5 * time.Second)
 	started := time.Now()
-	outcome := hook.Stop(context.Background(), StopEvent{SessionID: "s", TranscriptPath: path, LastMessage: "ответ"})
+	outcome := hook.Stop(context.Background(), StopEvent{SessionID: "s", TranscriptPath: path, LastMessage: "ответ", Draft: "ответ"})
 	took := time.Since(started)
 	if took > 1500*time.Millisecond {
 		t.Fatalf("Stop took %v with budget 500ms", took)

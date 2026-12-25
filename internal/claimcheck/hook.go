@@ -27,8 +27,8 @@ import (
 )
 
 // Хук claim-check: судья по ходу агента ищет утверждения о фактах без
-// проверки. На ответе в конце хода (Stop) флаги не дают ходу закончиться, на
-// письме другой сессии (PreToolUse SendMessage) — отклоняют письмо. Вариант
+// проверки. На тексте для людей в ответе (Stop) флаг не даёт ходу закончиться,
+// на письме другой сессии (PreToolUse SendMessage) — отклоняет письмо. Вариант
 // «а» карточки №38 git-admin: «на флаг агент проверяет утверждение или коротко
 // отвечает, что оно проверено». Сбой судьи ход и письмо не держит: исход —
 // в журнале, сбои подряд — уведомлением
@@ -100,8 +100,8 @@ type Hook struct {
 	// Build — построение входа по смещению записи события; nil —
 	// BuildInputAtOffset (подмена для тестов)
 	Build func(context.Context, string, int64, Options) (*Input, error)
-	// LateMarks — метки времени ответа, которые позже его отправки
-	// (marks.Late); nil — метки не проверяются
+	// LateMarks — метки времени письма или текста людям, которые позже
+	// отправки (marks.Late); nil — метки не проверяются
 	LateMarks func(text string, sent time.Time) ([]TimeMark, error)
 	Now       func() time.Time
 	Warn      func(msg string, args ...any)
@@ -111,33 +111,28 @@ type Hook struct {
 
 // Entry — строка журнала
 type Entry struct {
-	Prompt   string  `json:"prompt,omitempty"`
-	Final    *string `json:"final,omitempty"`
-	Sourced  *bool   `json:"sourced,omitempty"`
-	Marked   *bool   `json:"marked,omitempty"`
-	Evidence *string `json:"evidence,omitempty"`
-	// v7: вопрос или черновик и его признаки
-	Ask         *string `json:"ask,omitempty"`
-	AskKind     *string `json:"ask_kind,omitempty"`
-	AskMark     *bool   `json:"ask_mark,omitempty"`
-	CheckedLine *bool   `json:"checked_line,omitempty"`
-	Time        string  `json:"time"`
-	Session     string  `json:"session,omitempty"`
-	SessionID   string  `json:"session_id"`
-	Transcript  string  `json:"transcript,omitempty"`
-	Event       string  `json:"event"`
-	Outcome     string  `json:"outcome"`
-	Reason      string  `json:"reason,omitempty"`
-	Error       string  `json:"error,omitempty"`
+	Prompt     string  `json:"prompt,omitempty"`
+	Final      *string `json:"final,omitempty"`
+	Sourced    *bool   `json:"sourced,omitempty"`
+	Marked     *bool   `json:"marked,omitempty"`
+	Evidence   *string `json:"evidence,omitempty"`
+	Time       string  `json:"time"`
+	Session    string  `json:"session,omitempty"`
+	SessionID  string  `json:"session_id"`
+	Transcript string  `json:"transcript,omitempty"`
+	Event      string  `json:"event"`
+	Outcome    string  `json:"outcome"`
+	Reason     string  `json:"reason,omitempty"`
+	Error      string  `json:"error,omitempty"`
 	// LatencyMS — от начала хука до исхода; SlotWaitMS — из них ожидание места
 	LatencyMS  int64 `json:"latency_ms"`
 	SlotWaitMS int64 `json:"slot_wait_ms"`
 	Claims     int   `json:"claims"`
 	Flags      int   `json:"flags"`
 	Unknown    int   `json:"unknown,omitempty"`
-	// TimeMarks — метки позже отправки: у Stop — только в строке возврата
-	// (block), в том числе вместе с замечанием судьи; у письма — в строках
-	// deny, retry_same и error по меткам (sendMarks)
+	// TimeMarks — метки письма или текста людям позже отправки: строки deny,
+	// retry_same и error по меткам (sendMarks). В старых строках block они есть
+	// и у Stop
 	TimeMarks []TimeMark `json:"time_marks,omitempty"`
 	// Flagged — утверждения с флагом: по ним меряют реакцию агента
 	Flagged       []Claim        `json:"flagged,omitempty"`
@@ -157,7 +152,7 @@ type Entry struct {
 	FailingSince  string `json:"failing_since,omitempty"`
 }
 
-// TimeMark — метка времени ответа позже его отправки
+// TimeMark — метка времени текста позже его отправки
 type TimeMark struct {
 	Text string `json:"text"`
 	// AheadS — на сколько секунд метка позже отправки
@@ -179,18 +174,11 @@ type StopEvent struct {
 	Name           string
 	TranscriptPath string
 	StopHookActive bool
-	LastMessage    string
-	// Draft — текст для людей из ответа (FindDraft): судится он, промптом
-	// PromptOutbound; пусто — судится весь ответ
+	// LastMessage — ответ целиком: по нему ищется его запись в транскрипте
+	LastMessage string
+	// Draft — текст для людей из ответа (FindDraft): судится только он. Пусто —
+	// судить нечего
 	Draft string
-}
-
-// text — что в ответе судится
-func (e StopEvent) text() string {
-	if e.Draft != "" {
-		return e.Draft
-	}
-	return e.LastMessage
 }
 
 // SendEvent — письмо из входа PreToolUse SendMessage
@@ -236,127 +224,65 @@ const transcriptWait = 15 * time.Second
 // конца файла
 const outboundWait = 2 * time.Second
 
-// Stop судит ответ в конце хода. Второй ответ после блока (stop_hook_active)
-// судья смотрит, но не возвращает: один круг на ход, его исход — в журнал,
-// откуда его берёт пометка на экране (StopMark)
+// Stop судит текст для людей из ответа в конце хода; промпт хука —
+// PromptOutbound. Время в тексте — чаще
+// встреча или релиз, чем проверка, поэтому метки времени не сверяются. Второй
+// ответ после блока (stop_hook_active) судья смотрит, но не возвращает: один
+// круг на ход, его исход — в журнал, откуда его берёт пометка на экране
+// (StopMark)
 func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	started := h.now()
 	entry := Entry{Time: started.Format(time.RFC3339), Session: event.Name, SessionID: event.SessionID,
-		Transcript: event.TranscriptPath, Event: EventStop}
-	if event.Draft != "" {
-		entry.Channel = draftChannel
-	}
-	if FinalOnly(h.Prompt) {
-		entry.Prompt = h.Prompt
-	}
-	if event.StopHookActive {
-		return h.secondAnswer(ctx, entry, event, started)
-	}
-	if strings.TrimSpace(event.LastMessage) == "" {
+		Transcript: event.TranscriptPath, Event: EventStop, Prompt: h.Prompt, Channel: draftChannel}
+	if strings.TrimSpace(event.Draft) == "" {
 		return Outcome{Result: OutcomeSkip}
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.Budget)
 	defer cancel()
-	judged := entry
-	reasons, err := h.stopReasons(ctx, event, &judged, started)
-	// Отправка ответа — запуск хука: на 752 живых ответах он позже записи
-	// ответа в транскрипте не больше чем на 0,4 с (тикет claim-stop-future-time-on)
-	late := h.stopLateMarks(event, started)
-	if err != nil { //nolint:silent-error-handling stopReasons logs the failure in the journal before returning
-		if len(late) == 0 {
-			return Outcome{Result: judged.Outcome}
-		}
-		// Сбой судьи уже в журнале своей строкой, возврат по метке — своей
-		judged = entry
+	if event.StopHookActive {
+		return h.secondAnswer(ctx, entry, event, started)
 	}
-	if len(late) > 0 {
-		judged.TimeMarks = late
-		reason := lateReason(late, started)
-		if len(reasons) > 0 {
-			reason = lateBesideReason(late, started)
-		}
-		reasons = append(reasons, reason)
+	reason, err := h.stopReason(ctx, event, &entry, started)
+	if err != nil { //nolint:silent-error-handling stopReason logs the failure in the journal before returning
+		return Outcome{Result: entry.Outcome}
 	}
-	if len(reasons) == 0 {
-		judged.Outcome = OutcomePass
-		h.finish(judged, started)
+	if reason == "" {
+		entry.Outcome = OutcomePass
+		h.finish(entry, started)
 		return Outcome{Result: OutcomePass}
 	}
-	judged.Outcome = OutcomeBlock
-	h.finish(judged, started)
-	return Outcome{Block: true, Reason: strings.Join(reasons, "\n\n"), Result: OutcomeBlock}
-}
-
-// stopReasons — причины возврата ответа от судьи; пусто — замечаний нет.
-// Ошибка — сбой судьи или входа: она уже в журнале, исход — в entry.Outcome
-func (h Hook) stopReasons(ctx context.Context, event StopEvent, entry *Entry, started time.Time) ([]string, error) {
-	input, err := h.stopInput(ctx, event)
-	if err != nil {
-		entry.Outcome = h.fail(*entry, started, FailInput, err).Result
-		return nil, err
-	}
-	if event.Draft != "" {
-		input.Channel = draftChannel
-	} else if FinalOnly(h.Prompt) {
-		input.Answer = mask(event.LastMessage)
-		input.CallsOnly = CallsOnly(h.Prompt)
-	}
-	verdict, err := h.verdict(ctx, entry, input, started)
-	if err != nil {
-		return nil, err
-	}
-	if event.Draft != "" {
-		return draftReasons(*entry, event.Draft), nil
-	}
-	if FinalOnly(h.Prompt) {
-		return finalReasons(*entry), nil
-	}
-	if flagged := verdict.FlaggedClaims(); len(flagged) > 0 {
-		return []string{StopReason(flagged)}, nil
-	}
-	return nil, nil
-}
-
-// secondAnswer — Stop после возврата Stop-хука в том же ходе (stop_hook_active).
-// Claude Code держит флаг до новой реплики пользователя, и за ним бывает долгое
-// продолжение хода: 11.12 возврат 23:16, отчёт 23:36 с «на 23:40» прошёл без
-// проверки (тикет claim-stop-missed-future-1211). Метки проверяются; ответ
-// одной строкой — формат объяснения будущего времени из lateReason, его метки
-// не сверяются, иначе петля. Судья итога зовётся, но возврата не даёт: исход
-// остаётся в полях записи second_answer, без них — судья не ответил
-func (h Hook) secondAnswer(ctx context.Context, entry Entry, event StopEvent, started time.Time) Outcome {
-	text := event.text()
-	entry.Answer = questioncheck.Excerpt(text, answerExcerpt)
-	var late []TimeMark
-	if strings.Contains(strings.TrimSpace(event.LastMessage), "\n") {
-		late = h.stopLateMarks(event, started)
-	}
-	if len(late) == 0 {
-		if FinalOnly(h.Prompt) && strings.TrimSpace(text) != "" {
-			ctx, cancel := context.WithTimeout(ctx, h.Budget)
-			defer cancel()
-			judged := entry
-			if _, err := h.stopReasons(ctx, event, &judged, started); err == nil { //nolint:error-checked-only-for-success stopReasons logs the failure in the journal before returning
-				entry = judged
-			}
-		}
-		entry.Outcome = OutcomeSecondAnswer
-		h.finish(entry, started)
-		return Outcome{Result: OutcomeSecondAnswer}
-	}
-	entry.Outcome, entry.TimeMarks = OutcomeBlock, late
-	reason := lateReason(late, started)
+	entry.Outcome = OutcomeBlock
 	h.finish(entry, started)
 	return Outcome{Block: true, Reason: reason, Result: OutcomeBlock}
 }
 
-// stopLateMarks — метки ответа позже его отправки. В тексте для людей время —
-// чаще встреча или релиз, чем проверка, его не сверяем
-func (h Hook) stopLateMarks(event StopEvent, sent time.Time) []TimeMark {
-	if event.Draft != "" {
-		return nil
+// stopReason — причина возврата ответа от судьи; пусто — замечаний нет.
+// Ошибка — сбой судьи или входа: она уже в журнале, исход — в entry.Outcome
+func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, started time.Time) (string, error) {
+	input, err := h.stopInput(ctx, event)
+	if err != nil {
+		entry.Outcome = h.fail(*entry, started, FailInput, err).Result
+		return "", err
 	}
-	return h.lateMarks(event.LastMessage, sent)
+	input.Channel = draftChannel
+	if _, err := h.verdict(ctx, entry, input, started); err != nil {
+		return "", err
+	}
+	return draftReason(*entry, event.Draft), nil
+}
+
+// secondAnswer — Stop после возврата Stop-хука в том же ходе (stop_hook_active):
+// судья зовётся, но возврата не даёт. Исход остаётся в полях записи
+// second_answer, без них — судья не ответил
+func (h Hook) secondAnswer(ctx context.Context, entry Entry, event StopEvent, started time.Time) Outcome {
+	entry.Answer = questioncheck.Excerpt(event.Draft, answerExcerpt)
+	judged := entry
+	if _, err := h.stopReason(ctx, event, &judged, started); err == nil { //nolint:error-checked-only-for-success stopReason logs the failure in the journal before returning
+		entry = judged
+	}
+	entry.Outcome = OutcomeSecondAnswer
+	h.finish(entry, started)
+	return Outcome{Result: OutcomeSecondAnswer}
 }
 
 // lateMarks — метки текста позже его отправки
@@ -369,19 +295,6 @@ func (h Hook) lateMarks(text string, sent time.Time) []TimeMark {
 		h.warn("claim check time marks not parsed", "error", err)
 	}
 	return late
-}
-
-// lateReason — текст возврата по меткам позже отправки ответа
-func lateReason(late []TimeMark, sent time.Time) string {
-	return fmt.Sprintf("Время в ответе позже его отправки в %s: %s. Если это время проверки, выполни date, перепроверь факт и поставь время из вывода. Если это время будущего события (срок, таймер), ответь одной строкой, что это за время, и итог не повторяй.",
-		sent.Format("15:04:05"), quoteLate(late))
-}
-
-// lateBesideReason — то же рядом с другой причиной возврата: сколько писать,
-// решает она, иначе «ответь одной строкой» спорит с «исправленный ответ целиком»
-func lateBesideReason(late []TimeMark, sent time.Time) string {
-	return fmt.Sprintf("Время в ответе позже его отправки в %s: %s. Учти это в том же ответе, отдельного не пиши. Если это время проверки, выполни date, перепроверь факт и поставь время из вывода, а ошибочное не повторяй. Если это время будущего события (срок, таймер), назови его сроком.",
-		sent.Format("15:04:05"), quoteLate(late))
 }
 
 // lateSendReason — текст отказа письму по меткам позже его отправки
@@ -488,7 +401,7 @@ func (h Hook) Outbound(ctx context.Context, event OutboundEvent) Outcome {
 		return h.fail(entry, started, FailState, err)
 	}
 	statePath = strings.TrimSuffix(statePath, ".json") + ".outbound.json"
-	input, err := h.waitLine(ctx, event.TranscriptPath, h.buildOptions(&event), &event, false, func(r *row) bool {
+	input, err := h.waitLine(ctx, event.TranscriptPath, Options{Answer: event.Text}, &event, false, func(r *row) bool {
 		for i := range r.Blocks {
 			if b := &r.Blocks[i]; b.Type == "tool_use" && b.ID == event.ToolUseID {
 				return true
@@ -523,19 +436,19 @@ func OutboundReason(e Entry, channel, text string) string {
 // unsourced — судья нашёл в тексте людям утверждение без источника и пометки
 func unsourced(e Entry, text string) bool { return e.openFinal() && !sourceBeside(text, *e.Final) }
 
-// draftReasons — причина возврата ответа с черновиком; пусто — замечаний нет.
+// draftReason — причина возврата ответа с черновиком; пусто — замечаний нет.
 // Черновик пользователь уже видит и может отправить: возврат просит
 // исправленный текст, а не молчаливую замену
-func draftReasons(e Entry, text string) []string {
+func draftReason(e Entry, text string) string {
 	if !unsourced(e, text) {
-		return nil
+		return ""
 	}
-	return []string{fmt.Sprintf("Проверка утверждений (claim-check): в тексте для людей есть утверждение без проверки в этой сессии: «%s». Чем проверить: %s. "+
+	return fmt.Sprintf("Проверка утверждений (claim-check): в тексте для людей есть утверждение без проверки в этой сессии: «%s». Чем проверить: %s. "+
 		"Пользователь этот текст уже видит и может отправить: проверь утверждение и ответь сразу, до другой работы. "+
 		"Подтвердилось — одна короткая строка: чем и когда проверено; текст не повторяй. "+
 		"Неверно — одной фразой назови, что было неверно, и дай исправленный текст целиком под пометкой «%s»: его проверяют заново. "+
 		"Проверить нечем — назови источник в самом тексте или скажи одной строкой, что именно не проверено.",
-		*e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), draftMark)}
+		*e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), draftMark)
 }
 
 // sourceMark — источник или пометка в тексте: ссылка на страницу, номер
@@ -703,7 +616,7 @@ func (h Hook) verdict(ctx context.Context, entry *Entry, input *Input, started t
 		return Verdict{}, err
 	}
 	if FinalOnly(h.Prompt) {
-		v, parseErr := parseFinal(answer, h.Prompt == "v7")
+		v, parseErr := parseFinal(answer)
 		if parseErr != nil {
 			h.fail(*entry, started, FailParse, parseErr)
 			h.judgeFailed(FailParse, h.now())
@@ -711,7 +624,6 @@ func (h Hook) verdict(ctx context.Context, entry *Entry, input *Input, started t
 			return Verdict{}, parseErr
 		}
 		entry.Final, entry.Sourced, entry.Marked, entry.Evidence = v.Final, v.Sourced, v.Marked, v.Evidence
-		entry.Ask, entry.AskKind, entry.AskMark, entry.CheckedLine = v.Ask, v.AskKind, v.AskMark, v.CheckedLine
 		h.judgeAnswered(*entry, h.now())
 		return Verdict{}, nil
 	}
@@ -813,9 +725,7 @@ func failReason(ctx context.Context, err error) string {
 // входа Stop: ждём, пока последний ответ в нём совпадёт с last_assistant_message
 func (h Hook) stopInput(ctx context.Context, event StopEvent) (*Input, error) {
 	want := normalizeSpace(event.LastMessage)
-	options := h.buildOptions(nil)
-	options.Answer = event.Draft
-	return h.waitLine(ctx, event.TranscriptPath, options, nil, true, func(r *row) bool {
+	return h.waitLine(ctx, event.TranscriptPath, Options{Answer: event.Draft}, nil, true, func(r *row) bool {
 		got := normalizeSpace(messageText(r.Blocks))
 		return got != "" && (strings.Contains(want, got) || strings.Contains(got, want))
 	})
@@ -823,7 +733,7 @@ func (h Hook) stopInput(ctx context.Context, event StopEvent) (*Input, error) {
 
 // sendInput — вход судьи на вызове письма: строка с tool_use этого вызова
 func (h Hook) sendInput(ctx context.Context, event SendEvent) (*Input, error) {
-	return h.waitLine(ctx, event.TranscriptPath, h.buildOptions(nil), nil, false, func(r *row) bool {
+	return h.waitLine(ctx, event.TranscriptPath, Options{}, nil, false, func(r *row) bool {
 		for i := range r.Blocks {
 			b := &r.Blocks[i]
 			if b.Type != "tool_use" || !isSend(b.Name) {
@@ -918,15 +828,6 @@ func lineWait(ctx context.Context, outbound bool) (time.Duration, error) {
 		return 0, fmt.Errorf("transcript wait: %w", err)
 	}
 	return 0, fmt.Errorf("transcript wait: %w", context.DeadlineExceeded)
-}
-
-// buildOptions — настройки входа судьи по промпту хука и действию наружу
-func (h Hook) buildOptions(outbound *OutboundEvent) Options {
-	options := Options{CallsOnly: CallsOnly(h.Prompt), LastMessage: FinalOnly(h.Prompt), NoContext: NoContext(h.Prompt)}
-	if outbound != nil {
-		options.Answer = outbound.Text
-	}
-	return options
 }
 
 // buildAt строит вход судьи на записи по смещению offset (options.Pending —
@@ -1251,15 +1152,6 @@ func (h Hook) write(entry Entry) {
 // reasonTail — что агент делает с флагом (вариант «а» карточки №38)
 const reasonTail = "Проверь каждое утверждение или коротко ответь, чем оно уже проверено (вызов и его время). Чего проверить нечем — пометь как непроверенное."
 
-// StopReason — текст блока Stop: флаги судьи как есть
-func StopReason(flagged []Claim) string {
-	var b strings.Builder
-	b.WriteString("Проверка утверждений (claim-check): судья по ходу не нашёл проверки этих утверждений ответа.\n")
-	writeFlags(&b, flagged)
-	b.WriteString(reasonTail)
-	return b.String()
-}
-
 // SendReason — текст отказа письму
 func SendReason(flagged []Claim) string {
 	var b strings.Builder
@@ -1279,124 +1171,39 @@ func writeFlags(b *strings.Builder, flagged []Claim) {
 	}
 }
 
-// v6 и v7: указатели отличают пропущенное или null поле от пустого значения
+// finalVerdict — ответ судьи по схеме v6: указатели отличают пропущенное или
+// null поле от пустого значения
 type finalVerdict struct {
 	Final    *string `json:"final"`
 	Sourced  *bool   `json:"sourced"`
 	Marked   *bool   `json:"marked"`
 	Evidence *string `json:"evidence"`
-	// v7: вопрос пользователю или черновик людям
-	Ask         *string `json:"ask"`
-	AskKind     *string `json:"ask_kind"`
-	AskMark     *bool   `json:"ask_mark"`
-	CheckedLine *bool   `json:"checked_line"`
 }
 
-func (v finalVerdict) complete(withAsk bool) bool {
-	if v.Final == nil || v.Sourced == nil || v.Marked == nil || v.Evidence == nil {
-		return false
-	}
-	if !withAsk {
-		return true
-	}
-	if v.Ask == nil || v.AskKind == nil || v.AskMark == nil || v.CheckedLine == nil {
-		return false
-	}
-	switch *v.AskKind {
-	case askQuestion, askDraft, "":
-		return true
-	}
-	return false
+func (v finalVerdict) complete() bool {
+	return v.Final != nil && v.Sourced != nil && v.Marked != nil && v.Evidence != nil
 }
 
-// openFinal — итог есть, но не опирается на источник и не помечен
+// openFinal — утверждение есть, но не опирается на источник и не помечен
 func (e Entry) openFinal() bool {
 	return e.Final != nil && strings.TrimSpace(*e.Final) != "" && !*e.Sourced && !*e.Marked
 }
 
-const (
-	askQuestion = "question"
-	askDraft    = "draft"
-)
-
-// finalTail — что агент делает с возвратом итога. Первый ответ пользователь
-// уже прочитал: подтверждённый итог он второй раз не читает, а неверный факт
-// получает исправленным с первой строки, с названной ошибкой, иначе два
-// ответа молча противоречат друг другу
-const finalTail = "Прошлый ответ пользователь уже видит. Проверь утверждение и ответь по итогу проверки сразу, до другой работы. " +
-	"Подтвердилось — одна короткая строка: чем и когда проверено; прошлый ответ не пересказывай. " +
-	"Проверить нечем или проверка ещё идёт — одна короткая строка: что именно не проверено. " +
-	"Неверно — исправленный ответ целиком: начни с верного факта и одной короткой фразой назови, что в прошлом ответе было неверно. " +
-	"Вводных слов вроде «поправлю себя» и «уточню» не пиши."
-
-// finalReasons — причины возврата агента: итог без источника (v6) и вопрос
-// или черновик без строки ❓ или «Проверил: <id>» (v7). Пусто — пропуск
-func finalReasons(e Entry) []string {
-	var reasons []string
-	if e.openFinal() {
-		reasons = append(reasons, fmt.Sprintf("Итоговое утверждение: «%s». Чем проверить: %s. %s", *e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), finalTail))
-	}
-	if e.AskKind == nil {
-		return reasons
-	}
-	const check = "Нет строки «Проверил: <id>». До показа %s проверяет свежий агент (общий CLAUDE.md, «Проверка свежим агентом»)%s, а под ним строку «Проверил: <id>», где id — метка этой проверки (вызов Agent или задача worker). Без проведённой проверки строку не пиши."
-	switch *e.AskKind {
-	case askQuestion:
-		switch {
-		case !*e.AskMark:
-			reasons = append(reasons, fmt.Sprintf("Вопрос пользователю: «%s». %s", *e.Ask, unmarkedQuestion(*e.CheckedLine)))
-		case !*e.CheckedLine:
-			reasons = append(reasons, fmt.Sprintf("Вопрос пользователю: «%s». %s", *e.Ask, fmt.Sprintf(check, "вопрос", ": отдай ему вопрос со строкой «Искал» без своих выводов. Нашёл он ответ — сделай по нему и вопрос не задавай; не нашёл — повтори вопрос в строке ❓")))
-		}
-	case askDraft:
-		if !*e.CheckedLine {
-			reasons = append(reasons, fmt.Sprintf("Черновик людям: «%s». %s", *e.Ask, fmt.Sprintf(check, "черновик", "; после проверки покажи исправленный черновик")))
-		}
-	}
-	return reasons
-}
-
-// unmarkedQuestion — подсказка на вопрос без строки ❓ (тикет
-// claim-stop-card-reminder): вопрос, который уже задан с проверкой или стоит
-// в доке, называют без повторной проверки; новый — проверяют и ставят в ❓ или,
-// если ход начал не пользователь или он спит, отдают в док вопросов; молча не
-// снимают. Ложный возврат (работа без ответа идёт дальше — граница
-// fresh-check для условной фразы) агент закрывает одной строкой, не повторяя
-// итог: о ложных тревогах этого хука пользователь 22.11 — «Ну заставят лишний
-// раз агента проверить утверждение или же он ответит кратко, что всё верно»
-// (tl 27d21ddd:19305; моё: слова сказаны об утверждениях, на вопросы перенесены
-// по тому же доводу); тикет claim-stop-v7-future-decision. checked —
-// строка «Проверил» уже есть
-func unmarkedQuestion(checked bool) string {
-	check := "проверь его свежим агентом (общий CLAUDE.md, «Проверка свежим агентом»): отдай ему вопрос со строкой «Искал» без своих выводов; нашёл он ответ — сделай по нему и вопрос не задавай. Не нашёл — "
-	if checked {
-		check = "он уже проверен: "
-	}
-	return "Нет строки ❓. Если работа без ответа пользователя идёт дальше (предложение вида «если нужно — скажи», ожидание других сессий), это не вопрос: ответь на этот пункт одной строкой «Вопроса нет: <почему>» и итог не повторяй. " +
-		"Если работа ждёт ответа («после твоего „удали“ сделаю», «если скажешь „делай“, поставлю», «нужно твоё „да“»), это вопрос. Молча его снимать нельзя: сделай одно из трёх. " +
-		"1) Вопрос уже стоит карточкой в доке вопросов, отдан тикетом админу пространства или задан раньше строкой ❓ с проверкой — так и напиши одной строкой, где он ждёт («карточка N ждёт ответа в доке вопросов»; для вопроса, заданного раньше, — с id его проверки), без ❓ или, если пользователь не спит, ❓-указателем со строкой «Проверил: <id>» той проверки; итог не повторяй, заново не проверяй. " +
-		"2) Вопрос новый — " + check + "поставь вопрос в строку, которая начинается с ❓, с «Проверил: <id>» этой проверки; а если ход начал не пользователь или пользователь спит (fresh-check; autonomous-work, п. 3), отдай проверенный вопрос карточкой в док вопросов тикетом админу пространства, строкой ❓ — только HIGH и CRIT, и назови, где он ждёт. Журнал тикета и письмо местом для вопроса не считаются, даже с id проверки; прежнее сообщение — только с id его проверки. " +
-		"3) Ответ больше не нужен — напиши одной строкой почему."
-}
-
-// ParseFinalVerdict — ответ судьи итога хода (схема v6: final, sourced,
-// marked) для стенда claim-check-bench: итоговое утверждение и возврат, как
-// у хука (finalReasons) — итог есть, не опирается на источник и не помечен
+// ParseFinalVerdict — ответ судьи по схеме v6 (final, sourced, marked) для
+// стенда claim-check-bench: утверждение и возврат, как у хука (openFinal) —
+// оно есть, не опирается на источник и не помечено
 func ParseFinalVerdict(answer string) (final string, flagged bool, err error) {
-	v, err := parseFinal(answer, false)
+	v, err := parseFinal(answer)
 	if err != nil {
 		return "", false, err
 	}
 	return *v.Final, strings.TrimSpace(*v.Final) != "" && !*v.Sourced && !*v.Marked, nil
 }
 
-func parseFinal(answer string, withAsk bool) (finalVerdict, error) {
+func parseFinal(answer string) (finalVerdict, error) {
 	for i := strings.Index(answer, "{"); i >= 0; {
 		var v finalVerdict
-		if err := json.NewDecoder(strings.NewReader(answer[i:])).Decode(&v); err == nil && v.complete(withAsk) {
-			if !withAsk {
-				v.Ask, v.AskKind, v.AskMark, v.CheckedLine = nil, nil, nil, nil
-			}
+		if err := json.NewDecoder(strings.NewReader(answer[i:])).Decode(&v); err == nil && v.complete() {
 			return v, nil
 		}
 		next := strings.Index(answer[i+1:], "{")
@@ -1404,9 +1211,6 @@ func parseFinal(answer string, withAsk bool) (finalVerdict, error) {
 			break
 		}
 		i += next + 1
-	}
-	if withAsk {
-		return finalVerdict{}, fmt.Errorf("invalid v7 judge answer")
 	}
 	return finalVerdict{}, fmt.Errorf("invalid v6 judge answer")
 }

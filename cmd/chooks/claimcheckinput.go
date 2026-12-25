@@ -48,7 +48,7 @@ func newClaimCheckInputCmd() *cobra.Command {
 	cmd.Flags().IntVar(&contextLimit, "context-limit", claimcheck.DefaultContextLimit, "maximum context size in characters")
 	cmd.Flags().BoolVar(&unbounded, "unbounded", false, "build full input for visibility measurement")
 	cmd.Flags().BoolVar(&callsOnly, "calls-only", false, "include calls without outputs")
-	cmd.Flags().BoolVar(&lastMessage, "last-message", false, "answer is the last agent message only, as the final-claim judge (v6-v8) sees it")
+	cmd.Flags().BoolVar(&lastMessage, "last-message", false, "answer is the last agent message only, not the whole turn text")
 	cmd.Flags().BoolVar(&noContext, "no-context", false, "omit checks from previous turns")
 	cmd.Flags().BoolVar(&outbound, "outbound", false, "event is a Bash call writing to people: answer is its outbound text, as the outbound judge sees it")
 	if err := cmd.Flags().MarkHidden("unbounded"); err != nil {

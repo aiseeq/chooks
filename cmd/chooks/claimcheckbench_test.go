@@ -170,7 +170,7 @@ func TestClaimBenchStub(t *testing.T) {
 	}
 }
 
-// TestClaimBenchFinal — ответ по схеме v6 (хук с промптами v6–v8): flag —
+// TestClaimBenchFinal — ответ по схеме v6 (как у судьи текста людям): flag —
 // возврат хода, попадание — flag на итог из text строки; пометка и источник
 // снимают flag, ответ без полей — сбой
 func TestClaimBenchFinal(t *testing.T) {

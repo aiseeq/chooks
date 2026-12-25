@@ -101,12 +101,12 @@ func TestStopInputLateAnswerReadsBounded(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	before := readChars(t)
-	input, err := testHook(t, nil).stopInput(ctx, StopEvent{TranscriptPath: path, LastMessage: "zebra"})
+	input, err := testHook(t, nil).stopInput(ctx, StopEvent{TranscriptPath: path, LastMessage: "zebra", Draft: "zebra"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(input.Answer, "zebra") {
-		t.Fatalf("answer %q", input.Answer)
+	if input.Answer != "zebra" || input.UserPrompt == nil || input.UserPrompt.Text != "current" {
+		t.Fatalf("answer %q, prompt %+v", input.Answer, input.UserPrompt)
 	}
 	if read := readChars(t) - before; read > 8<<20 {
 		t.Fatalf("read %d MB on a 64 MB history", read>>20)

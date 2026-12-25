@@ -169,10 +169,11 @@ type Options struct {
 	Unbounded    bool
 	CallsOnly    bool
 	// LastMessage — answer только из последнего сообщения агента, а не из
-	// всех текстов хода: судья итога (v6–v8) видит последнее сообщение, и
-	// слова для выдержек и matchingTools берутся из него же
+	// всех текстов хода; слова для выдержек и matchingTools берутся из него же
+	// (claim-check-input --last-message)
 	LastMessage bool
-	// NoContext — вывод вызовов хода без проверок прошлых ходов (v8t)
+	// NoContext — вывод вызовов хода без проверок прошлых ходов
+	// (claim-check-input --no-context)
 	NoContext bool
 	// Answer — текст действия наружу (событие outbound): судья видит его
 	// вместо ответа, ход — тот, в котором стоит вызов на строке входа

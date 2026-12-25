@@ -82,22 +82,8 @@ func PromptText(version string) string {
 	return JudgePrompt
 }
 
-// FinalOnly — промпт судит только итог хода (v6, v7, v8, v8t, v9): письма
-// SendMessage не судятся
+// FinalOnly — ответ судьи по схеме v6: одно утверждение. PromptOutbound судит
+// тексты людям, с остальными (v6, v7, v8, v8t, v9) письма SendMessage не судятся
 func FinalOnly(prompt string) bool {
 	return prompt == "v6" || prompt == "v7" || prompt == "v8" || prompt == "v8t" || prompt == "v9" || prompt == PromptOutbound
-}
-
-// NoContext — v8t: промпт v8 и вывод вызовов хода, но без проверок прошлых
-// ходов (context). Замер 08.12 (тикет claim-stop-v6-sees-output): возвратов
-// на треть меньше, чем у v6, при тех же возвратах по делу; полный v8 снимает
-// почти все ложные, но теряет и возвраты по делу. v9 построен на v8t
-func NoContext(prompt string) bool {
-	return prompt == "v8t" || prompt == "v9"
-}
-
-// CallsOnly — вход судьи без вывода вызовов и без прошлых ходов (v6 и v7);
-// v8 видит и то и другое
-func CallsOnly(prompt string) bool {
-	return prompt == "v6" || prompt == "v7"
 }

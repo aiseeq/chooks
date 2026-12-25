@@ -33,7 +33,7 @@ func TestStopInputFindsAnswerBeyondFirstTailWindow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	before := readChars(t)
-	input, err := testHook(t, nil).stopInput(ctx, StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: lastAnswer})
+	input, err := testHook(t, nil).stopInput(ctx, StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: draftAnswer, Draft: lastAnswer})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestStopInputFindsAnswerBeyondFirstTailWindow(t *testing.T) {
 	if read := readChars(t) - before; read > 6<<20 {
 		t.Fatalf("read %d bytes", read)
 	}
-	if !strings.Contains(input.Answer, lastAnswer) {
-		t.Fatalf("answer %q, want %q", input.Answer, lastAnswer)
+	if input.Answer != lastAnswer || input.AnswerTime != "2026-01-01T00:00:03Z" || len(input.TurnTools) != 1 {
+		t.Fatalf("answer %q at %s, turn tools %d; want %q of the last turn", input.Answer, input.AnswerTime, len(input.TurnTools), lastAnswer)
 	}
 }

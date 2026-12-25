@@ -140,7 +140,7 @@ func TestStartRefAndPrepare(t *testing.T) {
 		t.Errorf("коммит %s, нужен %s; файлы %q", session.Commit, want, w.files)
 	}
 	task := w.args[len(w.args)-1]
-	for _, want := range []string{"GOTOOLCHAIN=go1.26.12 ", "/v0.11.0/shellcheck-v0.11.0.linux", " typescript@7.0.2\n"} {
+	for _, want := range []string{"GOTOOLCHAIN=go1.26.12 ", "/v0.11.0/shellcheck-v0.11.0.linux", " typescript@7.0.2 @types/node\n"} {
 		if !strings.Contains(task, want) {
 			t.Errorf("в подготовке нет %q:\n%s", want, task)
 		}

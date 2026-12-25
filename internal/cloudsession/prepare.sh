@@ -31,11 +31,12 @@ if ! [ -x /usr/local/bin/lex ]; then
   (cd "$src/lex" && /usr/bin/go build -o /usr/local/bin/lex ./cmd/lex)
 fi
 
-# Without these tests are skipped or fail. shellcheck and tsc are the versions of the home machine
+# Without these tests are skipped or fail. shellcheck and tsc are the versions of the home machine;
+# glint checks files outside every tsconfig with the types of node next to tsc
 (cd / && GOBIN=/usr/local/bin /usr/bin/go install github.com/aiseeq/akit/v2/cmd/timeit@latest)
 curl -fsSL https://github.com/koalaman/shellcheck/releases/download/v@SHELLCHECK_VERSION@/shellcheck-v@SHELLCHECK_VERSION@.linux.x86_64.tar.xz |
   tar xJ -C /usr/local/bin --strip-components=1 --no-same-owner shellcheck-v@SHELLCHECK_VERSION@/shellcheck
-npm install -g --silent --prefix /usr/local typescript@@TSC_VERSION@
+npm install -g --silent --prefix /usr/local typescript@@TSC_VERSION@ @types/node
 # tsc starts node, and node's own folder is not on the PATH of dev
 [ -x /usr/local/bin/node ] || ln -s "$(readlink -f "$(command -v node)")" /usr/local/bin/node
 

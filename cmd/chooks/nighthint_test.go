@@ -94,6 +94,25 @@ func TestRunNightHintAfterCompact(t *testing.T) {
 	}
 }
 
+// Суб-агент после своего сжатия подсказки не получает и ночь сессии не
+// отмечает: пользователю он вопросов не задаёт
+func TestRunNightHintSkipsAgents(t *testing.T) {
+	t.Setenv("CLAUDE_PID", "")
+	deps := nightTestDeps(t, time.Date(2026, 11, 15, 23, 41, 0, 0, time.Local), true, nil)
+	for _, c := range []struct {
+		agent string
+		want  bool
+	}{{"a1", false}, {"", true}} {
+		logger, _ := nightTestLogger(t)
+		var out bytes.Buffer
+		input := `{"hook_event_name":"SessionStart","session_id":"s1","source":"startup","agent_id":"` + c.agent + `"}`
+		runNightHint(processTestContext(t), []byte(input), core.DefaultConfig(), logger, &out, deps)
+		if got := out.Len() > 0; got != c.want {
+			t.Errorf("agent_id %q: подсказка %v, нужно %v (%q)", c.agent, got, c.want, out.String())
+		}
+	}
+}
+
 func TestRunNightHintSilent(t *testing.T) {
 	t.Setenv("CLAUDE_PID", "")
 	night := time.Date(2026, 11, 15, 23, 41, 0, 0, time.Local)

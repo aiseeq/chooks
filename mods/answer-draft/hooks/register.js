@@ -20,6 +20,9 @@ const TIMEOUT_MS = 5000
 const MARKS_KEPT = 8
 const WAITING_KEPT = 64
 
+// Исходы claim-stop, при которых факты сверены; у сбоя исход failed
+const COMPARED = ['passed', 'nofact', 'marked']
+
 const LOOK = {
   checking: { label: 'ЧЕРНОВИК === НА ПРОВЕРКЕ', color: 'yellow' },
   comparing: { label: 'ТЕКСТ ПРОВЕРЕН === СВЕРЯЮ ФАКТЫ', color: 'yellow' },
@@ -121,7 +124,7 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     const query = ['claim-verdict', '--session', await $.session.id(), '--since-ms', String(open.since)]
     const verdict = (await ask($, query)) ?? (await ask($, query))
     const red = redOf(verdict)
-    const mark = red ?? calmOf(open, { isRead: verdict !== undefined, isOver: isEnd || !isOwn, isAborted })
+    const mark = red ?? calmOf(open, { isCompared: COMPARED.includes(verdict?.kind), isOver: isEnd || !isOwn, isAborted })
     if (mark) await put($, open, mark, fresh)
     // Исход не прочитан: его спросит ещё раз следующий запрос
     const rest = isEnd && verdict === undefined && !isAborted ? open : null
@@ -134,14 +137,14 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
 }
 
 // Пометка ответа, в котором claim-stop ничего не нашёл; undefined — прежняя.
-// Зелёная — только когда ход ответа кончился и исход прочитан: ход пошёл дальше —
-// ответ вернул какой-то Stop-хук. Новый ход бывает раньше, чем обработан конец
+// Зелёная — только когда ход ответа кончился и сверка прошла: сбой судьи и
+// пропавшая запись её не дают. Ход пошёл дальше — ответ вернул какой-то Stop-хук. Новый ход бывает раньше, чем обработан конец
 // прежнего, и ставит ту же пометку
-function calmOf({ then }, { isRead, isOver, isAborted }) {
+function calmOf({ then }, { isCompared, isOver, isAborted }) {
   if (isAborted) return { kind: 'aborted' }
   if (then !== 'passed') return then && { kind: then }
   if (!isOver) return { kind: 'resumed' }
-  return { kind: isRead ? 'passed' : 'unread' }
+  return { kind: isCompared ? 'passed' : 'unread' }
 }
 
 // Ответ готов, Stop-хуки ещё не запускались. Итог агента относится к прежним

@@ -101,16 +101,16 @@ test('зелёная — только в конце своего хода', asyn
     assert.match(await n.draw('a', FULL), /НЕ ОТПРАВЛЯЙ/)
   }
   // Новый ход начался раньше, чем обработан конец прежнего
-  const s2 = session()
-  await s2.step(FULL, { turnId: 't' })
-  await s2.draw('a', FULL)
-  let wake
-  s2.slowOnce(new Promise((resolve) => { wake = resolve }))
-  const late = s2.complete()
-  await s2.step('Дальше.', { turnId: 'u' })
-  wake()
-  await late
-  assert.match(await s2.draw('a', FULL), GREEN)
+  for (const isAborted of [false, true]) {
+    for (const [kind, frame] of [['passed', GREEN], ['failed', /НЕ ПОЛУЧЕН/]]) {
+      const s2 = session({ verdict: { kind } })
+      await s2.step(FULL, { turnId: 't' })
+      await s2.draw('a', FULL)
+      await s2.step('Дальше.', { turnId: 'u' })
+      await s2.complete({ turnId: 't', isAborted })
+      assert.match(await s2.draw('a', FULL), frame, kind + isAborted)
+    }
+  }
 })
 
 test('прерванный ход с непрочитанным исходом позже не зеленеет', async () => {
@@ -143,7 +143,10 @@ test('непрочитанный исход зелёной рамки не да�
 test('цвет: зелёная одна, красные — непроверенный факт', async () => {
   const cases = [
     [FULL, { kind: 'passed' }, 'yellow', 'green'],
-    [FULL, { kind: 'failed' }, 'yellow', 'green'],
+    [FULL, { kind: 'nofact' }, 'yellow', 'green'],
+    [FULL, { kind: 'marked' }, 'yellow', 'green'],
+    [FULL, { kind: 'failed' }, 'yellow', 'yellow'],
+    [FULL, {}, 'yellow', 'yellow'],
     [FULL, { kind: 'returned' }, 'yellow', 'red'],
     [FULL, { kind: 'unchecked' }, 'yellow', 'red'],
     [READY + 'текст', { kind: 'passed' }, 'yellow', 'yellow'],

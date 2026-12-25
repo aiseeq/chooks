@@ -104,7 +104,7 @@ async function put($, { id, step }, mark, fresh) {
   fresh.set(id, marks)
 }
 
-// Ответ, чья остановка не кончилась: { id, step, since, then, ended }, then —
+// Ответ, чья остановка не кончилась: { id, step, since, then }, then —
 // пометка, если claim-stop не нашёл непроверенного факта. Лежит в состоянии, а не
 // в переменной: перезагрузка мода его не теряет. Забывается только после записи
 // пометки, сорванную запись повторит следующее событие. Версия не даёт
@@ -121,10 +121,10 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     const query = ['claim-verdict', '--session', await $.session.id(), '--since-ms', String(open.since)]
     const verdict = (await ask($, query)) ?? (await ask($, query))
     const red = redOf(verdict)
-    const mark = red ?? calmOf(open, { isRead: verdict !== undefined, isEnd: isEnd || open.ended, isOwn, isAborted })
+    const mark = red ?? calmOf(open, { isRead: verdict !== undefined, isOver: isEnd || !isOwn, isAborted })
     if (mark) await put($, open, mark, fresh)
     // Исход не прочитан: его спросит ещё раз следующий запрос
-    const rest = isEnd && verdict === undefined ? { ...open, ended: !isAborted } : null
+    const rest = isEnd && verdict === undefined && !isAborted ? open : null
     await save($, { plugin: 'answer-draft', key: 'open' }, rest, { ifVersion: version })
     return red && open.step
   } catch (err) {
@@ -134,13 +134,14 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
 }
 
 // Пометка ответа, в котором claim-stop ничего не нашёл; undefined — прежняя.
-// Зелёная — только в конце того же хода и при прочитанном исходе: ход пошёл
-// дальше — ответ вернул какой-то Stop-хук
-function calmOf({ then }, { isRead, isEnd, isOwn, isAborted }) {
+// Зелёная — только когда ход ответа кончился и исход прочитан: ход пошёл дальше —
+// ответ вернул какой-то Stop-хук. Новый ход бывает раньше, чем обработан конец
+// прежнего, и ставит ту же пометку
+function calmOf({ then }, { isRead, isOver, isAborted }) {
   if (isAborted) return { kind: 'aborted' }
   if (then !== 'passed') return then && { kind: then }
-  if (isRead && isEnd) return { kind: 'passed' }
-  return { kind: isOwn && !isEnd ? 'resumed' : 'unread' }
+  if (!isOver) return { kind: 'resumed' }
+  return { kind: isRead ? 'passed' : 'unread' }
 }
 
 // Ответ готов, Stop-хуки ещё не запускались. Итог агента относится к прежним

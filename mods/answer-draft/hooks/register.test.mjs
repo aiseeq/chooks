@@ -99,12 +99,27 @@ test('зелёная — только в конце своего хода', asyn
     await n.complete()
     assert.match(await n.draw('a', FULL), /НЕ ОТПРАВЛЯЙ/)
   }
-  // Конца хода не было слышно
-  const lost = session()
-  await lost.step(FULL, { turnId: 't' })
-  await lost.draw('a', FULL)
-  await lost.step('Дальше.', { turnId: 'u' })
-  assert.match(await lost.draw('a', FULL), /ИТОГ СВЕРКИ ФАКТОВ НЕ ПОЛУЧЕН/)
+  // Новый ход начался раньше, чем обработан конец прежнего
+  const s2 = session()
+  await s2.step(FULL, { turnId: 't' })
+  await s2.draw('a', FULL)
+  let wake
+  s2.slowOnce(new Promise((resolve) => { wake = resolve }))
+  const late = s2.complete()
+  await s2.step('Дальше.', { turnId: 'u' })
+  wake()
+  await late
+  assert.match(await s2.draw('a', FULL), GREEN)
+})
+
+test('прерванный ход с непрочитанным исходом позже не зеленеет', async () => {
+  const s = session({ verdict: new Error('timeout') })
+  await s.step(FULL, { turnId: 't' })
+  await s.draw('a', FULL)
+  await s.complete({ isAborted: true })
+  s.verdict({ kind: 'passed' })
+  await s.step('Дальше.', { turnId: 'u' })
+  assert.match(await s.draw('a', FULL), /ХОД ПРЕРВАН/)
 })
 
 test('непрочитанный исход зелёной рамки не даёт, его читает следующий запрос', async () => {

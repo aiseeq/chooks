@@ -59,12 +59,17 @@ type Launcher struct {
 	Dir       string // откуда запускают
 	Copy      string // папка копии, одна на все репозитории: доверие Claude Code привязано к пути
 	Private   string // каталог закрытых проектов: запуск из него и задание оттуда — отказ
-	GoVersion string // версия Go дома, например 1.26.12
+	Versions  Versions
 	// Git запускает git в каталоге dir и возвращает его вывод; public — без
 	// настроек и учётных данных пользователя
 	Git func(ctx context.Context, dir string, public bool, args ...string) (string, error)
 	// Claude запускает клиент в каталоге dir с терминалом и возвращает его вывод
 	Claude func(ctx context.Context, dir string, args []string) (string, error)
+}
+
+// Versions — версии инструментов дома, вида 1.26.12: в облаке ставятся те же
+type Versions struct {
+	Go, ShellCheck, TypeScript string
 }
 
 // Request — что запустить
@@ -84,7 +89,7 @@ type Session struct {
 var (
 	// Номер полный, только если вывод на нём не оборвался
 	sessionURL = regexp.MustCompile(`claude\.ai/code/(session_[A-Za-z0-9]+)[?\s]`)
-	goVersion  = regexp.MustCompile(`^\d+\.\d+(\.\d+)?$`)
+	version    = regexp.MustCompile(`^\d+\.\d+(\.\d+)?$`)
 )
 
 // Start проверяет запрос, берёт копию и создаёт сессию
@@ -159,10 +164,17 @@ func (l Launcher) task(request Request) (string, error) {
 	}
 	parts := []string{Rules}
 	if request.Prepare {
-		if !goVersion.MatchString(l.GoVersion) {
-			return "", fmt.Errorf("версия Go %q не разобрана: подготовке машины нужна версия вида 1.26.12", l.GoVersion)
+		script := prepareScript
+		for _, tool := range []struct{ name, mark, version string }{
+			{"Go", "@GO_VERSION@", l.Versions.Go},
+			{"shellcheck", "@SHELLCHECK_VERSION@", l.Versions.ShellCheck},
+			{"tsc", "@TSC_VERSION@", l.Versions.TypeScript},
+		} {
+			if !version.MatchString(tool.version) {
+				return "", fmt.Errorf("версия %s %q не разобрана: подготовке машины нужна версия вида 1.26.12", tool.name, tool.version)
+			}
+			script = strings.ReplaceAll(script, tool.mark, tool.version)
 		}
-		script := strings.ReplaceAll(prepareScript, "@GO_VERSION@", l.GoVersion)
 		parts = append(parts, "Before the task, save this script outside the repository and run it unchanged with bash from the repository. It must end with \"prepare: done\". If it fails, stop and report its output. After it, run every build and test command of the task through `dev`, for example `dev go test ./...`: tests must not run as root.\n\n```bash\n"+script+"```")
 	}
 	return strings.Join(append(parts, "Task:\n"+text), "\n\n"), nil

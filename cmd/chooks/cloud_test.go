@@ -60,9 +60,10 @@ func TestPublicGitEnv(t *testing.T) {
 	}
 }
 
-func TestCloudGoVersion(t *testing.T) {
-	for in, want := range map[string]string{"go1.26.12-X:nodwarf5\n": "1.26.12", "go1.27.5": "1.27.5"} {
-		if got := cloudGoVersion(in); got != want {
+func TestCloudVersion(t *testing.T) {
+	for in, want := range map[string]string{"go1.26.12-X:nodwarf5\n": "1.26.12", "go1.27.5": "1.27.5",
+		"ShellCheck - shell script analysis tool\nversion: 0.11.0\nlicense: GNU General Public License, version 3\n": "0.11.0", "Version 7.0.2\n": "7.0.2", "devel": ""} {
+		if got := cloudVersion(in); got != want {
 			t.Errorf("%q → %q, нужно %q", in, got, want)
 		}
 	}

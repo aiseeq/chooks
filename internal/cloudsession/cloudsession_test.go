@@ -78,7 +78,7 @@ func newWorld(t *testing.T) *world {
 	}
 	write(t, filepath.Join(root, "task.md"), "Run the tests.\n")
 	w.Launcher = Launcher{HTTP: server.Client(), APIBase: server.URL, CloneBase: filepath.Join(root, "public"),
-		Dir: filepath.Join(root, "start"), Copy: filepath.Join(root, "copies", "repo"), Private: filepath.Join(root, "work"), GoVersion: "1.26.12",
+		Dir: filepath.Join(root, "start"), Copy: filepath.Join(root, "copies", "repo"), Private: filepath.Join(root, "work"), Versions: Versions{Go: "1.26.12", ShellCheck: "0.11.0", TypeScript: "7.0.2"},
 		Git: func(ctx context.Context, dir string, _ bool, args ...string) (string, error) {
 			output, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
 			return string(output), err
@@ -139,8 +139,14 @@ func TestStartRefAndPrepare(t *testing.T) {
 	if want := git(t, filepath.Join(w.root, "source"), "rev-parse", "topic"); session.Commit != want || w.files != ".git a.txt topic.txt " {
 		t.Errorf("коммит %s, нужен %s; файлы %q", session.Commit, want, w.files)
 	}
-	if task := w.args[len(w.args)-1]; !strings.Contains(task, "GOTOOLCHAIN=go1.26.12 ") || strings.Contains(task, "@GO_VERSION@") {
-		t.Errorf("версия Go не подставлена:\n%s", task)
+	task := w.args[len(w.args)-1]
+	for _, want := range []string{"GOTOOLCHAIN=go1.26.12 ", "/v0.11.0/shellcheck-v0.11.0.linux", " typescript@7.0.2\n"} {
+		if !strings.Contains(task, want) {
+			t.Errorf("в подготовке нет %q:\n%s", want, task)
+		}
+	}
+	if strings.Contains(task, "_VERSION@") {
+		t.Errorf("подставлены не все версии:\n%s", task)
 	}
 	if _, err := w.start(Request{Ref: session.Commit}); err != nil {
 		t.Errorf("--ref коммитом: %v", err)
@@ -188,8 +194,10 @@ func TestStartRefuses(t *testing.T) {
 		}, want: "signal: killed"},
 		"ветка не отправлена": {request: Request{Ref: "absent"}, want: "сначала отправь ветку"},
 		"опция вместо ветки":  {request: Request{Ref: "--upload-pack=x"}, want: "нужна ветка"},
-		"версия Go": {set: func(_ *testing.T, w *world) { w.GoVersion = "devel" }, request: Request{Prepare: true},
+		"версия Go": {set: func(_ *testing.T, w *world) { w.Versions.Go = "devel" }, request: Request{Prepare: true},
 			want: "версия Go"},
+		"версия tsc": {set: func(_ *testing.T, w *world) { w.Versions.TypeScript = "" }, request: Request{Prepare: true},
+			want: "версия tsc"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)

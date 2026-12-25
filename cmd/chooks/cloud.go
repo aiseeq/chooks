@@ -47,8 +47,8 @@ func newCloudCmd() *cobra.Command {
 запись в GitHub у сессии нет, поэтому правки она отдаёт диффом в ответе.
 
 Машину сессия сначала готовит, это около минуты: свежий git, Go той же версии,
-что здесь, lex, time и обычный пользователь вместо root. Без этого часть тестов
-падает. Заданию без сборки и тестов хватит --no-prepare.
+что здесь, lex, time, timeit, shellcheck, tsc и обычный пользователь вместо root.
+Без этого часть тестов падает или пропускается. Заданию без сборки и тестов хватит --no-prepare.
 
 Копия лежит в ~/.cache/chooks/cloud/repo, одной папке на все репозитории. При
 первом запуске Claude Code спросит о доверии к ней, и команда остановится:
@@ -80,11 +80,9 @@ select:mcp__claude-code-remote__list_events); он виден и на claude.ai/
 				Dir: call.Cwd, Copy: filepath.Join(cache, "chooks", "cloud", "repo"), Private: filepath.Join(home, "work"), Git: cloudGit, Claude: cloudClient,
 			}
 			if request.Prepare {
-				version, err := exec.CommandContext(cmd.Context(), "go", "env", "GOVERSION").Output()
-				if err != nil {
-					return fmt.Errorf("версия Go: %w", err)
+				if launcher.Versions, err = cloudVersions(cmd.Context()); err != nil {
+					return err
 				}
-				launcher.GoVersion = cloudGoVersion(string(version))
 			}
 			session, err := launcher.Start(cmd.Context(), request)
 			if err != nil {
@@ -128,11 +126,30 @@ func cloudAccount(request hookctx.Context) string {
 	return "неизвестна (в хранилище chooks account нет активной)"
 }
 
-// cloudGoVersion — «go1.26.12-X:nodwarf5» → «1.26.12»
-func cloudGoVersion(version string) string {
-	version, _, _ = strings.Cut(strings.TrimSpace(version), "-")
-	return strings.TrimPrefix(version, "go")
+// cloudVersions спрашивает версии у инструментов этой машины
+func cloudVersions(ctx context.Context) (cloudsession.Versions, error) {
+	var versions cloudsession.Versions
+	for _, tool := range []struct {
+		version *string
+		command []string
+	}{
+		{&versions.Go, []string{"go", "env", "GOVERSION"}},
+		{&versions.ShellCheck, []string{"shellcheck", "--version"}},
+		{&versions.TypeScript, []string{"tsc", "--version"}},
+	} {
+		output, err := exec.CommandContext(ctx, tool.command[0], tool.command[1:]...).Output()
+		if err != nil {
+			return versions, fmt.Errorf("версия %s для подготовки машины: %w", tool.command[0], err)
+		}
+		*tool.version = cloudVersion(string(output))
+	}
+	return versions, nil
 }
+
+var versionNumber = regexp.MustCompile(`\d+\.\d+(\.\d+)?`)
+
+// cloudVersion — первый номер версии в выводе: «go1.26.12-X:nodwarf5» → «1.26.12»
+func cloudVersion(output string) string { return versionNumber.FindString(output) }
 
 // cloudGit запускает git; public — без настроек, помощников и учётных данных
 // пользователя: доступно только то, что видит любой

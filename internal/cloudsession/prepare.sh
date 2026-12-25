@@ -31,6 +31,14 @@ if ! [ -x /usr/local/bin/lex ]; then
   (cd "$src/lex" && /usr/bin/go build -o /usr/local/bin/lex ./cmd/lex)
 fi
 
+# Without these tests are skipped or fail. shellcheck and tsc are the versions of the home machine
+(cd / && GOBIN=/usr/local/bin /usr/bin/go install github.com/aiseeq/akit/v2/cmd/timeit@latest)
+curl -fsSL https://github.com/koalaman/shellcheck/releases/download/v@SHELLCHECK_VERSION@/shellcheck-v@SHELLCHECK_VERSION@.linux.x86_64.tar.xz |
+  tar xJ -C /usr/local/bin --strip-components=1 --no-same-owner shellcheck-v@SHELLCHECK_VERSION@/shellcheck
+npm install -g --silent --prefix /usr/local typescript@@TSC_VERSION@
+# tsc starts node, and node's own folder is not on the PATH of dev
+[ -x /usr/local/bin/node ] || ln -s "$(readlink -f "$(command -v node)")" /usr/local/bin/node
+
 # Tests write commits under the system user's full name, and scripts expect bash as sh
 id dev >/dev/null 2>&1 || useradd -m -c dev -s /bin/bash dev
 ln -sf bash /bin/sh
@@ -60,5 +68,8 @@ dev go mod download
 git_version=$(dev git version)
 go_version=$(dev go version)
 lex_version=$(dev lex --version)
+timeit=$(dev which timeit)
+shellcheck_version=$(dev shellcheck --version | sed -n 's/^version: //p')
+tsc_version=$(dev tsc --version)
 user=$(dev id -un)
-echo "prepare: done: $git_version, $go_version, $lex_version, user $user"
+echo "prepare: done: $git_version, $go_version, $lex_version, $timeit, shellcheck $shellcheck_version, tsc $tsc_version, user $user"

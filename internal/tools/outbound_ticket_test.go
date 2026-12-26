@@ -27,7 +27,7 @@ func TestOutboundTextsTransfer(t *testing.T) {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
-	const onDisk = "Лимит выплат\n## Что сделать\nМаша согласовала лимит.\n\n- 2026-01-01 11:00 note — lead: Олег просит и для карт\n  вторая строка"
+	const onDisk = "# Лимит выплат\n## Что сделать\nМаша согласовала лимит.\n\n## Журнал\n- 2026-01-01 11:00 note — lead: Олег просит и для карт\n  вторая строка\n"
 	for _, tc := range []struct {
 		name, command, cwd, want string
 		unreadable               bool
@@ -39,7 +39,7 @@ func TestOutboundTextsTransfer(t *testing.T) {
 		{"from a worktree", "tk transfer pay-limit", worktree, onDisk, false, ""},
 		{"help", "tk transfer -h", root, "", false, ""},
 		{"no such ticket", "tk transfer limit", root, "", true, ""},
-		{"created here", "tk new card-limit --title 'Лимит карт' --text - <<'E' && tk transfer card-limit\n## Что сделать\nОлег подтвердил лимит\nE", root, "Лимит карт\n## Что сделать\nОлег подтвердил лимит", false, ""},
+		{"created here", "tk new card-limit --title 'Лимит карт' --text - <<'E' && tk transfer card-limit\n## Что сделать\nОлег подтвердил лимит\nE", root, "# Лимит карт\n## Что сделать\nОлег подтвердил лимит\n", false, ""},
 		{"created here without sections", "tk new card-limit --title 'Лимит карт' --text - <<'E' && tk transfer card-limit\nОлег подтвердил лимит\nE", root, "Лимит карт\nОлег подтвердил лимит", false, ""},
 		{"created here from a file", "tk new card-limit --title 'Лимит карт' --text body.md && tk transfer card-limit", root, "", false, "tk new"},
 		{"rewritten here", "printf '%s' 'Олег подтвердил лимит' | tk set pay-limit --text - && tk transfer pay-limit", root, "", false, "tk set"},
@@ -94,5 +94,45 @@ func TestOutboundTextsTransfer(t *testing.T) {
 				t.Fatalf("%+v", got)
 			}
 		})
+	}
+}
+
+// Мастер проекта назван в таблице имён сессий, а не по папке: его записи в
+// Jira не уходят, запись другой сессии уходит. В worktree папка называется
+// иначе, а мастер тот же. Непрочитанная таблица — текст не известен
+func TestOutboundTextsTransferNamedMaster(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "work", "shop")
+	tasks := filepath.Join(root, "docs", "tasks")
+	names := filepath.Join(home, ".config", "cl")
+	for _, dir := range []string{tasks, names} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, names, "names.tsv", "~/work/shop\tstore-master\n")
+	writeFile(t, tasks, "20260101-0900-MED-DO-pay-limit.md", "# Лимит выплат\n\n## Что сделать\nМаша согласовала лимит.\n\n## Журнал\n"+
+		"- 2026-01-01 10:00 note — store-master: внутреннее\n- 2026-01-01 10:30 note — shop-master: прежнее имя\n- 2026-01-01 11:00 note — oleg: просит и для карт\n")
+	worktree := filepath.Join(t.TempDir(), "fix-pay")
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "docs"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"},
+		{"worktree", "add", "-q", worktree},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	const want = "# Лимит выплат\n## Что сделать\nМаша согласовала лимит.\n\n## Журнал\n- 2026-01-01 11:00 note — oleg: просит и для карт\n"
+	for name, cwd := range map[string]string{"main tree": root, "worktree": worktree} {
+		got := OutboundTexts("tk transfer pay-limit", cwd, home)
+		if len(got) != 1 || got[0].Text != want || len(got[0].Unreadable) != 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	writeFile(t, names, "names.tsv", "~/work/shop store-master\n")
+	if got := OutboundTexts("tk transfer pay-limit", root, home); len(got) != 1 || got[0].Text != "" || len(got[0].Unreadable) != 1 {
+		t.Errorf("broken table: %+v", got)
 	}
 }

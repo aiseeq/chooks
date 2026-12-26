@@ -12,13 +12,14 @@ import (
 	"sync"
 
 	"github.com/aiseeq/akit/v2/gitroot"
+	"github.com/aiseeq/akit/v2/sessionname"
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/akit/v2/taskstate"
 )
 
 // tk transfer заводит задачу Jira из файла тикета: в неё уходят заголовок,
 // разделы до «## Журнал» и записи note других сессий. Отбор — тот же, что у
-// скрипта переноса
+// самого tk: taskstate.ForPeople
 
 // transferID — тикет, который переносит вызов i: tk transfer <id>. ok — это
 // перенос; id "" у него — имя придёт при запуске (xargs)
@@ -98,7 +99,7 @@ func (p *commandPlan) transferText(i int, id string) (text string, unreadable []
 	if created != "" {
 		return created, nil
 	}
-	body, err := readTicket(p.cwds[i], id)
+	body, err := readTicket(p.cwds[i], p.home, id)
 	if err != nil {
 		unreadable = []string{err.Error()}
 	}
@@ -193,7 +194,7 @@ func (p *commandPlan) newTicketText(i int) string {
 	if !strings.Contains("\n"+body, "\n## ") {
 		return title + "\n" + body
 	}
-	return ticketForPeople("# "+title+"\n"+body, "")
+	return taskstate.ForPeople("# " + title + "\n" + body)
 }
 
 // heredocQuoted — ограничитель heredoc в кавычках: в теле нет подстановок. Имя
@@ -213,11 +214,12 @@ func (p *commandPlan) heredocQuoted(r shellcmd.Redir) bool {
 
 // readTicket — текст тикета id для людей. Папка тикетов — как у tk: дерево
 // кода, где лежит cwd, у worktree — основное дерево, вне git — ближайшая выше
-func readTicket(cwd, id string) (string, error) {
+func readTicket(cwd, home, id string) (string, error) {
 	if cwd == "" {
 		return "", fmt.Errorf("тикет %s: папка команды до запуска не известна", id)
 	}
-	for _, root := range ticketRoots(cwd) {
+	roots, main := ticketRoots(cwd)
+	for _, root := range roots {
 		t, err := taskstate.Find(filepath.Join(root, "docs", "tasks"), id)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -229,56 +231,46 @@ func readTicket(cwd, id string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("тикет %s: %w", id, err)
 		}
-		return ticketForPeople(string(body), filepath.Base(root)), nil
+		if main == "" {
+			main = root
+		}
+		masters, err := projectMasters(main, home)
+		if err != nil {
+			return "", fmt.Errorf("тикет %s: %w", id, err)
+		}
+		return taskstate.ForPeople(string(body), masters...), nil
 	}
 	return "", fmt.Errorf("тикет %s из %s не найден", id, cwd)
 }
 
-func ticketRoots(cwd string) []string {
+// projectMasters — имена мастера проекта project, как у tk transfer: по
+// таблице имён сессий и по папке
+func projectMasters(project, home string) ([]string, error) {
+	if home == "" {
+		return nil, errors.New("домашний каталог не известен, имя мастера проекта не найти")
+	}
+	table, err := sessionname.ReadTable(filepath.Join(home, sessionname.File), home)
+	if err != nil {
+		return nil, err
+	}
+	return []string{sessionname.For(project, home, table), sessionname.Folder(filepath.Base(project))}, nil
+}
+
+// ticketRoots — папки, где искать docs/tasks, и основное дерево репозитория;
+// вне git main — ""
+func ticketRoots(cwd string) (roots []string, main string) {
 	out, err := exec.Command("git", "-C", cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir").Output()
 	if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); err == nil && len(lines) == 2 {
-		roots := []string{lines[0]}
-		if main := gitroot.MainFromCommon(lines[1]); main != "" && main != lines[0] {
+		roots = []string{lines[0]}
+		if main = gitroot.MainFromCommon(lines[1]); main != "" && main != lines[0] {
 			roots = append(roots, main)
 		}
-		return roots
+		return roots, main
 	}
-	var roots []string
 	for root := cwd; ; root = filepath.Dir(root) {
 		roots = append(roots, root)
 		if root == filepath.Dir(root) {
-			return roots
+			return roots, ""
 		}
 	}
-}
-
-var ticketNote = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^- [0-9-]+ [0-9:]+ note — ([^ :]+)`)
-})
-
-// ticketForPeople — части тикета, которые уходят в Jira: статус, заказчик и
-// записи мастера project и служб остаются внутри
-func ticketForPeople(body, project string) string {
-	var out []string
-	section, journal, take := false, false, false
-	for line := range strings.Lines(body) {
-		line = strings.TrimRight(line, "\n")
-		title, isTitle := strings.CutPrefix(line, "# ")
-		switch {
-		case isTitle && !section:
-			if len(out) == 0 {
-				out = append(out, title)
-			}
-			continue
-		case strings.HasPrefix(line, "## "):
-			section, journal, take = true, strings.HasPrefix(line, "## Журнал"), false
-		case journal && strings.HasPrefix(line, "- "):
-			m := ticketNote().FindStringSubmatch(line)
-			take = m != nil && m[1] != project+"-master" && !slices.Contains([]string{"aguard", "graft", "worker", "tk"}, m[1])
-		}
-		if section && !journal || take {
-			out = append(out, line)
-		}
-	}
-	return strings.TrimSpace(strings.Join(out, "\n"))
 }

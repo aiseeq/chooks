@@ -44,13 +44,31 @@ func longTranscript(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
+	// Вывод в JSON не меняется при экранировании: его дописывают в готовую
+	// строку, а не кодируют заново на каждом из прошлых ходов
+	const outputMark = "@OUTPUT@"
 	output := strings.Repeat("x", historyOutput)
+	writeOutput := func(v any) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, after, found := strings.Cut(string(b), outputMark)
+		if !found {
+			t.Fatal("no output mark in the tool result")
+		}
+		for _, part := range []string{before, output, after, "\n"} {
+			if _, err := w.WriteString(part); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for i := range historyMB << 20 / historyOutput {
 		at := fmt.Sprintf("2025-12-31T%02d:%02d:%02dZ", i/3600%24, i/60%60, i%60)
 		id := fmt.Sprintf("h%d", i)
 		write(ev("user", at, fmt.Sprintf("прошлый ход %d", i)))
 		write(ev("assistant", at, []any{map[string]any{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": "cat big"}}}))
-		write(map[string]any{"type": "user", "timestamp": at, "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": output}}}})
+		writeOutput(map[string]any{"type": "user", "timestamp": at, "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": outputMark}}}})
 		write(ev("assistant", at, []any{map[string]any{"type": "text", "text": fmt.Sprintf("ответ %d", i)}}))
 	}
 	write(ev("user", "2026-01-01T00:00:00Z", "сделай"))

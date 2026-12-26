@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
@@ -496,17 +495,7 @@ func TestRequestRelativeDirectoriesParallel(t *testing.T) {
 	root := t.TempDir()
 	// Один отравленный процесс на все запросы: пустой env и cwd в корне.
 	// Откат на /proc процесса вместо данных запроса даст другой исход
-	child := exec.Command("/bin/sleep", "600")
-	child.Env = []string{}
-	child.Dir = root
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = proc.StopChild(child.Process.Pid, 0, func() error { return child.Process.Kill() })
-		_ = child.Wait()
-	})
-	pid := child.Process.Pid
+	pid := startIdle(t, func(cmd *exec.Cmd) { cmd.Env, cmd.Dir = []string{}, root })
 	const config = "logger:\n  level: error\ntools:\n  jira_style: {enabled: true}\n  wide_search_hint: {enabled: false}\n  master_cap: {enabled: false}\n"
 	for i := range count {
 		dir := filepath.Join(root, fmt.Sprint(i))

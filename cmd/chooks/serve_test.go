@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiseeq/akit/v2/proc"
 	"github.com/spf13/pflag"
 
 	"github.com/aiseeq/chooks/internal/core"
@@ -347,16 +346,7 @@ func TestServeRefusesBeforeAccept(t *testing.T) {
 	}
 	// Чужой процесс того же uid с тем же родителем и cwd: проходит сверку
 	// ppid и cwd, расходится только pid
-	other := exec.Command("/bin/sleep", "30")
-	if err := other.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := proc.StopChild(other.Process.Pid, 0, func() error { return other.Process.Kill() }); err != nil {
-			t.Errorf("sleep %d не остановлен: %v", other.Process.Pid, err)
-		}
-		_ = other.Wait()
-	})
+	other := startIdle(t, nil)
 	env := absoluteEnv(home)
 	input := `{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}`
 	cases := []struct {
@@ -364,7 +354,7 @@ func TestServeRefusesBeforeAccept(t *testing.T) {
 		edit   func(*hookwire.Request)
 		reason string
 	}{
-		{"pid", func(r *hookwire.Request) { r.PID = other.Process.Pid; r.PPID = os.Getpid() }, "pid"},
+		{"pid", func(r *hookwire.Request) { r.PID = other; r.PPID = os.Getpid() }, "pid"},
 		{"ppid", func(r *hookwire.Request) { r.PPID++ }, "ppid"},
 		{"subcommand", func(r *hookwire.Request) { r.Subcommand = "version" }, "subcommand"},
 		{"extra arg", func(r *hookwire.Request) { r.Args = []string{"extra"} }, "argv: positional"},

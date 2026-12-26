@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
@@ -337,6 +336,31 @@ func runRelativeEnvCLICase(t *testing.T, c relativeEnvCase) relativeEnvOutcome {
 	return relativeEnvOutcome{code: code, stdout: relativeEnvNormalize(stdout.String(), dir), stderr: relativeEnvNormalize(stderr.String(), dir), tree: relativeEnvTree(t, dir)}
 }
 
+// startIdle запускает процесс, который нужен тесту только своим PID, и
+// возвращает PID. cat завершается сам, когда тест закрывает его stdin или
+// умирает: останавливать дерево процессов с обходом /proc незачем
+func startIdle(t *testing.T, setup func(*exec.Cmd)) int {
+	t.Helper()
+	cmd := exec.Command("/bin/cat")
+	if setup != nil {
+		setup(cmd)
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("процесс %d: %v", cmd.Process.Pid, err)
+		}
+	})
+	return cmd.Process.Pid
+}
+
 // runRelativeEnvRequestCase — тот же хук запросом в процессе: cwd процесса —
 // другой каталог с decoy, cwd запроса — свой
 func runRelativeEnvRequestCase(t *testing.T, c relativeEnvCase) relativeEnvOutcome {
@@ -353,16 +377,9 @@ func runRelativeEnvRequestCase(t *testing.T, c relativeEnvCase) relativeEnvOutco
 	t.Chdir(executor)
 	// pid запроса — только что запущенный процесс, как хук у CLI: срок хука
 	// считается от его старта, а не от старта процесса тестов
-	hook := exec.Command("/bin/sleep", "60")
-	if err := hook.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = proc.StopChild(hook.Process.Pid, 0, func() error { return hook.Process.Kill() })
-		_ = hook.Wait()
-	})
+	hook := startIdle(t, nil)
 	var stdout, stderr bytes.Buffer
-	req := hookctx.New(strings.NewReader(strings.ReplaceAll(c.input, "@CWD@", dir)), &stdout, &stderr, relativeEnvBase(c), dir, hook.Process.Pid, os.Getpid())
+	req := hookctx.New(strings.NewReader(strings.ReplaceAll(c.input, "@CWD@", dir)), &stdout, &stderr, relativeEnvBase(c), dir, hook, os.Getpid())
 	req.ConfigPath = c.config
 	code := executeHook(context.Background(), req, c.hook)
 	if after := relativeEnvTree(t, executor); fmt.Sprint(after) != fmt.Sprint(before) {

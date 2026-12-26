@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aiseeq/akit/v2/session"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/desktop"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -113,7 +114,7 @@ func TestNotifierTool_ProjectName(t *testing.T) {
 			t.Fatalf("не удалось создать каталог: %v", err)
 		}
 	}
-	encodedHome := encodePathPart(home)
+	encodedHome := session.ProjectFolder(home)
 
 	tests := []struct {
 		name     string
@@ -188,7 +189,7 @@ func TestDecodeProjectDir(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "my-app", "sub"), 0o755); err != nil {
 		t.Fatalf("не удалось создать каталог: %v", err)
 	}
-	encodedRoot := encodePathPart(root)
+	encodedRoot := session.ProjectFolder(root)
 
 	tests := map[string]string{
 		encodedRoot + "-my-app":     filepath.Join(root, "my-app"),
@@ -214,7 +215,7 @@ func TestDecodeProjectDir_LeadingDashInName(t *testing.T) {
 		t.Fatalf("не удалось создать каталог: %v", err)
 	}
 
-	encoded := encodePathPart(root) + "--dashed-app"
+	encoded := session.ProjectFolder(root) + "--dashed-app"
 	if got := decodeProjectDir(encoded, testLogger(t)); got != nested {
 		t.Errorf("ожидалось %q, получено %q", nested, got)
 	}
@@ -239,7 +240,7 @@ func TestDecodeProjectDir_DotsAndManyDashes(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := decodeProjectDir(encodePathPart(dir), testLogger(t)); got != dir {
+	if got := decodeProjectDir(session.ProjectFolder(dir), testLogger(t)); got != dir {
 		t.Errorf("ожидалось %q, получено %q", dir, got)
 	}
 }
@@ -252,7 +253,7 @@ func TestDecodeProjectDir_Ambiguous(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := decodeProjectDir(encodePathPart(root)+"-my-app", testLogger(t)); got != "" {
+	if got := decodeProjectDir(session.ProjectFolder(root)+"-my-app", testLogger(t)); got != "" {
 		t.Errorf("ожидалось пусто, получено %q", got)
 	}
 }
@@ -264,16 +265,8 @@ func TestDecodeProjectDir_RemovedTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := filepath.Join(root, "my-app", "gone", "sub")
-	if got := decodeProjectDir(encodePathPart(root)+"-my-app-gone-sub", testLogger(t)); got != want {
+	if got := decodeProjectDir(session.ProjectFolder(root)+"-my-app-gone-sub", testLogger(t)); got != want {
 		t.Errorf("ожидалось %q, получено %q", want, got)
-	}
-}
-
-func TestEncodePathPart(t *testing.T) {
-	for in, want := range map[string]string{"/home/u/.cache": "-home-u--cache", "a_b c": "a-b-c", "дом": "---", "x😀": "x--"} {
-		if got := encodePathPart(in); got != want {
-			t.Errorf("encodePathPart(%q) = %q, want %q", in, got, want)
-		}
 	}
 }
 
@@ -293,7 +286,7 @@ func TestDecodeProjectDir_ExecOnlyDir(t *testing.T) {
 	if _, err := os.ReadDir(xonly); err == nil {
 		t.Skip("каталог без права чтения читается (root?)")
 	}
-	if got := decodeProjectDir(encodePathPart(want), testLogger(t)); got != want {
+	if got := decodeProjectDir(session.ProjectFolder(want), testLogger(t)); got != want {
 		t.Errorf("ожидалось %q, получено %q", want, got)
 	}
 }

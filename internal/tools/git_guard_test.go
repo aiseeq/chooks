@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aiseeq/akit/v2/session"
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -209,7 +210,13 @@ func TestGitGuard(t *testing.T) {
 // суб-агента id, стартовавшего в start
 func agentTranscript(t *testing.T, id string, start time.Time) string {
 	t.Helper()
-	main := filepath.Join(t.TempDir(), "-home-x", "s.jsonl")
+	return agentTranscriptIn(t, "-home-x", id, start)
+}
+
+// agentTranscriptIn — agentTranscript с каталогом проекта project
+func agentTranscriptIn(t *testing.T, project, id string, start time.Time) string {
+	t.Helper()
+	main := filepath.Join(t.TempDir(), project, "s.jsonl")
 	sub := core.AgentTranscript(main, id)
 	if err := os.MkdirAll(filepath.Dir(sub), 0o755); err != nil {
 		t.Fatal(err)
@@ -291,18 +298,37 @@ func TestGitGuardAgentWorktree(t *testing.T) {
 // Основная сессия работает в linked worktree: её суб-агентам это дерево не
 // своё
 func TestGitGuardMasterInWorktree(t *testing.T) {
-	_, own := gitGuardTree(t)
+	shared, own := gitGuardTree(t)
+	rocket, rocketGit := filepath.Join(filepath.Dir(own), "🚀-fix"), filepath.Join(shared, ".git", "worktrees", "rocket")
+	for path, text := range map[string]string{
+		filepath.Join(rocket, ".git"):    "gitdir: " + rocketGit + "\n",
+		filepath.Join(rocketGit, "HEAD"): "ref: refs/heads/rocket\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	logger, err := core.NewLogger(core.DefaultLoggerConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
 	tool, _ := NewGitGuardTool(core.ToolConfig{Enabled: true}, logger)
 	tool.tempRoots = nil
-	for _, start := range []string{own, filepath.Join(own, "cmd")} {
-		input := &core.ToolInput{ToolName: "Bash", Command: "git stash", CWD: own, AgentID: "a1",
-			TranscriptPath: filepath.Join("/p", encodeProject(start), "s.jsonl")}
+	// Суб-агент стартовал раньше дерева: без мастера в нём git stash разрешён,
+	// отказ — только из-за мастера
+	started := time.Now().Add(-time.Hour)
+	for _, tc := range []struct{ dir, project string }{
+		{own, session.ProjectFolder(own)},
+		{own, session.ProjectFolder(filepath.Join(own, "cmd"))},
+		// Знак выше U+FFFF — два дефиса в имени папки проекта
+		{rocket, session.ProjectFolder(filepath.Dir(rocket)) + "----fix"},
+	} {
+		input := &core.ToolInput{ToolName: "Bash", Command: "git stash", CWD: tc.dir, AgentID: "a1", TranscriptPath: agentTranscriptIn(t, tc.project, "a1", started)}
 		if got, err := tool.ValidateTool(gitGuardTestContext(t), input); err != nil || got.IsValid {
-			t.Errorf("мастер в %s: git stash суб-агенту: %v %+v", start, err, got)
+			t.Errorf("мастер в %s: git stash суб-агенту: %v %+v", tc.project, err, got)
 		}
 	}
 	// Мастер в другом каталоге: worktree — суб-агента

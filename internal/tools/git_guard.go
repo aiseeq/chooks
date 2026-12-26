@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aiseeq/akit/v2/session"
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -610,16 +611,6 @@ func sessionProject(transcript string) string {
 	return filepath.Base(filepath.Dir(transcript))
 }
 
-// encodeProject — имя каталога проекта Claude Code для пути
-func encodeProject(path string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return '-'
-	}, path)
-}
-
 // masterIn — основная сессия начата в дереве root (или в нём самом): это
 // дерево мастера. Кодирование с потерями: совпадение с соседом (x и x-y) —
 // в сторону отказа
@@ -627,6 +618,6 @@ func masterIn(root, master string) bool {
 	if master == "" {
 		return false
 	}
-	enc := encodeProject(root)
+	enc := session.ProjectFolder(root)
 	return master == enc || strings.HasPrefix(master, enc+"-")
 }

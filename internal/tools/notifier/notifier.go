@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aiseeq/akit/v2/session"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/desktop"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -201,7 +202,7 @@ func decodeProjectDir(encoded string, logger core.Logger) string {
 			deepest, deepestRest = dir, rest
 		}
 		for _, child := range childDirs(dir, rest, logger) {
-			name := encodePathPart(child)
+			name := session.ProjectFolder(child)
 			next := filepath.Join(dir, child)
 			if rest == name {
 				found = append(found, next)
@@ -228,7 +229,7 @@ func decodeProjectDir(encoded string, logger core.Logger) string {
 // stat, как в прежнем декодере
 func childDirs(dir, rest string, logger core.Logger) []string {
 	matches := func(name string) bool {
-		encoded := encodePathPart(name)
+		encoded := session.ProjectFolder(name)
 		return rest == encoded || strings.HasPrefix(rest, encoded+"-")
 	}
 	var names []string
@@ -253,23 +254,6 @@ func childDirs(dir, rest string, logger core.Logger) []string {
 		}
 	}
 	return names
-}
-
-// encodePathPart кодирует имя, как Claude Code каталог транскриптов: всё,
-// кроме латинских букв и цифр, — дефис, по одному на кодовую единицу UTF-16
-func encodePathPart(name string) string {
-	var b strings.Builder
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case r > 0xFFFF:
-			b.WriteString("--")
-		default:
-			b.WriteByte('-')
-		}
-	}
-	return b.String()
 }
 
 // isDir сообщает, существует ли каталог по указанному пути

@@ -1406,6 +1406,9 @@ func informationalClientCall(call *shellcmd.Call) bool {
 
 // knownModels — переменная цикла (for m in luna terra) заменена её значениями
 func knownModels(command string, candidates []modelCandidate) []modelCandidate {
+	if !slices.ContainsFunc(candidates, func(c modelCandidate) bool { return c.dynamic }) {
+		return candidates
+	}
 	v, parseErr := parseShellValues(command)
 	var found []modelCandidate
 	for _, candidate := range candidates {

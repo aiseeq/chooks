@@ -2552,9 +2552,9 @@ func answerWordOccurrences(tool Tool, words []string) int {
 }
 
 func wordsVisibleInTool(tool Tool, words []string) []string {
-	input, output := strings.ToLower(tool.Input), strings.ToLower(tool.Output)
+	text := strings.ToLower(tool.Input) + "\n" + strings.ToLower(tool.Output)
 	seen := make(map[string]struct{})
-	visitWordTokens(input+"\n"+output, func(token string) {
+	visitWordTokens(text, func(token string) {
 		if i := sort.SearchStrings(words, token); i < len(words) && words[i] == token {
 			seen[token] = struct{}{}
 		}
@@ -2563,9 +2563,10 @@ func wordsVisibleInTool(tool Tool, words []string) []string {
 	if matcher == nil || !slices.Equal(matcher.words, words) {
 		matcher = newWordMatcher(words)
 	}
-	positions := matcher.wordPositions(input + "\n" + output)
-	for _, word := range words {
-		if _, found := positions[word]; found {
+	state := int32(0)
+	for i := 0; i < len(text); i++ {
+		state = matcher.step(state, text[i])
+		for _, word := range matcher.nodes[state].outputs {
 			seen[word] = struct{}{}
 		}
 	}
@@ -3663,11 +3664,21 @@ func answerLineWords(ctx context.Context, lines []string, matcher *wordMatcher) 
 	return indexed, nil
 }
 
+// wordNode — узел автомата. Дети лежат списком (first, затем sibling), а у
+// ветвистого узла ещё и таблицей по байту: таблица у каждого узла заняла бы
+// килобайт на букву ответа. Номер 0 — корень, ребёнком он не бывает, поэтому
+// 0 значит «нет»
 type wordNode struct {
-	next    map[byte]int
-	fail    int
-	outputs []string
+	table          *[256]int32
+	outputs        []string
+	first, sibling int32
+	fail           int32
+	children       int32
+	label          byte
 }
+
+// wordNodeListLimit — сколько детей узел держит без таблицы
+const wordNodeListLimit = 4
 
 type wordMatcher struct {
 	nodes []wordNode
@@ -3675,66 +3686,91 @@ type wordMatcher struct {
 }
 
 func newWordMatcher(words []string) *wordMatcher {
-	m := &wordMatcher{nodes: []wordNode{{next: make(map[byte]int)}}, words: words}
+	m := &wordMatcher{nodes: make([]wordNode, 1), words: words}
 	for _, word := range words {
-		state := 0
+		state := int32(0)
 		for i := 0; i < len(word); i++ {
-			b := word[i]
-			next, ok := m.nodes[state].next[b]
-			if !ok {
-				next = len(m.nodes)
-				m.nodes[state].next[b] = next
-				m.nodes = append(m.nodes, wordNode{next: make(map[byte]int)})
+			next := m.child(state, word[i])
+			if next == 0 {
+				next = m.addChild(state, word[i])
 			}
 			state = next
 		}
 		m.nodes[state].outputs = append(m.nodes[state].outputs, word)
 	}
-	queue := make([]int, 0, len(m.nodes))
-	for _, child := range m.nodes[0].next {
+	queue := make([]int32, 0, len(m.nodes))
+	for child := m.nodes[0].first; child != 0; child = m.nodes[child].sibling {
 		queue = append(queue, child)
 	}
 	for head := 0; head < len(queue); head++ {
 		state := queue[head]
-		for b, child := range m.nodes[state].next {
-			fallback := m.nodes[state].fail
-			for fallback != 0 {
-				if _, ok := m.nodes[fallback].next[b]; ok {
-					break
-				}
-				fallback = m.nodes[fallback].fail
-			}
-			if next, ok := m.nodes[fallback].next[b]; ok && next != child {
-				m.nodes[child].fail = next
-			}
-			m.nodes[child].outputs = append(m.nodes[child].outputs, m.nodes[m.nodes[child].fail].outputs...)
+		for child := m.nodes[state].first; child != 0; child = m.nodes[child].sibling {
+			node := &m.nodes[child]
+			node.fail = m.step(m.nodes[state].fail, node.label)
+			node.outputs = append(node.outputs, m.nodes[node.fail].outputs...)
 			queue = append(queue, child)
 		}
 	}
 	return m
 }
 
+func (m *wordMatcher) child(state int32, b byte) int32 {
+	node := &m.nodes[state]
+	if node.table != nil {
+		return node.table[b]
+	}
+	for child := node.first; child != 0; child = m.nodes[child].sibling {
+		if m.nodes[child].label == b {
+			return child
+		}
+	}
+	return 0
+}
+
+func (m *wordMatcher) addChild(state int32, b byte) int32 {
+	added := int32(len(m.nodes))
+	m.nodes = append(m.nodes, wordNode{label: b, sibling: m.nodes[state].first})
+	node := &m.nodes[state]
+	node.first = added
+	node.children++
+	switch {
+	case node.table != nil:
+		node.table[b] = added
+	case node.children > wordNodeListLimit:
+		node.table = new([256]int32)
+		for child := added; child != 0; child = m.nodes[child].sibling {
+			node.table[m.nodes[child].label] = child
+		}
+	}
+	return added
+}
+
+// step — состояние после байта b: ребёнок state или ближайшего узла по
+// ссылкам fail, иначе корень
+func (m *wordMatcher) step(state int32, b byte) int32 {
+	for {
+		if next := m.child(state, b); next != 0 {
+			return next
+		}
+		if state == 0 {
+			return 0
+		}
+		state = m.nodes[state].fail
+	}
+}
+
 func (m *wordMatcher) wordsInLine(ctx context.Context, line string) ([]string, error) {
 	lower := strings.ToLower(line)
 	var found []string
 	var seen map[string]struct{}
-	state := 0
+	state := int32(0)
 	for i := 0; i < len(lower); i++ {
 		if i&0xffff == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 		}
-		b := lower[i]
-		for state != 0 {
-			if _, ok := m.nodes[state].next[b]; ok {
-				break
-			}
-			state = m.nodes[state].fail
-		}
-		if next, ok := m.nodes[state].next[b]; ok {
-			state = next
-		}
+		state = m.step(state, lower[i])
 		for _, word := range m.nodes[state].outputs {
 			if seen == nil {
 				seen = make(map[string]struct{})
@@ -3751,23 +3787,14 @@ func (m *wordMatcher) wordsInLine(ctx context.Context, line string) ([]string, e
 
 func (m *wordMatcher) containsAny(ctx context.Context, line string) (bool, error) {
 	lower := strings.ToLower(line)
-	state := 0
+	state := int32(0)
 	for i := 0; i < len(lower); i++ {
 		if i&0xffff == 0 {
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}
 		}
-		b := lower[i]
-		for state != 0 {
-			if _, ok := m.nodes[state].next[b]; ok {
-				break
-			}
-			state = m.nodes[state].fail
-		}
-		if next, ok := m.nodes[state].next[b]; ok {
-			state = next
-		}
+		state = m.step(state, lower[i])
 		if len(m.nodes[state].outputs) > 0 {
 			return true, nil
 		}
@@ -3778,18 +3805,9 @@ func (m *wordMatcher) containsAny(ctx context.Context, line string) (bool, error
 func (m *wordMatcher) wordPositions(line string) map[string]int {
 	lower := strings.ToLower(line)
 	bytePositions := make(map[string]int)
-	state := 0
+	state := int32(0)
 	for i := 0; i < len(lower); i++ {
-		b := lower[i]
-		for state != 0 {
-			if _, ok := m.nodes[state].next[b]; ok {
-				break
-			}
-			state = m.nodes[state].fail
-		}
-		if next, ok := m.nodes[state].next[b]; ok {
-			state = next
-		}
+		state = m.step(state, lower[i])
 		for _, word := range m.nodes[state].outputs {
 			start := i + 1 - len(word)
 			if old, ok := bytePositions[word]; !ok || start < old {

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aiseeq/akit/v2/oneshot"
@@ -312,15 +313,17 @@ func TestSendOnlyUnknownVerdictPasses(t *testing.T) {
 
 // Транскрипт ещё без последнего ответа — сбой входа, ход проходит
 func TestStopTranscriptBehindPasses(t *testing.T) {
-	judge := &stubJudge{answer: flagFinal}
-	h := stopHook(t, judge)
-	event := stopEvent(t)
-	event.LastMessage = "другой ответ"
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if got := h.Stop(ctx, event); got.Block || got.Result != OutcomeError || judge.calls.Load() != 0 {
-		t.Fatalf("outcome %+v calls %d", got, judge.calls.Load())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		judge := &stubJudge{answer: flagFinal}
+		h := stopHook(t, judge)
+		event := stopEvent(t)
+		event.LastMessage = "другой ответ"
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if got := h.Stop(ctx, event); got.Block || got.Result != OutcomeError || judge.calls.Load() != 0 {
+			t.Fatalf("outcome %+v calls %d", got, judge.calls.Load())
+		}
+	})
 }
 
 // stubPicker — выбор учётки как у worker: Pick отдаёт текущую, Out — замену
@@ -520,117 +523,119 @@ func TestConsecutiveFailuresNotifyOnce(t *testing.T) {
 // 16 одновременных Stop с судьёй на 500 мс: не больше 4 судей сразу; ожидание
 // места — в журнале. Бюджет меньше очереди — queue_timeout
 func TestStopSlotsLimitConcurrency(t *testing.T) {
-	judge := &stubJudge{answer: okFinal, delay: 500 * time.Millisecond}
-	h := stopHook(t, judge)
-	h.Budget = 30 * time.Second
-	run := func(h Hook) {
-		var wg sync.WaitGroup
-		for range 16 {
-			wg.Go(func() { h.Stop(context.Background(), stopEvent(t)) })
-		}
-		wg.Wait()
-	}
-	run(h)
-	if got := judge.maxSeen.Load(); got > DefaultSlots {
-		t.Fatalf("max concurrent judges %d, want no more than %d slots in use", got, DefaultSlots)
-	}
-	entries := journal(t, h)
-	var waited int64
-	passes := 0
-	for _, e := range entries {
-		if e.Outcome != OutcomePass {
-			t.Fatalf("entry %+v", e)
-		}
-		if e.SlotWaitMS > waited {
-			waited = e.SlotWaitMS
-		}
-		passes++
-	}
-	if len(entries) != 16 || passes < 4 || time.Duration(waited)*time.Millisecond < judge.delay {
-		t.Fatalf("journal entries %d, passes %d, max slot wait %dms; want 16 entries, at least 4 passes, and a wait of at least %s", len(entries), passes, waited, judge.delay)
-	}
-
-	// Подтверждаем заполнение каждого слота событием: судьи не возвращаются,
-	// пока тест не снимет заслон.
-	occupied := &heldJudge{entered: make(chan struct{}, DefaultSlots), release: make(chan struct{})}
-	hOccupied := stopHook(t, occupied)
-	hOccupied.Budget = 5 * time.Second
-	hOccupied.SlotPoll = time.Millisecond
-	completed := make(chan Outcome, DefaultSlots)
-	occupiedEvent := stopEvent(t)
-	for range DefaultSlots {
-		go func() { completed <- hOccupied.Stop(context.Background(), occupiedEvent) }()
-	}
-	filled := 0
-	for filled < DefaultSlots {
-		select {
-		case <-occupied.entered:
-			filled++
-		case outcome := <-completed:
-			close(occupied.release)
-			for range DefaultSlots - 1 {
-				<-completed
+	synctest.Test(t, func(t *testing.T) {
+		judge := &stubJudge{answer: okFinal, delay: 500 * time.Millisecond}
+		h := stopHook(t, judge)
+		h.Budget = 30 * time.Second
+		run := func(h Hook) {
+			var wg sync.WaitGroup
+			for range 16 {
+				wg.Go(func() { h.Stop(context.Background(), stopEvent(t)) })
 			}
-			t.Fatalf("judge finished with %q before all %d slots were held", outcome.Result, DefaultSlots)
+			wg.Wait()
 		}
-	}
-	close(occupied.release)
-	for range DefaultSlots {
-		<-completed
-	}
+		run(h)
+		if got := judge.maxSeen.Load(); got > DefaultSlots {
+			t.Fatalf("max concurrent judges %d, want no more than %d slots in use", got, DefaultSlots)
+		}
+		entries := journal(t, h)
+		var waited int64
+		passes := 0
+		for _, e := range entries {
+			if e.Outcome != OutcomePass {
+				t.Fatalf("entry %+v", e)
+			}
+			if e.SlotWaitMS > waited {
+				waited = e.SlotWaitMS
+			}
+			passes++
+		}
+		if len(entries) != 16 || passes < 4 || time.Duration(waited)*time.Millisecond < judge.delay {
+			t.Fatalf("journal entries %d, passes %d, max slot wait %dms; want 16 entries, at least 4 passes, and a wait of at least %s", len(entries), passes, waited, judge.delay)
+		}
 
-	judge2 := &stubJudge{answer: okFinal, delay: 500 * time.Millisecond}
-	h2 := stopHook(t, judge2)
-	h2.Budget = time.Second
-	run(h2)
-	counts := map[string]int{}
-	for _, e := range journal(t, h2) {
-		counts[e.Outcome]++
-	}
-	if total := counts[OutcomeQueueTimeout] + counts[OutcomePass] + counts[OutcomeError]; total != 16 ||
-		counts[OutcomePass] < 1 || judge2.maxSeen.Load() > DefaultSlots {
-		t.Fatalf("outcomes %v, max %d", counts, judge2.maxSeen.Load())
-	}
-	t.Logf("budget 1 s: outcomes %v", counts)
+		// Подтверждаем заполнение каждого слота событием: судьи не возвращаются,
+		// пока тест не снимет заслон.
+		occupied := &heldJudge{entered: make(chan struct{}, DefaultSlots), release: make(chan struct{})}
+		hOccupied := stopHook(t, occupied)
+		hOccupied.Budget = 5 * time.Second
+		hOccupied.SlotPoll = time.Millisecond
+		completed := make(chan Outcome, DefaultSlots)
+		occupiedEvent := stopEvent(t)
+		for range DefaultSlots {
+			go func() { completed <- hOccupied.Stop(context.Background(), occupiedEvent) }()
+		}
+		filled := 0
+		for filled < DefaultSlots {
+			select {
+			case <-occupied.entered:
+				filled++
+			case outcome := <-completed:
+				close(occupied.release)
+				for range DefaultSlots - 1 {
+					<-completed
+				}
+				t.Fatalf("judge finished with %q before all %d slots were held", outcome.Result, DefaultSlots)
+			}
+		}
+		close(occupied.release)
+		for range DefaultSlots {
+			<-completed
+		}
 
-	// Пока первый судья держит единственное место, второй Stop неизбежно
-	// исчерпывает свой бюджет в очереди. После освобождения места новый Stop
-	// проходит; исходы не зависят от того, сколько успели стартовать горутины.
-	held := &heldJudge{entered: make(chan struct{}, 1), release: make(chan struct{})}
-	h3 := stopHook(t, held)
-	h3.Slots = 1
-	h3.Budget = 10 * time.Second
-	h3.SlotPoll = time.Millisecond
-	firstDone := make(chan struct{})
-	firstEvent := stopEvent(t)
-	go func() {
-		h3.Stop(context.Background(), firstEvent)
-		close(firstDone)
-	}()
-	select {
-	case <-held.entered:
-	case <-time.After(10 * time.Second):
+		judge2 := &stubJudge{answer: okFinal, delay: 500 * time.Millisecond}
+		h2 := stopHook(t, judge2)
+		h2.Budget = time.Second
+		run(h2)
+		counts := map[string]int{}
+		for _, e := range journal(t, h2) {
+			counts[e.Outcome]++
+		}
+		if total := counts[OutcomeQueueTimeout] + counts[OutcomePass] + counts[OutcomeError]; total != 16 ||
+			counts[OutcomePass] < 1 || judge2.maxSeen.Load() > DefaultSlots {
+			t.Fatalf("outcomes %v, max %d", counts, judge2.maxSeen.Load())
+		}
+		t.Logf("budget 1 s: outcomes %v", counts)
+
+		// Пока первый судья держит единственное место, второй Stop неизбежно
+		// исчерпывает свой бюджет в очереди. После освобождения места новый Stop
+		// проходит; исходы не зависят от того, сколько успели стартовать горутины.
+		held := &heldJudge{entered: make(chan struct{}, 1), release: make(chan struct{})}
+		h3 := stopHook(t, held)
+		h3.Slots = 1
+		h3.Budget = 10 * time.Second
+		h3.SlotPoll = time.Millisecond
+		firstDone := make(chan struct{})
+		firstEvent := stopEvent(t)
+		go func() {
+			h3.Stop(context.Background(), firstEvent)
+			close(firstDone)
+		}()
+		select {
+		case <-held.entered:
+		case <-time.After(10 * time.Second):
+			close(held.release)
+			<-firstDone
+			t.Fatal("held judge did not start before timeout")
+		}
+		// Бюджет ждущего — на весь Stop, включая чтение транскрипта до очереди:
+		// 1 с хватает на вход при допуске гейта, а место держит канал, не часы
+		waiting := h3
+		waiting.Budget = time.Second
+		queued := waiting.Stop(context.Background(), stopEvent(t))
+		if queued.Result != OutcomeQueueTimeout {
+			close(held.release)
+			<-firstDone
+			t.Fatalf("Stop waiting behind held slot: got %q, want %q", queued.Result, OutcomeQueueTimeout)
+		}
 		close(held.release)
 		<-firstDone
-		t.Fatal("held judge did not start before timeout")
-	}
-	// Бюджет ждущего — на весь Stop, включая чтение транскрипта до очереди:
-	// 1 с хватает на вход при допуске гейта, а место держит канал, не часы
-	waiting := h3
-	waiting.Budget = time.Second
-	queued := waiting.Stop(context.Background(), stopEvent(t))
-	if queued.Result != OutcomeQueueTimeout {
-		close(held.release)
-		<-firstDone
-		t.Fatalf("Stop waiting behind held slot: got %q, want %q", queued.Result, OutcomeQueueTimeout)
-	}
-	close(held.release)
-	<-firstDone
-	h3.Budget = time.Second
-	afterRelease := h3.Stop(context.Background(), stopEvent(t))
-	if afterRelease.Result != OutcomePass {
-		t.Fatalf("Stop after slot release: got %q, want %q", afterRelease.Result, OutcomePass)
-	}
+		h3.Budget = time.Second
+		afterRelease := h3.Stop(context.Background(), stopEvent(t))
+		if afterRelease.Result != OutcomePass {
+			t.Fatalf("Stop after slot release: got %q, want %q", afterRelease.Result, OutcomePass)
+		}
+	})
 }
 
 func sendTranscript(t *testing.T, letters ...string) string {

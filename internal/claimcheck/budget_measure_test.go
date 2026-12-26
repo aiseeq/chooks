@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -232,33 +233,35 @@ func TestMeasureSendKeepsBudgetWhenInputIsSlow(t *testing.T) {
 // после входа хука: 23.11 05:48 строка 48660 с меткой 04:48:10.143Z была в
 // транскрипте, а хук сдался в 05:48:13
 func TestMeasureSendFindsLateToolUseLine(t *testing.T) {
-	path := fixture(t, ev("user", "2026-01-01T00:00:00Z", "вопрос"),
-		ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "text", "text": "думаю"}}))
-	call := ev("assistant", "2026-01-01T00:00:02Z", []any{map[string]any{"type": "tool_use", "id": "late", "name": "SendMessage", "input": map[string]any{"to": "x", "message": "письмо"}}})
-	done := make(chan error, 1)
-	go func() {
-		time.Sleep(5 * time.Second)
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
-		if err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		path := fixture(t, ev("user", "2026-01-01T00:00:00Z", "вопрос"),
+			ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "text", "text": "думаю"}}))
+		call := ev("assistant", "2026-01-01T00:00:02Z", []any{map[string]any{"type": "tool_use", "id": "late", "name": "SendMessage", "input": map[string]any{"to": "x", "message": "письмо"}}})
+		done := make(chan error, 1)
+		go func() {
+			time.Sleep(5 * time.Second)
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+			if err != nil {
+				done <- err
+				return
+			}
+			b, _ := json.Marshal(call)
+			_, err = f.Write(append(b, '\n'))
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
 			done <- err
-			return
+		}()
+		hook := testHook(t, &stubJudge{answer: answerOf(okClaim)})
+		hook.Budget = 30 * time.Second
+		outcome := hook.Send(context.Background(), SendEvent{SessionID: "s", TranscriptPath: path, ToolUseID: "late", Text: "письмо"})
+		if err := <-done; err != nil {
+			t.Fatal(err)
 		}
-		b, _ := json.Marshal(call)
-		_, err = f.Write(append(b, '\n'))
-		if cerr := f.Close(); err == nil {
-			err = cerr
+		if outcome.Result == OutcomeError {
+			t.Fatalf("late tool_use line not found: %+v, journal %+v", outcome, lastEntry(t, hook))
 		}
-		done <- err
-	}()
-	hook := testHook(t, &stubJudge{answer: answerOf(okClaim)})
-	hook.Budget = 30 * time.Second
-	outcome := hook.Send(context.Background(), SendEvent{SessionID: "s", TranscriptPath: path, ToolUseID: "late", Text: "письмо"})
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if outcome.Result == OutcomeError {
-		t.Fatalf("late tool_use line not found: %+v, journal %+v", outcome, lastEntry(t, hook))
-	}
+	})
 }
 
 func lastEntry(t *testing.T, h Hook) Entry {

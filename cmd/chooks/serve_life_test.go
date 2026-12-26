@@ -225,7 +225,7 @@ func startSupervised(t *testing.T, exe, home string, extraEnv ...string) *superv
 	sv.cmd = cmd
 	t.Cleanup(func() {
 		writeFiles(t, home, map[string]string{"stop": ""})
-		if err := stopSupervisedTree(cmd); err != nil {
+		if err := stopSupervisedTree(cmd, 2*time.Second); err != nil {
 			t.Errorf("stop supervised process tree: %v", err)
 		}
 		done := make(chan struct{})
@@ -240,12 +240,15 @@ func startSupervised(t *testing.T, exe, home string, extraEnv ...string) *superv
 	return sv
 }
 
-// stopSupervisedTree pins the command and all observed descendants before
-// signaling the direct child. SIGKILL then reaches pinned survivors even if
-// the supervisor shell exits and the daemon is reparented during the grace.
-func stopSupervisedTree(cmd *exec.Cmd) error {
-	_, err := proc.StopChild(cmd.Process.Pid, 2*time.Second, func() error {
-		return proc.SignalChild(cmd.Process.Pid, syscall.SIGTERM)
+// stopSupervisedTree asks the supervisor and the daemon under it to stop, as
+// systemd does for a whole unit: SIGTERM to the shell alone leaves the daemon
+// running until the grace ends. StopChild pins the command and all observed
+// descendants before the request, so SIGKILL reaches survivors even if the
+// shell exits and the daemon is reparented during the grace. The command leads
+// its own process group (Setpgid).
+func stopSupervisedTree(cmd *exec.Cmd, grace time.Duration) error {
+	_, err := proc.StopChild(cmd.Process.Pid, grace, func() error {
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 	})
 	if errors.Is(err, os.ErrProcessDone) {
 		return nil
@@ -259,7 +262,7 @@ func TestStopSupervisedOrphan(t *testing.T) {
 	dir := t.TempDir()
 	starts, stop := filepath.Join(dir, "starts"), filepath.Join(dir, "stop")
 	script := filepath.Join(dir, "supervisor.sh")
-	body := "#!/bin/sh\nwhile [ ! -e \"$STOP\" ]; do\n  sh -c 'printf \"start test %s\\n\" \"$$\" >> \"$STARTS\"; trap \"\" TERM; exec sleep 30'\ndone\n"
+	body := "#!/bin/sh\nwhile [ ! -e \"$STOP\" ]; do\n  sh -c 'trap \"\" TERM; printf \"start test %s\\n\" \"$$\" >> \"$STARTS\"; exec sleep 30'\ndone\n"
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +280,7 @@ func TestStopSupervisedOrphan(t *testing.T) {
 			return
 		}
 		_ = os.WriteFile(stop, nil, 0o600)
-		if err := stopSupervisedTree(cmd); err != nil {
+		if err := stopSupervisedTree(cmd, 300*time.Millisecond); err != nil {
 			t.Errorf("cleanup probe process tree: %v", err)
 		}
 		done := make(chan struct{})
@@ -298,7 +301,7 @@ func TestStopSupervisedOrphan(t *testing.T) {
 	if err := os.WriteFile(stop, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := stopSupervisedTree(cmd); err != nil {
+	if err := stopSupervisedTree(cmd, 300*time.Millisecond); err != nil {
 		t.Fatalf("stop stubborn probe daemon: %v", err)
 	}
 	done := make(chan error, 1)

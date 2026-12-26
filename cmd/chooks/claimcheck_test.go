@@ -222,6 +222,8 @@ func TestLetterJudgesCombined(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			// Сценарий почти целиком ждёт заглушки судей, процессор свободен
+			t.Parallel()
 			e := newClaimEnv(t)
 			transcript := letterTranscript(t, e.root)
 			secs := func(n float64) string { return strconv.FormatFloat((time.Duration(n) * u).Seconds(), 'f', 3, 64) }
@@ -229,7 +231,7 @@ func TestLetterJudgesCombined(t *testing.T) {
 			req := e.request(&stdout, "FAKE_CODEX_DELAY="+secs(tc.claim), "FAKE_CLAUDE_DELAY="+secs(tc.understand))
 			deps := claimDeps{understandBudget: 30 * u, sendBudget: 75 * u, notify: func(string, string) error { return nil }}
 			ctx := context.WithValue(hookctx.WithRequest(context.Background(), req), claimDepsKey{}, deps)
-			config, logger := silentConfig(t)
+			config, logger := silentConfigNoEnv(t)
 			input, _ := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "tool_name": "SendMessage",
 				"tool_use_id": "toolu_1", "tool_input": map[string]any{"to": "git-admin", "message": claimLetter}})
 			started := time.Now()

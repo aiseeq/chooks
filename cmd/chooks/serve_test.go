@@ -77,7 +77,9 @@ func runServeHelper() (int, bool) {
 		if at := os.Getenv(cliTimeEnv); at != "" {
 			return runCLIAt(at), true
 		}
-		return runCLI(), true
+		// main, а не runCLI: код выхода программы - тоже под тестом
+		main()
+		return 0, true
 	case os.Getenv(proxyHelper) == "1":
 		_ = os.Unsetenv(proxyHelper)
 		return hookproxy.Main(os.Args), true

@@ -168,17 +168,24 @@ func sharedEntry(rel string) bool {
 func listDirs(dirs []watchDir) map[string]bool {
 	seen := map[string]bool{}
 	for _, dir := range dirs {
-		pattern := dir.path
-		for range dir.depth {
-			pattern = filepath.Join(pattern, "*")
-			found, _ := filepath.Glob(pattern)
-			for _, path := range found {
-				rel, err := filepath.Rel(dir.path, path)
-				seen[path] = dir.hashed || err == nil && sharedEntry(rel)
-			}
-		}
+		listEntries(dir, "", dir.depth, seen)
 	}
 	return seen
+}
+
+// listEntries — записи каталога rel (путь от dir) и вложенных до глубины
+// depth. Каталог читается один раз: в кэше akit десятки тысяч записей, и Glob
+// по каждому уровню заново тратил на снимок около секунды процессора.
+// Каталог, который не прочесть, пуст: его могли удалить живые хуки
+func listEntries(dir watchDir, rel string, depth int, seen map[string]bool) {
+	entries, _ := os.ReadDir(filepath.Join(dir.path, rel))
+	for _, entry := range entries {
+		name := filepath.Join(rel, entry.Name())
+		seen[filepath.Join(dir.path, name)] = dir.hashed || sharedEntry(name)
+		if depth > 1 && (entry.IsDir() || entry.Type()&os.ModeSymlink != 0) {
+			listEntries(dir, name, depth-1, seen)
+		}
+	}
 }
 
 // liveSession — имя записи живой сессии Claude Code: UUID ровно по длине и

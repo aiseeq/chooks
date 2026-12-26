@@ -62,7 +62,13 @@ func silentConfig(t *testing.T) (*core.Config, core.Logger) {
 	t.Helper()
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	t.Setenv("CLAUDE_PID", "")
+	return silentConfigNoEnv(t)
+}
 
+// silentConfigNoEnv — silentConfig без t.Setenv, для параллельных тестов: их
+// окружение целиком в запросе хука
+func silentConfigNoEnv(t *testing.T) (*core.Config, core.Logger) {
+	t.Helper()
 	config := &core.Config{Tools: map[string]core.ToolConfig{"notifier": {Enabled: false}}}
 	logger, err := core.NewLogger(core.LoggerConfig{Level: "debug"})
 	if err != nil {

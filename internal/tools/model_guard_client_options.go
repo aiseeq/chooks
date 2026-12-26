@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/aiseeq/akit/v2/session"
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -143,17 +144,6 @@ var claudeHookWords = sync.OnceValue(func() []string { return []string{"--bare",
 var claudeShortOptions = sync.OnceValue(func() map[byte]string {
 	return map[byte]string{
 		'c': "--continue", 'd': "--debug", 'h': "--help", 'n': "--name", 'p': "--print", 'r': "--resume", 'v': "--version",
-	}
-})
-
-// claudeCommands — подкоманды claude (claude --help и .command в коде
-// бинаря): первое слово-операнд с таким именем запускает подкоманду, а не
-// промпт
-var claudeCommands = sync.OnceValue(func() []string {
-	return []string{
-		"agents", "attach", "auth", "auto-mode", "config", "doctor", "gateway", "import", "install", "kill",
-		"logs", "mcp", "plugin", "plugins", "project", "purge", "remote-control", "respawn", "rm", "sandbox",
-		"serve", "setup", "setup-token", "stop", "ultrareview", "update", "upgrade", "worktree-hook", "xaa",
 	}
 })
 
@@ -786,7 +776,7 @@ func (p *claudeArguments) value(name string, arg claudeArg) {
 // refuseCommand — первое слово-операнд — подкоманда claude: пропуск только
 // подкоманде из claudeReadingCommands
 func (p *claudeArguments) refuseCommand() {
-	if len(p.operands) == 0 || !slices.Contains(claudeCommands(), p.operands[0].text) {
+	if len(p.operands) == 0 || !session.Subcommand(p.operands[0].text) {
 		return
 	}
 	texts := make([]string, len(p.operands))

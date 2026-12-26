@@ -323,6 +323,7 @@ func TestModelGuardClientOptionsRefused(t *testing.T) {
 		{"plugin install", "claude plugin install foo", false, "plugin install"},
 		{"auth login", "claude auth login", false, "auth login"},
 		{"update", "claude -p --model opus update", false, "update"},
+		{"accept program", "claude --model opus accept-program", false, "подкоманда claude accept-program"},
 		{"unquoted unknown variable", "claude -p --model opus $CHOOKS_TEST_ARGS hi", false, "$CHOOKS_TEST_ARGS"},
 		{"unquoted command substitution", "claude -p --model opus $(cat /tmp/claude-tmp/p.md)", false, "несколько слов"},
 		{"quoted positional list", `claude -p --model opus "$@"`, false, "несколько слов"},

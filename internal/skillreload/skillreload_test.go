@@ -622,6 +622,34 @@ func TestStaleReloadIsNotRepeat(t *testing.T) {
 	wantDiff(t, f.check(Event{}), []string{"-Снимок.", "+Правка."}, nil)
 }
 
+// Агент получил правку, сам вернул файл к тексту вызова, и правка появилась
+// снова: сжатия не было, она приходит целиком. Прочёл её сам — после сжатия
+// это по-прежнему повтор
+func TestOwnEditBetweenDeliveriesIsNotRepeat(t *testing.T) {
+	f := newFixture(t)
+	base := time.Now().Add(-time.Hour)
+	f.writeSkill("Снимок.", base)
+	f.load("Снимок.", base.Add(time.Minute))
+	f.check(Event{})
+	f.writeSkill("Правка.", base.Add(5*time.Minute))
+	f.check(Event{})
+
+	f.appendTranscript(assistantLine(t, base.Add(6*time.Minute), "Read", filepath.Join(f.skillDir, skillFileName)))
+	f.check(Event{})
+	f.compactSkill("Снимок.", base.Add(7*time.Minute))
+	if got := FormatIn(f.check(Event{}), time.Local); got != repeatLine {
+		t.Errorf("после чтения и сжатия: %q", got)
+	}
+
+	f.writeSkill("Снимок.", base.Add(10*time.Minute))
+	f.appendTranscript(assistantLine(t, base.Add(10*time.Minute), "Edit", filepath.Join(f.skillDir, skillFileName)))
+	f.check(Event{})
+	f.writeSkill("Правка.", base.Add(15*time.Minute))
+	f.check(Event{})
+	f.appendTranscript(assistantLine(t, base.Add(16*time.Minute), "", ""))
+	wantDiff(t, f.check(Event{}), []string{"-Снимок.", "+Правка."}, nil)
+}
+
 func TestOwnEditIsNotShown(t *testing.T) {
 	f := newFixture(t)
 	base := time.Now().Add(-time.Hour)

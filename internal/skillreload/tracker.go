@@ -201,7 +201,7 @@ func (t tracker) note(ev transcriptEvent) error {
 		return nil
 	}
 	if w.Deferred != "" {
-		w.Base = w.Deferred
+		w.moveBase(w.Deferred)
 		return nil
 	}
 	// Заметка пришла без отложенной правки (запись заведена позже, первое
@@ -216,7 +216,7 @@ func (t tracker) note(ev transcriptEvent) error {
 		if err != nil {
 			return err
 		}
-		w.Base = base
+		w.moveBase(base)
 	}
 	return nil
 }
@@ -236,7 +236,7 @@ func (t tracker) known(ev transcriptEvent) error {
 	if err != nil {
 		return err
 	}
-	w.Base = base
+	w.moveBase(base)
 	w.LoadedAt = ev.At
 	w.Native = true
 	w.Deferred = ""
@@ -394,7 +394,7 @@ func (t tracker) check(w *watched) (candidate, bool, error) {
 	}
 
 	notice := Notice{Kind: w.Kind, Name: w.Name, Path: w.Path, LoadedAt: w.LoadedAt, ChangedAt: view.ModTime}
-	notice.Repeat = current == w.Delivered && w.Base == w.LoadBase
+	notice.Repeat = current == w.Delivered
 	if notice.Repeat {
 		// Запись освежает текст в хранилище: от него пойдёт следующий diff
 		base, err := t.store.put(view.Text)

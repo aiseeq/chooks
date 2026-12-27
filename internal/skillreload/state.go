@@ -39,7 +39,8 @@ type watched struct {
 	// сжатия «текст в контексте от» — это время, а не прошлой выдачи
 	LoadBaseAt time.Time `json:"load_base_at,omitzero"`
 	// Delivered — хеш текста скилла, правку к которому хук после этого вызова
-	// уже выдал: вернёт сжатие текст вызова — повтор придёт одной строкой
+	// уже выдал. Base от него уводит только сжатие, вернувшее текст вызова:
+	// новый вызов и другой текст, который агент узнал сам, поле стирают
 	Delivered string `json:"delivered,omitempty"`
 	// Native — Claude Code сам следит за файлом и покажет агенту ближайшую
 	// правку заметкой «changed on disk»: хук ждёт её, а не пишет второй раз
@@ -49,6 +50,15 @@ type watched struct {
 	// Claude Code правку пропустил, и её доносит хук
 	Deferred   string `json:"deferred,omitempty"`
 	DeferredAt int64  `json:"deferred_at,omitempty"`
+}
+
+// moveBase — агент узнал текст файла не из выдачи хука. Другой текст — прежняя
+// выдача больше не последнее, что он видел, и повтором уже не станет
+func (w *watched) moveBase(base string) {
+	w.Base = base
+	if w.Delivered != base {
+		w.Delivered = ""
+	}
 }
 
 // Виды отслеживаемых файлов

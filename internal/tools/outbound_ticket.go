@@ -251,7 +251,7 @@ func projectMasters(project, home string) ([]string, error) {
 	}
 	table, err := sessionname.ReadTable(filepath.Join(home, sessionname.File), home)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("таблица имён сессий: %w", err)
 	}
 	return []string{sessionname.For(project, home, table), sessionname.Folder(filepath.Base(project))}, nil
 }

@@ -78,10 +78,10 @@ func (s Store) MarkStop(sessionID string) (bool, error) {
 	})
 }
 
-// MarkWideSearch отмечает подсказку для сессии или отдельной работы
+// MarkOnce отмечает разовую подсказку для сессии или отдельной работы
 // суб-агента; false — она уже дана. Каталог у этих записей свой. Имя, как у
 // skill-reload, начинается с сессии: по нему отличают запись живой сессии
-func (s Store) MarkWideSearch(sessionID, agentID string) (bool, error) {
+func (s Store) MarkOnce(sessionID, agentID string) (bool, error) {
 	name := sessionID
 	if agentID != "" {
 		name += "." + agentID

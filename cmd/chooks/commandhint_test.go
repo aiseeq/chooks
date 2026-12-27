@@ -79,12 +79,12 @@ func TestWideSearchHintXargsFileArguments(t *testing.T) {
 				t.Fatal(err)
 			}
 			input := &core.ToolInput{SessionID: tc.name, ToolName: "Bash", CWD: home, ToolInput: raw}
-			got, err := wideSearchContext(ctx, input, config, logger)
+			got, err := commandHintContext(ctx, input, config, logger)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if (got != "") != tc.hint {
-				t.Errorf("wideSearchContext() = %q; want hint=%v", got, tc.hint)
+				t.Errorf("commandHintContext() = %q; want hint=%v", got, tc.hint)
 			}
 		})
 	}
@@ -131,7 +131,7 @@ func TestWideSearchHintOncePerSession(t *testing.T) {
 		for range calls {
 			wg.Go(func() {
 				input := &core.ToolInput{SessionID: session, AgentID: agent, ToolName: "Bash", CWD: home, ToolInput: json.RawMessage(`{"command":"rg foo"}`)}
-				got, err := wideSearchContext(ctx, input, config, logger)
+				got, err := commandHintContext(ctx, input, config, logger)
 				if err != nil {
 					t.Error(err)
 				}
@@ -166,7 +166,7 @@ func TestWideSearchMarkOfLongSessionKept(t *testing.T) {
 	store := nighthint.Store{Dir: t.TempDir()}
 	mark := func(want bool) {
 		t.Helper()
-		if first, err := store.MarkWideSearch("long", ""); err != nil || first != want {
+		if first, err := store.MarkOnce("long", ""); err != nil || first != want {
 			t.Fatalf("отметка %v, ошибка %v, ждали %v", first, err, want)
 		}
 	}
@@ -187,7 +187,7 @@ func TestWideSearchMarkOfLongSessionKept(t *testing.T) {
 func TestWideSearchMarkNamedBySession(t *testing.T) {
 	store := nighthint.Store{Dir: t.TempDir()}
 	for _, agent := range []string{"", "a1b2c3"} {
-		if first, err := store.MarkWideSearch("12345678-1234-1234-1234-123456789abc", agent); err != nil || !first {
+		if first, err := store.MarkOnce("12345678-1234-1234-1234-123456789abc", agent); err != nil || !first {
 			t.Fatalf("отметка %v, ошибка %v", first, err)
 		}
 	}
@@ -211,7 +211,41 @@ func TestWideSearchHintWithoutState(t *testing.T) {
 	}
 	ctx := hookctx.WithRequest(context.Background(), hookctx.New(nil, nil, nil, []string{"HOME=" + home}, home, 1, 2))
 	input := &core.ToolInput{SessionID: "s1", ToolName: "Bash", CWD: home, ToolInput: json.RawMessage(`{"command":"rg foo"}`)}
-	if got, err := wideSearchContext(ctx, input, config, logger); err != nil || got == "" {
+	if got, err := commandHintContext(ctx, input, config, logger); err != nil || got == "" {
 		t.Errorf("подсказка %q, ошибка %v", got, err)
+	}
+}
+
+// У подсказок отметки свои: показанный совет об обходе не гасит совет о grep,
+// и наоборот; вызов при этом не запрещён и не переписан
+func TestCommandHintsMarkedApart(t *testing.T) {
+	const wide, long = `{"command":"rg foo ~/.cache"}`, `{"command":"grep -oE 'x.{0,1500}' f"}`
+	for name, order := range map[string][]string{"сначала обход": {wide, long}, "сначала grep": {long, wide}} {
+		t.Run(name, func(t *testing.T) {
+			config, logger := silentConfig(t)
+			home := t.TempDir()
+			ctx := hookctx.WithRequest(context.Background(), hookctx.New(nil, nil, nil, []string{"HOME=" + home}, home, 1, 2))
+			for i, command := range append(order, order...) {
+				var out bytes.Buffer
+				writeAllowedOutputContext(ctx, &core.ToolInput{SessionID: "s1", ToolName: "Bash", CWD: home, ToolInput: json.RawMessage(command)}, config, logger, &out, "")
+				if i >= len(order) {
+					if out.Len() != 0 {
+						t.Errorf("повтор %s: %s", command, out.String())
+					}
+					continue
+				}
+				var got preToolUseOutput
+				if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+					t.Fatalf("output %q: %v", out.String(), err)
+				}
+				if h := got.HookSpecificOutput; h.UpdatedInput != nil || strings.Contains(h.AdditionalContext, "длинным повтором") != (command == long) || strings.Contains(h.AdditionalContext, tools.WideSearchHintText) != (command == wide) {
+					t.Errorf("%s: %s", command, out.String())
+				}
+			}
+			off := &core.Config{Tools: map[string]core.ToolConfig{grepRepeatHintTool: {Enabled: false}}}
+			if got, err := commandHintContext(ctx, &core.ToolInput{ToolName: "Bash", CWD: home, ToolInput: json.RawMessage(long)}, off, logger); err != nil || got != "" {
+				t.Errorf("выключенная подсказка: %q, %v", got, err)
+			}
+		})
 	}
 }

@@ -263,7 +263,7 @@ func TestWideSearchRequestHome(t *testing.T) {
 		want bool
 	}{{"/home/alice", true}, {"/home/bob", false}} {
 		req := hookctx.New(nil, nil, nil, []string{"HOME=" + tc.home}, "/work", 1, 2)
-		hint, err := wideSearchContext(hookctx.WithRequest(context.Background(), req), input, config, &captureLogger{})
+		hint, err := commandHintContext(hookctx.WithRequest(context.Background(), req), input, config, &captureLogger{})
 		if err != nil || (hint != "") != tc.want {
 			t.Errorf("home=%s hint=%q err=%v", tc.home, hint, err)
 		}

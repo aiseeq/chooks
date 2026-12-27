@@ -435,7 +435,7 @@ func grepPaths(c *shellcmd.Call) ([]walkArg, bool) {
 		return nil, false
 	}
 	patternGiven := hasFlag(c.Args, 'e', "--regexp") || hasFlag(c.Args, 'f', "--file")
-	return positional(c, []string{"-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--regexp", "--file", "--max-count", "--context", "--after-context", "--before-context", "--include", "--exclude", "--exclude-dir", "--exclude-from", "--directories", "--devices", "--label", "--binary-files", "--group-separator"}, !patternGiven), true
+	return positional(c, grepValueOpts, !patternGiven), true
 }
 
 // directoriesRecurse — grep -d recurse в записях -d recurse, --directories

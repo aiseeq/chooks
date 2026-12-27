@@ -284,6 +284,9 @@ func TestGitGuardLinkedWorktree(t *testing.T) {
 	deep := filepath.Join(root, "worktrees", "y", "modules", "repo")
 	writeGitDir(t, filepath.Join(deep, ".git"), "", "")
 	writeGitDir(t, filepath.Join(deep, ".git", "modules", "sub"), filepath.Join(deep, "sub", ".git"), "../.git/modules/sub")
+	inside := filepath.Join(wtGit, "modules", "clone")
+	writeGitDir(t, filepath.Join(inside, ".git"), "", "")
+	writeGitDir(t, filepath.Join(inside, ".git", "modules", "sub"), filepath.Join(inside, "sub", ".git"), "../.git/modules/sub")
 
 	logger, err := core.NewLogger(core.DefaultLoggerConfig())
 	if err != nil {
@@ -307,6 +310,7 @@ func TestGitGuardLinkedWorktree(t *testing.T) {
 		{"клон в папке worktrees", clone, "", false},
 		{"подмодуль клона в папке worktrees", filepath.Join(clone, "sub"), "", false},
 		{"подмодуль клона в папке worktrees/y/modules", filepath.Join(deep, "sub"), "", false},
+		{"подмодуль клона среди метаданных worktree", filepath.Join(inside, "sub"), "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wt, err := linkedWorktree(tc.dir)

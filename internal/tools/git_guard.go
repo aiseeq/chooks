@@ -600,9 +600,10 @@ func readWorktree(repo gitroot.Repository) (worktree, error) {
 
 // inWorktreeModule — каталог git подмодуля внутри linked worktree:
 // <каталог git worktree>/modules/<подмодуль>. Каталог git worktree узнаётся по
-// файлу commondir: имена worktrees и modules бывают и у обычных папок на пути
+// файлу commondir: имена worktrees и modules бывают и у обычных папок на пути.
+// Выше .git — уже другой репозиторий
 func inWorktreeModule(gitDir string) bool {
-	for dir := gitDir; filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+	for dir := gitDir; filepath.Base(dir) != ".git" && filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
 		if filepath.Base(dir) != "modules" {
 			continue
 		}

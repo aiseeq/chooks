@@ -589,7 +589,7 @@ func TestPromptSkillCheckOnlyAtLockedNight(t *testing.T) {
 // компакции), вызывать его заново не обязана
 func TestTextOrdersSkillCall(t *testing.T) {
 	text := Text(time.Date(2026, 11, 18, 4, 1, 0, 0, time.Local))
-	for _, want := range []string{"вызови Skill autonomous-work", "первым действием", "если его текста нет в контексте"} {
+	for _, want := range []string{"Сейчас ночь (04:01), пользователь спит и до утра не ответит", "вызови Skill autonomous-work", "первым действием", "если его текста нет в контексте"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("в подсказке нет %q: %q", want, text)
 		}

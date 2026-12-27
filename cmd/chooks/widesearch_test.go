@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -157,6 +158,28 @@ func TestWideSearchHintOncePerSession(t *testing.T) {
 			t.Errorf("%s: подсказок %d, ждали %d", c.name, got, c.want)
 		}
 	}
+}
+
+// Отметка сессии, которая работает дольше недели, уборку переживает: иначе
+// подсказка пришла бы ей снова
+func TestWideSearchMarkOfLongSessionKept(t *testing.T) {
+	store := nighthint.Store{Dir: t.TempDir()}
+	mark := func(want bool) {
+		t.Helper()
+		if first, err := store.MarkWideSearch("long", ""); err != nil || first != want {
+			t.Fatalf("отметка %v, ошибка %v, ждали %v", first, err, want)
+		}
+	}
+	mark(true)
+	old := time.Now().Add(-6 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(store.Dir, "long.json"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	mark(false)
+	if err := store.Sweep(time.Now().Add(2 * 24 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	mark(false)
 }
 
 // Запись живой сессии тесты узнают по имени: иначе её появление во время

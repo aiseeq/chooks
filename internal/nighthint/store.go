@@ -86,7 +86,21 @@ func (s Store) MarkWideSearch(sessionID, agentID string) (bool, error) {
 	if agentID != "" {
 		name += "." + agentID
 	}
-	return s.MarkStop(name)
+	first, err := s.MarkStop(name)
+	if err != nil || first {
+		return first, err
+	}
+	path, err := s.path(name)
+	if err != nil {
+		return false, err
+	}
+	// Сессия жива: без свежего времени Sweep убрал бы её отметку через неделю,
+	// и подсказка пришла бы снова
+	now := time.Now()
+	if err := os.Chtimes(path, now, now); err != nil {
+		return false, fmt.Errorf("refresh record: %w", err)
+	}
+	return false, nil
 }
 
 // ResetStop снимает отметку подсказки на Stop. Записи нет или отметки нет —

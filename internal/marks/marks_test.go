@@ -1,6 +1,7 @@
 package marks
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,6 +68,26 @@ func TestMarksMidnightAndFence(t *testing.T) {
 	}
 	if !got[1].Checked() || got[0].Checked() {
 		t.Fatal("сверяется только метка вне кода")
+	}
+}
+
+func TestMarksCodeBlocks(t *testing.T) {
+	written := time.Date(2026, 12, 9, 12, 0, 0, 0, cet)
+	for name, tc := range map[string]struct{ text, want string }{
+		"блок в блоке длиннее":     {"````\n```\n✅ на 11:50\n```\n✅ на 11:51\n````\n✅ на 11:52", "цитата цитата статус"},
+		"тильды, кавычки внутри":   {"~~~\n```\n✅ на 11:50\n~~~\n✅ на 11:52", "цитата статус"},
+		"кавычки в строке текста":  {"```код``` в строке\n✅ на 11:52", "статус"},
+		"ограда в пункте списка":   {"- шаг\n  - ```\n    ✅ на 11:50\n    ```\n  - ✅ на 11:52", "цитата статус"},
+		"отступ без ограды":        {"Вывод:\n\n    ✅ на 11:52", "статус"},
+		"незакрытый блок до конца": {"```\n✅ на 11:50\n\n✅ на 11:51", "цитата цитата"},
+	} {
+		var classes []string
+		for _, m := range mustMarks(t, tc.text, written) {
+			classes = append(classes, m.Class)
+		}
+		if got := strings.Join(classes, " "); got != tc.want {
+			t.Errorf("%s: классы %q, ждали %q", name, got, tc.want)
+		}
 	}
 }
 

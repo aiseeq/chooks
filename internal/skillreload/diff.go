@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/aiseeq/akit/v2/mdfence"
 	"github.com/pmezard/go-difflib/difflib"
 )
 
@@ -83,16 +84,13 @@ func unifiedRange(start, stop int) string {
 
 // headingIndex — номера строк-заголовков вне блоков кода
 func headingIndex(lines []string) []int {
+	if len(lines) == 0 {
+		return nil
+	}
 	var headings []int
-	inFence := false
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			inFence = !inFence
-			continue
-		}
-		if !inFence && isHeading(lines, i) {
-			headings = append(headings, i)
+	for number, line := range mdfence.Lines(strings.Join(lines, "\n")) {
+		if line.Kind == mdfence.TextLine && isHeading(lines, number-1) {
+			headings = append(headings, number-1)
 		}
 	}
 	return headings

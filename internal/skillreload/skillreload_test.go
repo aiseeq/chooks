@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -934,6 +935,23 @@ func TestLineDiffSections(t *testing.T) {
 	for _, want := range []string{"@@ -5 +4,0 @@ Тексты\n-- правило Б\n", "@@ -11 +10 @@ Git\n-строка\n+новая строка\n"} {
 		if !strings.Contains(diff, want) {
 			t.Errorf("в diff нет %q:\n%s", want, diff)
+		}
+	}
+}
+
+func TestHeadingIndexCodeBlocks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text string
+		want []int
+	}{
+		"блок в блоке длиннее":    {"````\n```\n# код\n```\n# код\n````\n# Раздел", []int{6}},
+		"тильды, кавычки внутри":  {"~~~\n```\n# код\n~~~\n# Раздел", []int{4}},
+		"кавычки в строке текста": {"```код``` в строке\n# Раздел", []int{1}},
+		"ограда в пункте списка":  {"- шаг\n  - ```\n# код\n    ```\n# Раздел", []int{4}},
+		"пустой текст":            {"", nil},
+	} {
+		if got := headingIndex(splitLines(tc.text)); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: заголовки %v, ждали %v", name, got, tc.want)
 		}
 	}
 }

@@ -2,6 +2,7 @@ package unsentcheck
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,25 @@ func TestDraftsInlineInsideBlockOnce(t *testing.T) {
 	got := Drafts("```\n" + inline + "\n```")
 	if len(got) != 1 {
 		t.Fatalf("Drafts = %q, ждали один блок без повтора бэктиков внутри", got)
+	}
+}
+
+func TestDraftsCodeBlocks(t *testing.T) {
+	inline := strings.Repeat("слово ", 12)
+	for name, tc := range map[string]struct {
+		answer string
+		want   []string
+	}{
+		"блок в блоке длиннее":    {"````\nодин\n```\nдва\n```\nтри\n````\nДальше.", []string{"один\n```\nдва\n```\nтри"}},
+		"тильды, кавычки внутри":  {"~~~\nодин\n```\nдва\n~~~\nДальше.", []string{"один\n```\nдва"}},
+		"кавычки в строке текста": {"```код``` в строке\n`" + inline + "`\nдальше ```", []string{inline}},
+		"ограда в пункте списка":  {"- шаг\n  - ```text\n    один\n    ```\n`" + inline + "`", []string{"    один", inline}},
+		"слова после ограды":      {"``` text title=x\nодин\n```", []string{"один"}},
+		"незакрытый блок":         {"Ане:\n```\nодин\nдва", []string{"один\nдва"}},
+	} {
+		if got := Drafts(tc.answer); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: черновики %q, ждали %q", name, got, tc.want)
+		}
 	}
 }
 

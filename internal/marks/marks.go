@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aiseeq/akit/v2/mdfence"
 )
 
 // Классы меток. Сверяются статус и текст; остальные — не метка проверки и
@@ -75,22 +77,21 @@ var zoneOffsets = sync.OnceValue(func() map[string]int {
 // пояс. Ошибка — число в метке не разобралось; метки до неё отданы
 func Marks(text string, written time.Time, loc *time.Location) ([]Mark, error) {
 	var out []Mark
-	fenced := false
-	for i, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
-			fenced = !fenced
+	for number, line := range mdfence.Lines(text) {
+		if line.Kind == mdfence.FenceLine {
 			continue
 		}
-		for _, m := range markRE().FindAllStringSubmatchIndex(line, -1) {
-			mark, ok, err := lineMark(line, m, written, loc)
+		for _, m := range markRE().FindAllStringSubmatchIndex(line.Raw, -1) {
+			mark, ok, err := lineMark(line.Raw, m, written, loc)
 			if err != nil {
-				return out, fmt.Errorf("message line %d: %w", i, err)
+				return out, fmt.Errorf("message line %d: %w", number-1, err)
 			}
 			if !ok {
 				continue
 			}
-			mark.Line = i
-			if fenced {
+			mark.Line = number - 1
+			// Код по одному отступу (Block 0) — текст: так сдвигают и строки статуса
+			if line.Block > 0 {
 				mark.Class = ClassQuote
 			}
 			out = append(out, mark)

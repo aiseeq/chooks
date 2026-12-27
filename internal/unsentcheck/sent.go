@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aiseeq/akit/v2/mdfence"
 )
 
 // Сверка черновиков ответа с тем, что пользователь уже отправил (тикет
@@ -34,7 +36,6 @@ const minDraft = 60
 const SentWindow = 7 * 24 * time.Hour
 
 var inlineDraft = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(fmt.Sprintf("`([^`\n]{%d,})`", minDraft)) })
-var blockDraft = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("(?s)```[\\p{L}\\p{N}_-]*\n(.*?)```") })
 var nonWord = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[^\p{L}\p{N}_]+`) })
 
 // SentMessage — сообщение пользователя из reddy sent
@@ -50,17 +51,30 @@ type DraftMatch struct {
 	Share float64
 }
 
-// Drafts — черновики ответа: текст в бэктиках от 60 знаков и блоки ```
+// Drafts — черновики ответа: сначала блоки кода, затем текст в бэктиках от 60
+// знаков вне их
 func Drafts(answer string) []string {
-	var out []string
-	for _, m := range blockDraft().FindAllStringSubmatch(answer, -1) {
-		out = append(out, m[1])
+	var blocks, inline, block []string
+	finish := func() {
+		if len(block) > 0 {
+			blocks = append(blocks, strings.Join(block, "\n"))
+			block = nil
+		}
 	}
-	rest := blockDraft().ReplaceAllString(answer, "\n")
-	for _, m := range inlineDraft().FindAllStringSubmatch(rest, -1) {
-		out = append(out, m[1])
+	for _, line := range mdfence.Lines(answer) {
+		switch {
+		case line.Kind == mdfence.FenceLine:
+			finish()
+		case line.Block > 0:
+			block = append(block, line.Raw)
+		default:
+			for _, m := range inlineDraft().FindAllStringSubmatch(line.Raw, -1) {
+				inline = append(inline, m[1])
+			}
+		}
 	}
-	return out
+	finish()
+	return append(blocks, inline...)
 }
 
 // MatchSent — первый черновик, у которого доля общих шинглов с отправленным

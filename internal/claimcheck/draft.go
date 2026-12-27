@@ -1,11 +1,14 @@
 package claimcheck
 
 import (
+	"iter"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"unicode"
+
+	"github.com/aiseeq/akit/v2/mdfence"
 )
 
 const (
@@ -46,10 +49,7 @@ func FindDraft(answer string) Draft {
 			found.Verified = found.Verified || part.mark == verifiedMark
 		}
 	}
-	var block codeBlock
-	for line := range strings.Lines(answer) {
-		line = strings.TrimSpace(line)
-		text, inCode := block.next(line)
+	for line, inCode := range draftLines(answer) {
 		if !inCode {
 			if rest, mark := afterMark(line); mark != "" {
 				finish()
@@ -59,7 +59,7 @@ func FindDraft(answer string) Draft {
 			}
 		}
 		if part != nil {
-			part.add(text, inCode)
+			part.add(line, inCode)
 		}
 	}
 	finish()
@@ -110,45 +110,40 @@ func cyrillic(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Cyrillic, r) })
 }
 
-// codeBlock — разбор кода по строкам: блок ``` или ~~~ и абзац, целиком
-// взятый в обратные кавычки, в том числе из нескольких строк и пунктом списка
-type codeBlock struct{ closing string }
-
-// next — текст строки без кавычек и признак, что строка — код
-func (b *codeBlock) next(line string) (string, bool) {
-	switch b.closing {
-	case "":
-		for _, fence := range []string{"```", "~~~"} {
-			if strings.HasPrefix(line, fence) {
-				b.closing = fence
-				return "", true
+// draftLines — строки ответа без отступов и признак, что строка — код: блок с
+// оградой или абзац, целиком взятый в обратные кавычки, в том числе из нескольких
+// строк и пунктом списка. Ограда отдаётся пустой строкой, абзац — без кавычек
+func draftLines(answer string) iter.Seq2[string, bool] {
+	return func(yield func(string, bool) bool) {
+		quoted := false // абзац в обратных кавычках ещё не закрыт
+		for _, l := range mdfence.Lines(answer) {
+			line, inCode := strings.TrimSpace(l.Raw), true
+			switch {
+			case l.Kind == mdfence.FenceLine:
+				line, quoted = "", false
+			case l.Block == 0:
+				line, inCode, quoted = quotedLine(line, quoted)
+			}
+			if !yield(line, inCode) {
+				return
 			}
 		}
-		rest, quoted := strings.CutPrefix(strings.TrimPrefix(line, "- "), "`")
-		if !quoted || rest == "" {
-			return line, false
-		}
-		inner, closed := strings.CutSuffix(rest, "`")
-		if strings.Contains(inner, "`") {
-			return line, false
-		}
-		if !closed {
-			b.closing = "`"
-		}
-		return inner, true
-	case "`":
-		inner, closed := strings.CutSuffix(line, "`")
-		if closed || line == "" {
-			b.closing = ""
-		}
-		return inner, true
-	default:
-		if strings.HasPrefix(line, b.closing) {
-			b.closing = ""
-			return "", true
-		}
-		return line, true
 	}
+}
+
+// quotedLine — строка вне блока кода без обратных кавычек абзаца, признак, что она
+// в таком абзаце, и не закрыт ли он после неё; quoted — не закрыт ли он перед ней
+func quotedLine(line string, quoted bool) (text string, inCode, open bool) {
+	if quoted {
+		inner, closed := strings.CutSuffix(line, "`")
+		return inner, true, !closed && line != ""
+	}
+	rest, starts := strings.CutPrefix(strings.TrimPrefix(line, "- "), "`")
+	inner, closed := strings.CutSuffix(rest, "`")
+	if !starts || rest == "" || strings.Contains(inner, "`") {
+		return line, false, false
+	}
+	return inner, true, !closed
 }
 
 // afterMark — остаток строки после пометки и сама пометка; пусто — пометки в
@@ -214,10 +209,8 @@ var checkedLine = sync.OnceValue(func() *regexp.Regexp {
 // HasCheckedLine — в ответе есть итог проверки свежим агентом. Чем она
 // кончилась, строка не говорит: с ней же пишут и «не отправляй»
 func HasCheckedLine(answer string) bool {
-	var block codeBlock
-	for line := range strings.Lines(answer) {
-		text, inCode := block.next(strings.TrimSpace(line))
-		if !inCode && checkedLine().MatchString(text) {
+	for line, inCode := range draftLines(answer) {
+		if !inCode && checkedLine().MatchString(line) {
 			return true
 		}
 	}

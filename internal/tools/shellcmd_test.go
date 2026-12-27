@@ -156,6 +156,19 @@ func TestShellcmdGitSubcommand(t *testing.T) {
 	}
 }
 
+func TestShellcmdGitOptionValueLooksLikeOption(t *testing.T) {
+	for _, option := range []string{"--namespace", "--attr-source"} {
+		calls, err := shellcmd.Calls("git " + option + " -c -c alias.foo='!echo hi' foo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := parseGit(calls[0].Args, "/repo", "/home/u", calls[0].ArgTilde, func(path string) string { return path })
+		if g.sub != "foo" || !g.config {
+			t.Errorf("%s: parseGit = %q, config %t, want foo with a risky config", option, g.sub, g.config)
+		}
+	}
+}
+
 func TestShellcmdReadsOnlyGitUnknownOptions(t *testing.T) {
 	for _, command := range []string{"git --config-env=diff.external=X diff", "git --exec-path=/tmp/w log"} {
 		file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
@@ -188,7 +201,10 @@ func TestShellcmdParallelPath(t *testing.T) {
 	}{
 		{"recursive command, path from input", []string{"-j", "4", "du", "-s"}, true},
 		{"attached value, plain command", []string{"--jobs=4", "echo", "x"}, false},
-		{"unknown option hides the command", []string{"--no-such-option", "echo", "x"}, true},
+		{"unknown option, plain command", []string{"--dry-run", "echo", "{}"}, false},
+		{"unknown option, recursive command", []string{"-j", "4", "--will-cite", "du", "-s", "{}"}, true},
+		{"options only", []string{"--will-cite"}, false},
+		{"no arguments", nil, false},
 	} {
 		call := &shellcmd.Call{Name: "parallel", Args: tt.args}
 		if got := parallelHasUnknownRecursivePath(call, "/home/u"); got != tt.want {

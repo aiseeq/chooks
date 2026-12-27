@@ -313,23 +313,29 @@ func hasUnknownRecursivePath(calls []shellcmd.Call, home string) bool {
 }
 
 func parallelHasUnknownRecursivePath(c *shellcmd.Call, home string) bool {
-	if len(c.Args) == 0 {
-		return false
+	if command, _ := shellcmd.Unwrap(append([]string{c.Name}, c.Args...)); command > 0 {
+		return parallelCommandPathUnknown(c.Args[command-1:], home)
 	}
-	command, _ := shellcmd.Unwrap(append([]string{c.Name}, c.Args...))
-	if command == 0 {
-		return true // опция неизвестна или команда придёт из ввода
+	// Опция, которой shellcmd не знает (--will-cite, --bar): команда — любое
+	// из слов, не похожих на опцию
+	for i, arg := range c.Args {
+		if !strings.HasPrefix(arg, "-") && parallelCommandPathUnknown(c.Args[i:], home) {
+			return true
+		}
 	}
-	start := command - 1
-	// GNU parallel accepts a command as either multiple words or one shell
-	// script string, for example: parallel 'du -s {}'.
-	commandText := c.Args[start]
-	if strings.ContainsAny(commandText, " \t\n;&|<>$`()") {
-		commandText = strings.Trim(commandText, "'\"")
+	return false
+}
+
+// parallelCommandPathUnknown: GNU parallel accepts a command as either
+// multiple words or one shell script string, for example: parallel 'du -s {}'.
+func parallelCommandPathUnknown(words []string, home string) bool {
+	text := words[0]
+	if strings.ContainsAny(text, " \t\n;&|<>$`()") {
+		text = strings.Trim(text, "'\"")
 	} else {
-		commandText = literalShellWords(c.Args[start:])
+		text = literalShellWords(words)
 	}
-	calls, parsed := parseParallelShellCommand(commandText)
+	calls, parsed := parseParallelShellCommand(text)
 	if !parsed {
 		return true
 	}

@@ -286,6 +286,8 @@ func parseGit(args []string, cwd, home string, tilde func(int) shellcmd.Tilde, e
 		case (a == "-c" || a == "--config-env") && i+1 < len(args):
 			i++
 			g.config = g.config || riskyConfig(args[i])
+		case a == "--namespace" || a == "--attr-source" || a == "--shallow-file":
+			i++ // значение, даже похожее на опцию
 		case strings.HasPrefix(a, "--config-env="):
 			g.config = g.config || riskyConfig(strings.TrimPrefix(a, "--config-env="))
 		}

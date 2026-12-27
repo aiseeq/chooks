@@ -131,7 +131,9 @@ func RunTool(ctx context.Context, name string, args ...string) ([]byte, error) {
 	request, _ := hookctx.Request(ctx)
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Args[0] = name
-	cmd.Env = toolEnv(request.Env)
+	// без признаков сессии-родителя: вложенный claude иначе принял бы чужое
+	// имя сессии и CLAUDE_PID
+	cmd.Env = oneshot.CleanEnv(request.Env)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := proc.CancelByStop(cmd, 0, syscall.SIGKILL); err != nil {
 		return nil, fmt.Errorf("%s: prepare the stop: %w", name, err)
@@ -145,16 +147,6 @@ func RunTool(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return stdout.Bytes(), fmt.Errorf("%s failed: %w: %s", name, err, Excerpt(strings.TrimSpace(stderr.String()), 300))
 	}
 	return stdout.Bytes(), nil
-}
-
-// toolEnv — окружение инструмента без признаков сессии-родителя: вложенный
-// claude иначе принял бы чужое имя сессии и CLAUDE_PID. Судье их убирает
-// oneshot
-func toolEnv(source []string) []string {
-	return slices.DeleteFunc(slices.Clone(source), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains([]string{"CLAUDE_CODE_SESSION_NAME", "CLAUDE_PID", "CLAUDE_CODE_SESSION_ID", "CLAUDECODE"}, name)
-	})
 }
 
 // judgeGroups — группы процессов запущенных судей: по SIGTERM хука

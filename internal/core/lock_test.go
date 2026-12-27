@@ -65,6 +65,36 @@ func TestLockFileCancelledContextAndPastDeadline(t *testing.T) {
 	}
 }
 
+// Замок, освободившийся уже после отмены, не берётся: хук, чей запрос отменён,
+// работу под замком не начинает
+func TestLockFileCancelledWhileWaiting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	open := func() *os.File {
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	for range 60 {
+		holder, waiter := open(), open()
+		if err := LockFile(context.Background(), holder, time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		got := make(chan error, 1)
+		go func() { got <- LockFile(ctx, waiter, time.Now().Add(time.Minute)) }()
+		time.Sleep(2 * time.Millisecond)
+		cancel()
+		holder.Close()
+		err := <-got
+		waiter.Close()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("ожидание отменено, а замок взят: %v", err)
+		}
+	}
+}
+
 func TestSettingsHooks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	settings := `{"hooks":{

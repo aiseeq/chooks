@@ -32,5 +32,6 @@ func LockFile(ctx context.Context, file *os.File, deadline time.Time) error {
 		}
 		return err
 	}
-	return nil
+	// Замок мог освободиться уже после отмены: снимет его вызывающий, закрыв файл
+	return ctx.Err()
 }

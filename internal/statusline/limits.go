@@ -566,7 +566,7 @@ func readSteps(path string) ([]limitStep, error) {
 
 // lockFile берёт исключительную блокировку файла и возвращает её снятие
 func lockFile(path string) (func(), error) {
-	f, err := filelock.Lock(context.Background(), path, filelock.Exclusive)
+	f, err := filelock.Lock(context.Background(), path, filelock.Exclusive) // context-first: safe — запись сводки доводится до конца
 	if err != nil {
 		return nil, fmt.Errorf("cannot lock the limits snapshot: %w", err)
 	}

@@ -96,7 +96,7 @@ func Record(ctx context.Context, dir string, threshold int, ev Event) (Decision,
 	}
 	if err := atomicfile.Write(path, data, 0o600); err != nil {
 		// Без записи уведомление ушло бы снова на следующем вызове: не шлём
-		return Decision{}, err
+		return Decision{}, fmt.Errorf("fallback state: %w", err)
 	}
 	return decision, nil
 }

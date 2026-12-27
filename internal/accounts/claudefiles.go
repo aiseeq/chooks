@@ -94,7 +94,7 @@ func writeCredentials(path string, current credentialsFile, value json.RawMessag
 		return time.Time{}, fmt.Errorf("cannot encode Claude Code credentials: %w", err)
 	}
 	if err := atomicfile.WriteSync(path, data, 0o600); err != nil {
-		return time.Time{}, err
+		return time.Time{}, fmt.Errorf("cannot save Claude Code credentials: %w", err)
 	}
 	info, err := os.Stat(path)
 	if err != nil {

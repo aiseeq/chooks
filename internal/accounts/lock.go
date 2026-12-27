@@ -105,7 +105,7 @@ func flock(path string, wait bool) (func(), bool, error) {
 	var f *os.File
 	var err error
 	if wait {
-		f, err = filelock.Lock(context.Background(), path, filelock.Exclusive)
+		f, err = filelock.Lock(context.Background(), path, filelock.Exclusive) // context-first: safe — wait=true ждёт чужую ротацию до конца
 	} else {
 		f, err = filelock.TryLock(path, filelock.Exclusive)
 	}

@@ -22,7 +22,7 @@ func gitGuardTree(t *testing.T) (shared, own string) {
 	root := t.TempDir()
 	shared, own = filepath.Join(root, "repo"), filepath.Join(root, "wt")
 	wtGit := filepath.Join(shared, ".git", "worktrees", "wt")
-	for _, dir := range []string{wtGit, filepath.Join(shared, ".git", "modules", "sub"), filepath.Join(shared, "pkg"), filepath.Join(shared, "sub"), own} {
+	for _, dir := range []string{wtGit, filepath.Join(shared, ".git", "modules", "sub", "objects"), filepath.Join(shared, ".git", "modules", "sub", "refs"), filepath.Join(shared, ".git", "objects"), filepath.Join(shared, ".git", "refs"), filepath.Join(shared, "pkg"), filepath.Join(shared, "sub"), own} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -32,6 +32,8 @@ func gitGuardTree(t *testing.T) (shared, own string) {
 		filepath.Join(shared, "sub", ".git"):                    "gitdir: ../.git/modules/sub\n",
 		filepath.Join(own, ".git"):                              "gitdir: " + wtGit + "\n",
 		filepath.Join(wtGit, "HEAD"):                            "ref: refs/heads/f\n",
+		filepath.Join(wtGit, "commondir"):                       "../..\n",
+		filepath.Join(shared, ".git", "HEAD"):                   "ref: refs/heads/main\n",
 		filepath.Join(shared, ".git", "modules", "sub", "HEAD"): "ref: refs/heads/main\n",
 	} {
 		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
@@ -238,6 +240,87 @@ func noTimestamp(t *testing.T) string {
 	return main
 }
 
+// writeGitDir — каталог git с метаданными, которые требует gitroot.Read;
+// link — файл .git, который на него ссылается, "" — без файла
+func writeGitDir(t *testing.T, gitDir, link, target string) {
+	t.Helper()
+	for _, dir := range []string{filepath.Join(gitDir, "objects"), filepath.Join(gitDir, "refs")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{filepath.Join(gitDir, "HEAD"): "ref: refs/heads/main\n"}
+	if link != "" {
+		files[link] = "gitdir: " + target + "\n"
+	}
+	for path, text := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Своё дерево — linked worktree и подмодуль внутри него. Имена worktrees и
+// modules у обычных папок на пути своим деревом репозиторий не делают
+func TestGitGuardLinkedWorktree(t *testing.T) {
+	shared, own := gitGuardTree(t)
+	root := filepath.Dir(shared)
+	wtGit := filepath.Join(shared, ".git", "worktrees", "wt")
+	module := filepath.Join(own, "sub")
+	writeGitDir(t, filepath.Join(wtGit, "modules", "sub"), filepath.Join(module, ".git"), "../../repo/.git/worktrees/wt/modules/sub")
+	relative := filepath.Join(root, "relative")
+	writeGitDir(t, filepath.Join(shared, ".git", "worktrees", "relative"), filepath.Join(relative, ".git"), "../repo/.git/worktrees/relative")
+	if err := os.WriteFile(filepath.Join(shared, ".git", "worktrees", "relative", "commondir"), []byte("../..\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dangling := filepath.Join(root, "dangling")
+	writeGitDir(t, filepath.Join(root, "unused"), filepath.Join(dangling, ".git"), filepath.Join(shared, ".git", "worktrees", "removed"))
+	clone := filepath.Join(root, "worktrees", "x")
+	writeGitDir(t, filepath.Join(clone, ".git"), "", "")
+	writeGitDir(t, filepath.Join(clone, ".git", "modules", "sub"), filepath.Join(clone, "sub", ".git"), "../.git/modules/sub")
+	deep := filepath.Join(root, "worktrees", "y", "modules", "repo")
+	writeGitDir(t, filepath.Join(deep, ".git"), "", "")
+	writeGitDir(t, filepath.Join(deep, ".git", "modules", "sub"), filepath.Join(deep, "sub", ".git"), "../.git/modules/sub")
+
+	logger, err := core.NewLogger(core.DefaultLoggerConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, err := NewGitGuardTool(core.ToolConfig{Enabled: true}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.tempRoots = nil // дерево теста само лежит во временном каталоге
+	transcript := agentTranscript(t, "a1", time.Now().Add(-time.Hour))
+	for _, tc := range []struct {
+		name, dir, root string
+		broken          bool
+	}{
+		{"каталога в worktree ещё нет", filepath.Join(own, "new", "nested"), own, false},
+		{"подмодуль внутри worktree", module, module, false},
+		{"относительная ссылка", relative, relative, false},
+		{"оборванная ссылка", dangling, "", true},
+		{"подмодуль общего дерева", filepath.Join(shared, "sub"), "", false},
+		{"клон в папке worktrees", clone, "", false},
+		{"подмодуль клона в папке worktrees", filepath.Join(clone, "sub"), "", false},
+		{"подмодуль клона в папке worktrees/y/modules", filepath.Join(deep, "sub"), "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wt, err := linkedWorktree(tc.dir)
+			if (err != nil) != tc.broken || wt.root != tc.root {
+				t.Errorf("linkedWorktree = %+v, %v; want root %q, broken=%v", wt, err, tc.root, tc.broken)
+			}
+			got, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{ToolName: "Bash", Command: "git -C " + tc.dir + " reset --hard", CWD: shared, AgentID: "a1", AgentType: "fighter", TranscriptPath: transcript})
+			if err != nil || got.IsValid != (tc.root != "") {
+				t.Errorf("reset --hard: valid=%v err=%v", got != nil && got.IsValid, err)
+			}
+		})
+	}
+}
+
 // Свой linked worktree — только изоляции суб-агента или созданный после его
 // старта; чужой (другой сессии) — отказ
 func TestGitGuardAgentWorktree(t *testing.T) {
@@ -248,8 +331,9 @@ func TestGitGuardAgentWorktree(t *testing.T) {
 	for _, wt := range []string{isolated, other, named} {
 		gitdir := filepath.Join(shared, ".git", "worktrees", filepath.Base(wt))
 		for path, text := range map[string]string{
-			filepath.Join(wt, ".git"):     "gitdir: " + gitdir + "\n",
-			filepath.Join(gitdir, "HEAD"): "ref: refs/heads/" + filepath.Base(wt) + "\n",
+			filepath.Join(wt, ".git"):          "gitdir: " + gitdir + "\n",
+			filepath.Join(gitdir, "HEAD"):      "ref: refs/heads/" + filepath.Base(wt) + "\n",
+			filepath.Join(gitdir, "commondir"): "../..\n",
 		} {
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				t.Fatal(err)
@@ -301,8 +385,9 @@ func TestGitGuardMasterInWorktree(t *testing.T) {
 	shared, own := gitGuardTree(t)
 	rocket, rocketGit := filepath.Join(filepath.Dir(own), "🚀-fix"), filepath.Join(shared, ".git", "worktrees", "rocket")
 	for path, text := range map[string]string{
-		filepath.Join(rocket, ".git"):    "gitdir: " + rocketGit + "\n",
-		filepath.Join(rocketGit, "HEAD"): "ref: refs/heads/rocket\n",
+		filepath.Join(rocket, ".git"):         "gitdir: " + rocketGit + "\n",
+		filepath.Join(rocketGit, "HEAD"):      "ref: refs/heads/rocket\n",
+		filepath.Join(rocketGit, "commondir"): "../..\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)

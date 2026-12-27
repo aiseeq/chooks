@@ -95,9 +95,15 @@ func launchSettingsPaths(cwd string, homes []string, logger core.Logger) []strin
 	return paths
 }
 
-// canonicalGitRoot — канонический git-корень dir без запуска git: ближний
-// вверх каталог с .git; у файла .git (worktree) — главный репозиторий из
-// gitdir: и commondir. "" без ошибки — dir не в репозитории
+// canonicalGitRoot — git-корень dir, из которого settings.local.json прочтёт
+// claude: ближний вверх каталог с .git; у файла .git (worktree) — главный
+// репозиторий из gitdir: и commondir. "" без ошибки — dir не в репозитории.
+//
+// gitroot.Read из akit здесь не подходит: claude сверяет только пути, а не
+// метаданные git. Нет HEAD в каталоге git worktree или objects в общем
+// каталоге — claude всё равно возьмёт файл главного репозитория, а Read вернёт
+// ошибку, и файл остался бы без проверки. Отступление от claude: он требует ещё
+// обратную ссылку gitdir на этот .git, здесь она не сверяется
 func canonicalGitRoot(dir string) (string, error) {
 	for {
 		dotGit := filepath.Join(dir, ".git")

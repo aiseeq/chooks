@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aiseeq/akit/v2/gitroot"
 	"github.com/aiseeq/akit/v2/session"
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
@@ -555,47 +556,61 @@ type worktree struct {
 	root, branch string
 }
 
-// linkedWorktree — linked worktree, в котором лежит каталог: .git — файл
-// со ссылкой в .git/worktrees основного репо (у подмодуля — .git/modules,
-// он часть дерева мастера). Не linked worktree — пустой
+// linkedWorktree — своё дерево, в котором лежит каталог: linked worktree или
+// подмодуль внутри него. Обычный репозиторий и его подмодуль (он часть дерева
+// мастера) — пустой. Каталога может ещё не быть: ищем от ближайшего
+// существующего, gitroot.Read другого не примет
 func linkedWorktree(dir string) (worktree, error) {
-	for d := dir; ; d = filepath.Dir(d) {
-		dotGit := filepath.Join(d, ".git")
-		if info, err := os.Lstat(dotGit); err == nil {
-			if !info.Mode().IsRegular() {
-				return worktree{}, nil
-			}
-			return readWorktree(d, dotGit)
+	for filepath.Dir(dir) != dir {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			break
 		}
-		if filepath.Dir(d) == d {
-			return worktree{}, nil
-		}
+		dir = filepath.Dir(dir)
 	}
-}
-
-// readWorktree читает ссылку .git-файла и ветку из HEAD worktree (HEAD
-// отделён — ветки нет: push с lease не пройдёт)
-func readWorktree(root, dotGit string) (worktree, error) {
-	data, err := os.ReadFile(dotGit)
-	if err != nil {
-		return worktree{}, fmt.Errorf("чтение worktree %s: %w", root, err)
-	}
-	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
-	if !ok || !strings.Contains(filepath.ToSlash(gitdir), "/worktrees/") {
+	repo, err := gitroot.Read(dir)
+	if errors.Is(err, gitroot.ErrNotRepository) {
 		return worktree{}, nil
 	}
-	if !filepath.IsAbs(gitdir) {
-		gitdir = filepath.Join(root, gitdir)
-	}
-	head, err := os.ReadFile(filepath.Join(gitdir, "HEAD"))
 	if err != nil {
-		return worktree{}, fmt.Errorf("чтение worktree %s: %w", root, err)
+		return worktree{}, fmt.Errorf("чтение worktree: %w", err)
 	}
-	wt := worktree{root: root}
+	info, err := os.Lstat(filepath.Join(repo.Root, ".git"))
+	if err != nil {
+		return worktree{}, fmt.Errorf("чтение worktree: %w", err)
+	}
+	if !info.Mode().IsRegular() || (repo.GitDir == repo.CommonDir && !inWorktreeModule(repo.GitDir)) {
+		return worktree{}, nil
+	}
+	return readWorktree(repo)
+}
+
+// readWorktree читает ветку из HEAD worktree (HEAD отделён — ветки нет: push с
+// lease не пройдёт)
+func readWorktree(repo gitroot.Repository) (worktree, error) {
+	head, err := os.ReadFile(filepath.Join(repo.GitDir, "HEAD"))
+	if err != nil {
+		return worktree{}, fmt.Errorf("чтение worktree %s: %w", repo.Root, err)
+	}
+	wt := worktree{root: repo.Root}
 	if branch, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: refs/heads/"); ok {
 		wt.branch = branch
 	}
 	return wt, nil
+}
+
+// inWorktreeModule — каталог git подмодуля внутри linked worktree:
+// <каталог git worktree>/modules/<подмодуль>. Каталог git worktree узнаётся по
+// файлу commondir: имена worktrees и modules бывают и у обычных папок на пути
+func inWorktreeModule(gitDir string) bool {
+	for dir := gitDir; filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+		if filepath.Base(dir) != "modules" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "commondir")); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // sessionProject — каталог проекта основной сессии в ~/.claude/projects:

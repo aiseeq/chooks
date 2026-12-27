@@ -431,7 +431,7 @@ func variableWriterTexts(script, name string, depth int, logger core.Logger) []s
 	}
 	for i := range calls {
 		if shellcmd.IsShell(calls[i].Name) {
-			for _, nested := range shellCommandStrings(calls[i].Args) {
+			for _, nested := range shellCommandStrings(calls[i].Name, calls[i].Args) {
 				texts = append(texts, variableWriterTexts(nested, name, depth+1, logger)...)
 			}
 		}

@@ -163,36 +163,10 @@ var signalNames = sync.OnceValue(func() []string { return []string{"kill", "pkil
 // сообщает (кроме eval) — признак берётся отсюда
 var scriptRunners = sync.OnceValue(func() []string { return []string{"eval", "watch", "trap", "su", "runuser"} })
 
-// shellCommandOption короткая связка опций оболочки (после - или +) с c:
-// -c, -lc, -ec; bash исполняет скрипт и с +c (+xc). Длинные опции (--…)
-// shellScript разбирает раньше
-func shellCommandOption(arg string) bool {
-	return strings.Contains(arg[1:], "c")
-}
-
-// shellScript скрипт оболочки с -c: первый операнд после опций. Без -c
-// первый операнд — файл скрипта, а слова за ним — его аргументы
-// (bash x.sh -count=1). Связка, кончающаяся на o или O (-o pipefail,
-// -eO extglob), и --rcfile, --init-file берут значение следующим словом;
-// операнд, похожий на опцию (bash -c -- -x), — редкость, он не различается
-func shellScript(args []string) (string, bool) {
-	command := false
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "--rcfile" || a == "--init-file":
-			i++
-		case strings.HasPrefix(a, "--"):
-		case strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+"):
-			command = command || shellCommandOption(a)
-			if strings.HasSuffix(a, "o") || strings.HasSuffix(a, "O") {
-				i++
-			}
-		default:
-			return a, command
-		}
-	}
-	return "", false
+// shellScript возвращает текст, который оболочка исполняет через -c.
+func shellScript(name string, args []string) (string, bool) {
+	source, _, script := shellcmd.ShellScript(name, args)
+	return script, source == shellcmd.ScriptText
 }
 
 // envSplitOption опция env -S (--split-string): значение исполняется как
@@ -212,13 +186,8 @@ func scriptArgs(c shellcmd.Call) ([]string, bool) {
 	case c.Name == "env" && slices.ContainsFunc(c.Args, envSplitOption):
 		return c.Args, true
 	case shellcmd.IsShell(c.Name):
-		if script, ok := shellScript(c.Args); ok {
+		if script, ok := shellScript(c.Name, c.Args); ok {
 			return []string{script}, true
-		}
-		for _, a := range c.Args {
-			if (strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+")) && shellCommandOption(a) {
-				return nil, true
-			}
 		}
 	}
 	return nil, false

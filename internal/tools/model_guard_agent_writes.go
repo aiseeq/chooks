@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/aiseeq/akit/v2/shellcmd"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -426,20 +427,26 @@ func readsOnly(call *syntax.CallExpr, commands, gitSubcommands []string) bool {
 	}
 	args := call.Args[1:]
 	if name == "git" {
-		i := 0
-		for i < len(args) {
-			switch wordOwnText(args[i]) {
-			case "-C":
-				i += 2
-				continue
-			case "--no-pager", "-P":
-				i++
-				continue
-			}
-			break
+		values := make([]string, len(args))
+		for j, arg := range args {
+			values[j] = wordOwnText(arg)
 		}
+		i := shellcmd.GitSubcommand(values)
 		if i >= len(args) {
 			return false
+		}
+		for j := 0; j < i; j++ {
+			value, literal := literalValue(args[j])
+			if !literal {
+				return false
+			}
+			if value == "-C" {
+				j++
+				continue
+			}
+			if value != "--no-pager" && value != "-P" {
+				return false
+			}
 		}
 		sub, literal := literalValue(args[i])
 		if !literal || !slices.Contains(gitSubcommands, sub) {
@@ -949,38 +956,65 @@ func (s *agentWriteScan) safeReader(call *syntax.CallExpr) bool {
 // (имя, запускатель пакета, бинарь версии, screen) или имя из подстановки
 // (computedClient)
 func (s *agentWriteScan) modelClient(call *syntax.CallExpr) bool {
-	for i := 0; i < len(call.Args); i++ {
-		value, literal := literalValue(call.Args[i])
-		if !literal {
-			client := computedClient(s.script, call.Args[i], discardLogger{})
-			return client != "" && !clientArgsWrite(client, call.Args[i+1:])
+	values := make([]string, len(call.Args))
+	literals := make([]bool, len(call.Args))
+	for i, arg := range call.Args {
+		value, literal := literalValue(arg)
+		literals[i] = literal
+		if literal {
+			values[i] = value
+		} else {
+			values[i] = wordOwnText(arg)
 		}
-		base := filepath.Base(value)
-		if slices.Contains(commandWrappers(), base) {
-			next, ok := wrappedCommand(base, call.Args, i+1)
-			if !ok {
-				return false
-			}
-			i = next - 1
-			continue
-		}
-		args := make([]string, 0, len(call.Args)-i-1)
-		for _, arg := range call.Args[i+1:] {
-			args = append(args, wordOwnText(arg))
-		}
-		// опции записи ищутся во всех словах после имени: опций запускателя
-		// (npx -y, screen -dm) с префиксом --debug-file или -o нет
-		dialect, _, ok := clientInvocation(base, args, value)
-		if !ok {
+	}
+	start, via := shellcmd.Unwrap(values)
+	if start >= len(call.Args) {
+		return false
+	}
+	// Слово с подстановкой за обёрткой может оказаться её опцией
+	if start > 0 && slices.Contains(literals[:start+1], false) {
+		return false
+	}
+	for _, wrapper := range via {
+		if !slices.Contains(commandWrappers(), wrapper) {
 			return false
 		}
-		client := base
-		if !slices.Contains(modelClients(), base) {
-			client = dialect
-		}
-		return !clientArgsWrite(client, call.Args[i+1:])
 	}
-	return false
+	for i, wrapper := range values[:start] {
+		if filepath.Base(wrapper) == "time" && slices.ContainsFunc(values[i+1:start], timeOutputOption) {
+			return false
+		}
+	}
+	if !literals[start] {
+		client := computedClient(s.script, call.Args[start], discardLogger{})
+		return client != "" && !clientArgsWrite(client, call.Args[start+1:])
+	}
+	value := values[start]
+	base := filepath.Base(value)
+	args := make([]string, 0, len(call.Args)-start-1)
+	for _, arg := range call.Args[start+1:] {
+		args = append(args, wordOwnText(arg))
+	}
+	dialect, _, ok := clientInvocation(base, args, value)
+	if !ok {
+		return false
+	}
+	client := base
+	if !slices.Contains(modelClients(), base) {
+		client = dialect
+	}
+	return !clientArgsWrite(client, call.Args[start+1:])
+}
+
+// timeOutputOption — опция time, после которой его вывод идёт в файл: -o,
+// -ao, -oFILE, --output и её сокращения. За -f в связке стоит формат
+func timeOutputOption(arg string) bool {
+	if long, ok := strings.CutPrefix(arg, "--"); ok {
+		return strings.HasPrefix(long, "o")
+	}
+	cluster, ok := strings.CutPrefix(arg, "-")
+	flags, _, _ := strings.Cut(cluster, "f")
+	return ok && strings.Contains(flags, "o")
 }
 
 // clientArgsWrite — слово клиента client пишет файл (clientOptionWrites)
@@ -1037,142 +1071,6 @@ func clientOptionWrites(client, value string) bool {
 		return strings.HasPrefix(value, "--debug-file")
 	}
 	return false
-}
-
-// wrapperOptions — опции обёртки: короткие со значением и без, длинные со
-// значением и без (длинную опцию можно сократить до однозначного начала);
-// refuse — опции, значение которых исполняется или куда пишется вывод
-// (env -S, time -o): за ними команду не установить
-type wrapperOptions struct {
-	shortValue, shortFlags, shortRefuse string
-	longValue, longFlags, longRefuse    []string
-}
-
-var commandWrapperOptions = sync.OnceValue(func() map[string]wrapperOptions {
-	return map[string]wrapperOptions{
-		"sudo": {
-			shortValue: "aCcDghpRrTtUu", shortFlags: "AbBEeHiKklNnPSsVv",
-			longValue: []string{"auth-type", "chdir", "chroot", "close-from", "command-timeout", "group", "host", "login-class", "other-user", "prompt", "role", "type", "user"},
-			longFlags: []string{"askpass", "background", "bell", "edit", "help", "list", "login", "no-update", "non-interactive", "preserve-env", "preserve-groups", "remove-timestamp", "reset-timestamp", "set-home", "shell", "stdin", "validate", "version"},
-		},
-		"exec": {shortValue: "a", shortFlags: "cl"},
-		"env": {
-			shortValue: "aCPu", shortFlags: "0iv", shortRefuse: "S",
-			longValue: []string{"argv0", "chdir", "unset"}, longRefuse: []string{"split-string"},
-			longFlags: []string{"block-signal", "debug", "default-signal", "help", "ignore-environment", "ignore-signal", "list-signal-handling", "null", "version"},
-		},
-		"timeout": {
-			shortValue: "ks", shortFlags: "fpv",
-			longValue: []string{"kill-after", "signal"},
-			longFlags: []string{"foreground", "help", "preserve-status", "verbose", "version"},
-		},
-		"nice":    {shortValue: "n", longValue: []string{"adjustment"}, longFlags: []string{"help", "version"}},
-		"ionice":  {shortValue: "cnpPu", shortFlags: "thV", longValue: []string{"class", "classdata", "pgid", "pid", "uid"}, longFlags: []string{"help", "ignore", "version"}},
-		"stdbuf":  {shortValue: "eio", longValue: []string{"error", "input", "output"}, longFlags: []string{"help", "version"}},
-		"time":    {shortValue: "f", shortFlags: "apqvV", shortRefuse: "o", longValue: []string{"format"}, longFlags: []string{"append", "help", "portability", "quiet", "verbose", "version"}, longRefuse: []string{"output"}},
-		"nohup":   {longFlags: []string{"help", "version"}},
-		"command": {shortFlags: "pvV"},
-		"setsid":  {shortFlags: "cfw", longFlags: []string{"ctty", "fork", "help", "version", "wait"}},
-	}
-})
-
-// wrappedCommand — индекс команды, которую запускает обёртка, по словам
-// после неё. Неизвестная опция, опция из refuse и нелитерал — не
-// установить (false). Слово с `=` — присваивание только у env и sudo, у
-// прочих обёрток это программа (`nohup /tmp/a=b/../usr/bin/tee`)
-func wrappedCommand(wrapper string, args []*syntax.Word, start int) (int, bool) {
-	durationSeen := wrapper != "timeout"
-	for i := start; i < len(args); i++ {
-		value, literal := literalValue(args[i])
-		if !literal {
-			return 0, false
-		}
-		switch {
-		case !strings.HasPrefix(value, "-") || value == "-" && wrapper != "env":
-		case value == "--":
-			continue
-		default:
-			takesValue, ok := wrapperOption(wrapper, value)
-			if !ok {
-				return 0, false
-			}
-			if takesValue {
-				i++
-			}
-			continue
-		}
-		if strings.Contains(value, "=") && (wrapper == "env" || wrapper == "sudo") {
-			continue
-		}
-		if !durationSeen {
-			durationSeen = true
-			continue
-		}
-		return i, true
-	}
-	return len(args), true
-}
-
-// wrapperOption — слово-опция обёртки (не `--`): берёт ли она следующее
-// слово значением и известна ли она. `env -` — то же, что -i; `nice -10` —
-// старая запись приоритета
-func wrapperOption(wrapper, value string) (bool, bool) {
-	opts := commandWrapperOptions()[wrapper]
-	switch {
-	case wrapper == "env" && value == "-":
-		return false, true
-	case wrapper == "nice" && strings.Trim(value[1:], "0123456789") == "":
-		return false, true
-	case strings.HasPrefix(value, "--"):
-		return longWrapperOption(opts, value)
-	}
-	return shortWrapperOptions(opts, value[1:])
-}
-
-// longWrapperOption — длинная опция обёртки (в том числе сокращённая):
-// берёт ли она следующее слово значением; неоднозначное сокращение с
-// опцией со значением считается берущим значение
-func longWrapperOption(opts wrapperOptions, value string) (bool, bool) {
-	name, _, attached := strings.Cut(strings.TrimPrefix(value, "--"), "=")
-	for _, option := range opts.longRefuse {
-		if strings.HasPrefix(option, name) {
-			return false, false
-		}
-	}
-	if slices.Contains(opts.longValue, name) {
-		return !attached, true
-	}
-	if slices.Contains(opts.longFlags, name) {
-		return false, true
-	}
-	known := false
-	for _, option := range opts.longValue {
-		if strings.HasPrefix(option, name) {
-			return !attached, true
-		}
-	}
-	for _, option := range opts.longFlags {
-		known = known || strings.HasPrefix(option, name)
-	}
-	return false, known && name != ""
-}
-
-// shortWrapperOptions — кластер коротких опций обёртки (`-Eu`, `-la`):
-// берёт ли последняя буква кластера следующее слово значением; буква со
-// значением в середине кластера забирает его остаток
-func shortWrapperOptions(opts wrapperOptions, cluster string) (bool, bool) {
-	for i, letter := range cluster {
-		if strings.ContainsRune(opts.shortRefuse, letter) {
-			return false, false
-		}
-		if strings.ContainsRune(opts.shortValue, letter) {
-			return i == len(cluster)-1, true
-		}
-		if !strings.ContainsRune(opts.shortFlags, letter) {
-			return false, false
-		}
-	}
-	return false, true
 }
 
 // harmless — вывод читателя идёт в терминал, в другой безвредный читатель

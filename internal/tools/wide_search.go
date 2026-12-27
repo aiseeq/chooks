@@ -316,10 +316,11 @@ func parallelHasUnknownRecursivePath(c *shellcmd.Call, home string) bool {
 	if len(c.Args) == 0 {
 		return false
 	}
-	start := parallelCommandStart(c.Args)
-	if start >= len(c.Args) {
-		return false
+	command, _ := shellcmd.Unwrap(append([]string{c.Name}, c.Args...))
+	if command == 0 {
+		return true // опция неизвестна или команда придёт из ввода
 	}
+	start := command - 1
 	// GNU parallel accepts a command as either multiple words or one shell
 	// script string, for example: parallel 'du -s {}'.
 	commandText := c.Args[start]
@@ -328,12 +329,12 @@ func parallelHasUnknownRecursivePath(c *shellcmd.Call, home string) bool {
 	} else {
 		commandText = literalShellWords(c.Args[start:])
 	}
-	command, parsed := parseParallelShellCommand(commandText)
+	calls, parsed := parseParallelShellCommand(commandText)
 	if !parsed {
 		return true
 	}
-	for i := range command {
-		if recursivePathUnknown(&command[i], home, true) {
+	for i := range calls {
+		if recursivePathUnknown(&calls[i], home, true) {
 			return true
 		}
 	}
@@ -345,40 +346,6 @@ func parallelHasUnknownRecursivePath(c *shellcmd.Call, home string) bool {
 func parseParallelShellCommand(script string) ([]shellcmd.Call, bool) {
 	calls, err := shellcmd.Calls(script)
 	return calls, err == nil
-}
-
-// parallelCommandStart skips parallel options before its command. Options
-// with a separate value consume the following argument; attached values (for
-// example -j4 and --jobs=4) stay in the option word.
-func parallelCommandStart(args []string) int {
-	valueOptions := map[string]bool{
-		"-j": true, "--jobs": true, "-n": true, "--max-args": true,
-		"-P": true, "--max-procs": true, "-L": true, "--max-lines": true,
-		"-d": true, "--delimiter": true, "-S": true, "--sshlogin": true,
-		"-a": true, "--arg-file": true, "--sshloginfile": true, "--joblog": true,
-		"--results": true, "--workdir": true, "--env": true, "--block": true,
-		"--recstart": true, "--recend": true, "--regexp": true, "--tagstring": true,
-		"--halt": true, "--timeout": true, "--delay": true, "--memfree": true,
-		"--load": true, "--nice": true, "--filter": true, "--return": true,
-		"--transferfile": true, "--cleanup": true, "--trc": true, "--basefile": true,
-		"--record-env": true, "-C": true, "--colsep": true, "-I": true, "-E": true,
-		"--retries": true, "--tmpdir": true, "--header": true, "--termseq": true,
-		"--sshdelay": true, "--group-by": true, "--compress-program": true,
-		"--limit": true, "--memsuspend": true,
-	}
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			return i + 1
-		}
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			return i
-		}
-		if valueOptions[arg] {
-			i++
-		}
-	}
-	return len(args)
 }
 
 func recursivePathUnknown(c *shellcmd.Call, home string, implicitPath bool) bool {

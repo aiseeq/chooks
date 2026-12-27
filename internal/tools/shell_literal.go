@@ -97,35 +97,7 @@ func wholeSubstitution(arg string) bool {
 
 // literalValue значение слова без кавычек; false — в слове есть подстановка
 func literalValue(w *syntax.Word) (string, bool) {
-	var b strings.Builder
-	for _, part := range w.Parts {
-		switch p := part.(type) {
-		case *syntax.Lit:
-			b.WriteString(p.Value)
-		case *syntax.SglQuoted:
-			if p.Dollar {
-				value, err := expand.Literal(nil, &syntax.Word{Parts: []syntax.WordPart{p}})
-				if err != nil {
-					// error-masked-as-false-bool: safe — false means the value is unknown and callers refuse or conservatively analyse it.
-					return "", false
-				}
-				b.WriteString(value)
-			} else {
-				b.WriteString(p.Value)
-			}
-		case *syntax.DblQuoted:
-			for _, inner := range p.Parts {
-				lit, ok := inner.(*syntax.Lit)
-				if !ok {
-					return "", false
-				}
-				b.WriteString(lit.Value)
-			}
-		default:
-			return "", false
-		}
-	}
-	return b.String(), true
+	return shellcmd.WordValue(w)
 }
 
 // parseWords — слова оболочки в src по порядку; ошибка разбора — ошибка

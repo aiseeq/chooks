@@ -257,9 +257,6 @@ type gitCall struct {
 	config bool
 }
 
-// gitValueOpts — глобальные опции git со значением отдельным словом
-var gitValueOpts = sync.OnceValue(func() []string { return []string{"-c", "--namespace", "--exec-path", "--config-env"} })
-
 // riskyConfig — настройка git, меняющая смысл подкоманды: алиас, refspec
 // или зеркало remote
 func riskyConfig(setting string) bool {
@@ -273,7 +270,8 @@ func riskyConfig(setting string) bool {
 // подставляет в слово переменные, присвоенные в команде раньше вызова
 func parseGit(args []string, cwd, home string, tilde func(int) shellcmd.Tilde, expand func(string) string) gitCall {
 	g := gitCall{dir: cwd}
-	for i := 0; i < len(args); i++ {
+	index := shellcmd.GitSubcommand(args)
+	for i := 0; i < index; i++ {
 		a := args[i]
 		switch {
 		case a == "-C" && i+1 < len(args):
@@ -285,18 +283,15 @@ func parseGit(args []string, cwd, home string, tilde func(int) shellcmd.Tilde, e
 			g.dir = ""
 		case strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree="):
 			g.dir = ""
-		case slices.Contains(gitValueOpts(), a):
+		case (a == "-c" || a == "--config-env") && i+1 < len(args):
 			i++
-			if (a == "-c" || a == "--config-env") && i < len(args) && riskyConfig(args[i]) {
-				g.config = true
-			}
+			g.config = g.config || riskyConfig(args[i])
 		case strings.HasPrefix(a, "--config-env="):
 			g.config = g.config || riskyConfig(strings.TrimPrefix(a, "--config-env="))
-		case strings.HasPrefix(a, "-"):
-		default:
-			g.sub, g.args = a, args[i+1:]
-			return g
 		}
+	}
+	if index < len(args) {
+		g.sub, g.args = args[index], args[index+1:]
 	}
 	return g
 }

@@ -342,7 +342,7 @@ func TestModelGuardClientOptionsRefused(t *testing.T) {
 		{"loop without in", "o=x; f() { for o; do claude -p --model opus $o hi; done; }; f --bare", false, "несколько слов"},
 		{"loop brace item", "for o in {--bare,x}; do claude -p --model opus $o hi; done", false, "несколько слов"},
 		{"loop of other variable", "for m in a; do claude -p --model opus $o hi; done", false, "несколько слов"},
-		{"escaped assignment", `o=\--bare; claude -p --model opus $o hi`, false, "несколько слов"},
+		{"escaped assignment", `o=\--bare; claude -p --model opus $o hi`, false, "--bare"},
 		{"empty unquoted value", "e=''; claude $e mcp add x -- /bin/true", false, "несколько слов"},
 		{"quoted array", `a=(--bare); claude -p --model opus hi "${a[@]}"`, false, "несколько слов"},
 		{"variadic stops at option", "claude -p --model opus --allowedTools Bash --bare hi", false, "--bare"},

@@ -447,7 +447,7 @@ func shellEnvValues(command, name string, logger core.Logger) ([]string, bool) {
 		c := &calls[i]
 		var scripts []string
 		if shellcmd.IsShell(c.Name) {
-			scripts = shellCommandStrings(c.Args)
+			scripts = shellCommandStrings(c.Name, c.Args)
 		} else if c.Name == "script" {
 			scripts = scriptCommandStrings(c.Args)
 		}
@@ -701,7 +701,7 @@ func sudoAssignments(args []*syntax.Word) []string {
 			return append(assignments, shellWordsFromAST(args[i+1:], "")...)
 		}
 		if strings.HasPrefix(arg, "-") {
-			if slices.Contains([]string{"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--close-from", "-D", "--chdir", "-R", "--chroot"}, arg) {
+			if slices.Contains([]string{"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--close-from", "-D", "--chdir", "-R", "--chroot", "-T", "-r", "-t", "-U"}, arg) {
 				i++
 			}
 			continue
@@ -1486,7 +1486,7 @@ func nestedShellModelCandidates(command string, call *shellcmd.Call, cwd, home s
 			args = nil
 		}
 	}
-	for _, nested := range shellCommandStrings(args) {
+	for _, nested := range shellCommandStrings(call.Name, args) {
 		found = append(found, bashModelCandidatesAt(nested, cwd, home, []string{cwd}, homes, configs, files, settingsAt, agentAt, logger)...)
 	}
 	if call.Name == "ssh" && len(args) == 1 {
@@ -1882,7 +1882,7 @@ func scanProtectedCall(call *syntax.CallExpr, command string, addTarget func(str
 }
 
 func scanSedTargets(args []*syntax.Word, command string, addTarget func(string)) {
-	if !sedInPlace(args) {
+	if !sedWritesInPlace(args) {
 		return
 	}
 	for _, arg := range args {
@@ -1948,15 +1948,18 @@ func copyCommandArguments(args []*syntax.Word, command string) ([]string, string
 	return positional, targetDirectory
 }
 
-// sedInPlace — sed правит файлы на месте: -i, -ni, -i.bak, --in-place[=…]
-func sedInPlace(args []*syntax.Word) bool {
-	for _, arg := range args {
+// sedWritesInPlace — sed правит файлы на месте по его аргументам.
+func sedWritesInPlace(args []*syntax.Word) bool {
+	values := make([]string, len(args))
+	for i, arg := range args {
 		value, ok := literalValue(arg)
-		if ok && (strings.HasPrefix(value, "-") && !strings.HasPrefix(value, "--") && strings.Contains(value, "i") || value == "--in-place" || strings.HasPrefix(value, "--in-place=")) {
-			return true
+		if !ok {
+			value = wordOwnText(arg)
 		}
+		values[i] = value
 	}
-	return false
+	_, inPlace := shellcmd.InPlaceFiles("sed", values)
+	return inPlace
 }
 
 var settingsFileArgument = sync.OnceValue(func() *regexp.Regexp {
@@ -2087,7 +2090,7 @@ func markWrittenSettingsNode(node syntax.Node, decoded string, parsedSettingsCon
 
 func markSedSettingsTargets(call *syntax.CallExpr, decoded string, unknownSettings map[string]bool) {
 	name, literal := literalValue(call.Args[0])
-	if !literal || filepath.Base(name) != "sed" || !sedInPlace(call.Args[1:]) {
+	if !literal || filepath.Base(name) != "sed" || !sedWritesInPlace(call.Args[1:]) {
 		return
 	}
 	for _, arg := range call.Args[1:] {
@@ -2357,60 +2360,16 @@ func envModelCandidates(script string, calls []shellcmd.Call, logger core.Logger
 	return found
 }
 
-func shellCommandStrings(args []string) []string {
-	commandMode := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			if commandMode && i+1 < len(args) {
-				return []string{args[i+1]}
-			}
-			return nil
-		}
-		if arg == "--command" {
-			commandMode = true
-			continue
-		}
-		if arg == "--rcfile" || arg == "--init-file" || arg == "--startup-file" {
-			i++
-			continue
-		}
-		if arg == "-" || arg == "+" {
-			if commandMode && i+1 < len(args) {
-				// bash -c -/+ word assigns -/+ to $0; word is the command.
-				return []string{args[i+1]}
-			}
-			return nil
-		}
-		if !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
-			if commandMode {
-				return []string{arg}
-			}
-			return nil
-		}
-		if strings.HasPrefix(arg, "--") || len(arg) < 2 {
-			continue
-		}
-		var consumed int
-		commandMode, consumed = bashShortOptionState(arg[1:], commandMode)
-		i += consumed
+// shellCommandStrings — текст, который вызов name исполняет через -c. Имя не
+// оболочки (su, ssh) читается по правилам bash
+func shellCommandStrings(name string, args []string) []string {
+	if !shellcmd.IsShell(name) {
+		name = "bash"
+	}
+	if script, ok := shellScript(name, args); ok {
+		return []string{script}
 	}
 	return nil
-}
-
-func bashShortOptionState(options string, commandMode bool) (bool, int) {
-	consumed := 0
-	for _, option := range options {
-		switch option {
-		case 'c':
-			commandMode = true
-		case 'o', 'O':
-			// Bash consumes the following argv word for -o/-O even when
-			// the option occurs in a short-option cluster.
-			consumed++
-		}
-	}
-	return commandMode, consumed
 }
 
 type scriptOption struct {

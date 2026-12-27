@@ -254,16 +254,10 @@ func planSends(command, cwd, home string, calls []shellcmd.Call, match func(stri
 // вывода, tee, правка на месте sed -i или perl -i
 func (p *commandPlan) addWrites(index int, cwd string) {
 	c := &p.calls[index]
-	for _, r := range c.Redirs {
-		if r.Op == ">" || r.Op == ">>" || r.Op == ">|" || r.Op == "&>" || r.Op == "&>>" {
-			p.addWritten(index, r.Target, r.Tilde, cwd)
-		}
+	for _, write := range c.Writes() {
+		p.addWritten(index, write.Path, write.Tilde, cwd)
 	}
-	inPlace := slices.ContainsFunc(c.Args, func(a string) bool {
-		return strings.HasPrefix(a, "-i") || strings.HasPrefix(a, "--in-place") ||
-			(c.Name == "perl" && perlInPlace().MatchString(a))
-	})
-	if c.Name == "tee" || ((c.Name == "sed" || c.Name == "perl") && inPlace) {
+	if c.Name == "tee" {
 		for ai, a := range c.Args {
 			if !strings.HasPrefix(a, "-") {
 				p.addWritten(index, a, c.ArgTilde(ai), cwd)
@@ -381,9 +375,6 @@ func (p *commandPlan) addWritten(index int, raw string, tilde shellcmd.Tilde, cw
 	raw = p.path(raw, index, tilde)
 	p.written = append(p.written, writtenFile{index: index, raw: raw, abs: absPath(raw, cwd)})
 }
-
-// perlInPlace связка ключей perl с правкой на месте: -pi, -0pi, -i.bak
-var perlInPlace = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^-[0-9alnp]*i`) })
 
 // path путь из слова вызова index без кавычек, с переменными, присвоенными
 // в команде раньше вызова. Неизвестная переменная остаётся в пути как $NAME

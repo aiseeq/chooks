@@ -53,7 +53,7 @@ func TestResolveVisibleVariablesInNestedShell(t *testing.T) {
 					t.Fatal(err)
 				}
 				if ok {
-					commands := shellCommandStrings(args)
+					commands := shellCommandStrings(calls[i].Name, args)
 					if len(commands) > 0 {
 						got = commands[0]
 					}

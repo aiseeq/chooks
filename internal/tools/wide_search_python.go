@@ -120,8 +120,8 @@ func writtenText(calls []shellcmd.Call, file string) string {
 		if c.Name == "tee" && slices.ContainsFunc(c.Args, func(a string) bool { return sameScript(a, file) }) {
 			return body
 		}
-		for _, r := range c.Redirs {
-			if strings.HasPrefix(r.Op, ">") && sameScript(r.Target, file) {
+		for _, write := range c.Writes() {
+			if sameScript(write.Path, file) {
 				return body
 			}
 		}

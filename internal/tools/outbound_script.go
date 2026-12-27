@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
 // Скрипт оболочки, который агент написал ради отправки: cat > post.sh <<'EOF'
@@ -80,7 +82,7 @@ func (p *commandPlan) scriptPath(i int) string {
 	}
 	switch filepath.Base(c.Name) {
 	case "bash", "sh", "zsh", "source", ".":
-		at := shellScriptIndex(c.Args)
+		at := shellScriptIndex(c.Name, c.Args)
 		if at < 0 {
 			return ""
 		}
@@ -94,25 +96,17 @@ func (p *commandPlan) scriptPath(i int) string {
 	return raw
 }
 
-// shellScriptIndex — место файла скрипта в словах оболочки: bash -euo pipefail
-// post.sh. -1 — файла нет, или он не исполнится: -c, -n
-func shellScriptIndex(args []string) int {
-	for i := 0; i < len(args); i++ {
-		option, ok := strings.CutPrefix(args[i], "-")
-		if !ok {
-			return i
-		}
-		if strings.HasPrefix(option, "-") {
-			continue
-		}
-		if strings.ContainsAny(option, "cn") {
-			return -1
-		}
-		if strings.ContainsAny(option, "oO") {
-			i++ // имя режима: pipefail
-		}
+// shellScriptIndex — место файла скрипта в словах вызова; -1 — файла нет, или
+// он не исполнится: -c, -n. У source и . опций оболочки нет
+func shellScriptIndex(shell string, args []string) int {
+	if (shell == "source" || shell == ".") && len(args) > 0 {
+		return 0
 	}
-	return -1
+	source, index, _ := shellcmd.ShellScript(shell, args)
+	if source != shellcmd.ScriptFile {
+		return -1
+	}
+	return index
 }
 
 // agentFile — временный файл агента: scratchpad, /tmp, папка тикета

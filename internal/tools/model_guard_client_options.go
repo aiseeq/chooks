@@ -13,7 +13,6 @@ import (
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
-	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -1147,52 +1146,35 @@ func shellVariableWriter(name string) bool {
 // shellEffectiveCommand resolves quote removal and the shell's builtin/command
 // wrappers. A dynamic command could itself be a shell variable writer.
 func shellEffectiveCommand(args []*syntax.Word) (string, bool) {
-	for i := 0; i < len(args); i++ {
-		if _, literal := literalValue(args[i]); !literal {
-			return "", false
-		}
-		value, err := shellStaticValue(args[i])
-		if err != nil {
-			// error-masked-as-false-bool: safe — false means the command is unknown and is refused.
-			return "", false
-		}
-		if value != "builtin" && value != "command" {
-			return filepath.Base(value), true
-		}
-		// quadratic-loop: safe — i only advances and each wrapper option is visited once.
-		for i+1 < len(args) {
-			option, literal := literalValue(args[i+1])
-			if !literal || !strings.HasPrefix(option, "-") {
-				break
-			}
-			i++
-			if option == "--" {
-				break
-			}
+	if len(args) == 0 {
+		return "", false
+	}
+	values := make([]string, len(args))
+	literals := make([]bool, len(args))
+	for i, arg := range args {
+		values[i], literals[i] = literalValue(arg)
+		if !literals[i] {
+			values[i] = wordOwnText(arg)
 		}
 	}
-	return "", false
+	start, via := shellcmd.Unwrap(values)
+	for _, wrapper := range via {
+		if wrapper != "builtin" && wrapper != "command" {
+			return wrapper, true
+		}
+	}
+	if start >= len(args) || !literals[start] {
+		return "", false
+	}
+	return filepath.Base(values[start]), true
 }
 
 func shellStaticValue(word *syntax.Word) (string, error) {
-	var out strings.Builder
-	for _, part := range word.Parts {
-		if lit, ok := part.(*syntax.Lit); ok {
-			for i := 0; i < len(lit.Value); i++ {
-				if lit.Value[i] == '\\' && i+1 < len(lit.Value) {
-					i++
-				}
-				out.WriteByte(lit.Value[i])
-			}
-			continue
-		}
-		value, err := expand.Literal(nil, &syntax.Word{Parts: []syntax.WordPart{part}})
-		if err != nil {
-			return "", fmt.Errorf("decode shell word: %w", err)
-		}
-		out.WriteString(value)
+	value, literal := shellcmd.WordValue(word)
+	if !literal {
+		return "", fmt.Errorf("слово оболочки не имеет постоянного значения")
 	}
-	return out.String(), nil
+	return value, nil
 }
 
 // clientTempDirs — временные каталоги, куда claude может писать журнал

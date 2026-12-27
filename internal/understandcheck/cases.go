@@ -218,11 +218,11 @@ func massEdit(calls []shellcmd.Call, index int, cwd, home string) string {
 				break
 			}
 		}
-		if exec < 0 || !editsInPlace(c.Args[exec+1:]) {
+		if exec < 0 || !commandEditsInPlace(c.Args[exec+1:]) {
 			return ""
 		}
 		search = c.Args[:exec]
-	case slices.Contains(c.Via, "xargs") && editsInPlace(append([]string{c.Name}, c.Args...)):
+	case slices.Contains(c.Via, "xargs") && commandEditsInPlace(append([]string{c.Name}, c.Args...)):
 		for i := range calls[:index] {
 			prev := &calls[i]
 			search = append(search, prev.Args...)
@@ -241,22 +241,20 @@ func massEdit(calls []shellcmd.Call, index int, cwd, home string) string {
 	return ""
 }
 
-// editsInPlace слова команды правят файлы на месте: sed -i, perl -i, sub,
+// commandEditsInPlace слова команды правят файлы на месте: sed, perl, sub,
 // tee, sponge
-func editsInPlace(words []string) bool {
-	editor, inplace := false, false
-	for _, w := range words {
+func commandEditsInPlace(words []string) bool {
+	for i, w := range words {
 		switch filepath.Base(w) {
 		case "sub", "tee", "sponge":
 			return true
 		case "sed", "perl", "ruby":
-			editor = true
-		}
-		if strings.HasPrefix(w, "-i") || strings.HasPrefix(w, "-pi") || strings.HasPrefix(w, "--in-place") {
-			inplace = true
+			if _, inPlace := shellcmd.InPlaceFiles(filepath.Base(w), words[i+1:]); inPlace {
+				return true
+			}
 		}
 	}
-	return editor && inplace
+	return false
 }
 
 func hasExpansion(words []string) bool {
@@ -318,8 +316,10 @@ func isRulePath(file, cwd, home string) bool {
 }
 
 func shellWrite(c shellcmd.Call, cwd, home string) string {
-	if file := redirectRuleWrite(c.Redirs, cwd, home); file != "" {
-		return file
+	for _, write := range c.Writes() {
+		if isRulePath(write.Path, cwd, home) {
+			return shellAbs(write.Path, cwd, home)
+		}
 	}
 	args := make([]string, 0, len(c.Args))
 	for _, arg := range c.Args {
@@ -336,22 +336,6 @@ func shellWrite(c shellcmd.Call, cwd, home string) string {
 	return ""
 }
 
-func redirectRuleWrite(redirs []shellcmd.Redir, cwd, home string) string {
-	for _, redir := range redirs {
-		switch redir.Op {
-		case ">", ">>", ">|", "&>", "&>>", ">&":
-			// 2>&1, >&- — дескриптор, не файл
-			if strings.Trim(redir.Target, "0123456789-") == "" {
-				continue
-			}
-			if isRulePath(redir.Target, cwd, home) {
-				return shellAbs(redir.Target, cwd, home)
-			}
-		}
-	}
-	return ""
-}
-
 func shellWriteCandidates(c shellcmd.Call, args []string, cwd, home string) []string {
 	var candidates []string
 	switch c.Name {
@@ -363,23 +347,10 @@ func shellWriteCandidates(c shellcmd.Call, args []string, cwd, home string) []st
 		if len(args) > 2 {
 			candidates = args[2:]
 		}
-	case "sed", "perl":
-		if inplaceArg(c.Args, c.Name) && len(args) > 0 {
-			candidates = args[1:]
-		}
 	case "python", "python2", "python3", "pypy", "node", "nodejs":
 		candidates = scriptedWrites(c.Args, c.Redirs)
 	}
 	return candidates
-}
-
-func inplaceArg(args []string, name string) bool {
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "-i") || strings.HasPrefix(arg, "--in-place") || (name == "perl" && strings.HasPrefix(arg, "-pi")) {
-			return true
-		}
-	}
-	return false
 }
 
 var scriptWrite = sync.OnceValue(func() *regexp.Regexp {
@@ -452,11 +423,15 @@ var scriptVariableWrite = sync.OnceValue(func() *regexp.Regexp {
 })
 
 func gitRuleWrite(c shellcmd.Call, cwd, home string) string {
-	args := c.Args
+	index := shellcmd.GitSubcommand(c.Args)
+	if index >= len(c.Args) {
+		return ""
+	}
+	args := c.Args[index:]
 	gitDir := cwd
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "-C" {
-			gitDir = shellAbs(args[i+1], cwd, home)
+	for i := 0; i+1 < index; i++ {
+		if c.Args[i] == "-C" {
+			gitDir = shellAbs(c.Args[i+1], cwd, home)
 			i++
 		}
 	}

@@ -55,7 +55,7 @@ func TestLongGrepRepeat(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (got != "") != c.hint || strings.Contains(got, "`tl ") != c.transcript || strings.Contains(got, "без обратной косой") != c.basic {
+			if (got != "") != c.hint || strings.Contains(got, "`tl ") != c.transcript || strings.Contains(got, "`\\{ \\} \\( \\) \\| \\+ \\?` пиши без обратной косой") != c.basic {
 				t.Errorf("подсказка %q", got)
 			}
 			if c.hint && !strings.Contains(got, "`rg --no-mmap --dfa-size-limit 10M -o '<шаблон>' файл`") {

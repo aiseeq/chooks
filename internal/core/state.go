@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/aiseeq/akit/v2/filelock"
 	"github.com/aiseeq/akit/v2/hookstate"
 )
 
@@ -135,7 +136,7 @@ func withStateLock(ctx context.Context, dir string, fn func() error) error {
 	if err != nil {
 		return fmt.Errorf("cannot open session state dir: %w", err)
 	}
-	defer lock.Close()
+	defer filelock.Unlock(lock)
 	if err := LockFile(ctx, lock, time.Now().Add(stateLockWait)); err != nil {
 		return fmt.Errorf("cannot lock session state dir: %w", err)
 	}

@@ -10,10 +10,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/aiseeq/akit/v2/atomicfile"
+	"github.com/aiseeq/akit/v2/filelock"
 	"github.com/aiseeq/chooks/internal/accounts"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
@@ -566,18 +566,11 @@ func readSteps(path string) ([]limitStep, error) {
 
 // lockFile берёт исключительную блокировку файла и возвращает её снятие
 func lockFile(path string) (func(), error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := filelock.Lock(context.Background(), path, filelock.Exclusive)
 	if err != nil {
-		return nil, fmt.Errorf("cannot open the limits lock: %w", err)
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		f.Close()
 		return nil, fmt.Errorf("cannot lock the limits snapshot: %w", err)
 	}
-	return func() {
-		// Закрытие файла снимает flock
-		f.Close()
-	}, nil
+	return func() { filelock.Unlock(f) }, nil
 }
 
 // WriteLimits печатает сводку для мастеров и калибровки: учётки хранилища

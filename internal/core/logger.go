@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aiseeq/akit/v2/filelock"
 	"github.com/aiseeq/akit/v2/secretmask"
 )
 
@@ -271,7 +272,7 @@ func rotateLogIfNeeded(ctx context.Context, logFile string, maxSizeMB int) error
 	return rotateLogIfNeededWithRename(ctx, logFile, maxSizeMB, os.Rename)
 }
 
-func rotateLogIfNeededWithRename(ctx context.Context, logFile string, maxSizeMB int, rename func(string, string) error) (result error) {
+func rotateLogIfNeededWithRename(ctx context.Context, logFile string, maxSizeMB int, rename func(string, string) error) error {
 	if maxSizeMB <= 0 {
 		return nil
 	}
@@ -286,11 +287,7 @@ func rotateLogIfNeededWithRename(ctx context.Context, logFile string, maxSizeMB 
 	if err != nil {
 		return fmt.Errorf("cannot open rotation lock for %s: %w", logFile, err)
 	}
-	defer func() {
-		if err := lockFile.Close(); err != nil {
-			result = errors.Join(result, fmt.Errorf("cannot close rotation lock for %s: %w", logFile, err))
-		}
-	}()
+	defer filelock.Unlock(lockFile)
 
 	// Исключительная блокировка между процессами не даёт двум из них заменить
 	// .1 по устаревшему Stat.

@@ -47,6 +47,24 @@ func TestLockFile_BusyUntilDeadline(t *testing.T) {
 	}
 }
 
+func TestLockFileCancelledContextAndPastDeadline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := LockFile(ctx, file, time.Now().Add(time.Second)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("отменённый контекст: ожидалась отмена до замка, получено %v", err)
+	}
+	if err := LockFile(context.Background(), file, time.Now().Add(-time.Second)); err != nil {
+		t.Fatalf("свободный замок при прошедшем сроке: %v", err)
+	}
+}
+
 func TestSettingsHooks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	settings := `{"hooks":{

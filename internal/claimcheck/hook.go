@@ -513,7 +513,7 @@ func sourceBeside(text, final string) bool {
 func (h Hook) judgeText(ctx context.Context, entry Entry, statePath, session, transcript string, input *Input, started time.Time, reason func(Entry, Verdict) string) Outcome {
 	// Одно письмо судится одним судьёй: тот же текст, пришедший параллельно,
 	// ждёт здесь записи отказа и уходит retry_same (ревью Terra 5ec62fa, п. 3)
-	unlock, err := lockWithin(ctx, filepath.Join(h.SlotDir, "send", session+"-"+entry.Key+".lock"), h.SlotPoll)
+	unlock, err := lockWithin(ctx, filepath.Join(h.SlotDir, "send", session+"-"+entry.Key+".lock"))
 	if errors.Is(err, errQueueTimeout) {
 		entry.Outcome, entry.Error = OutcomeQueueTimeout, "same letter is being judged: "+err.Error()
 		h.finish(entry, started)

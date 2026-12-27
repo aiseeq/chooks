@@ -15,8 +15,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/aiseeq/akit/v2/filelock"
 )
 
 // owner — чьи репозитории разрешены
@@ -283,26 +284,16 @@ func (l Launcher) lock(ctx context.Context) (func(), error) {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return nil, fmt.Errorf("папка копий: %w", err)
 	}
-	file, err := os.OpenFile(l.Copy+".lock", os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("замок копии: %w", err)
-	}
 	ctx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
-	for {
-		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return func() { file.Close() }, nil
+	file, err := filelock.Lock(ctx, l.Copy+".lock", filelock.Exclusive)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("копию %s держит другой запуск: %w", l.Copy, ctx.Err())
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
-			return nil, errors.Join(fmt.Errorf("замок копии: %w", err), file.Close())
-		}
-		select {
-		case <-ctx.Done():
-			return nil, errors.Join(fmt.Errorf("копию %s держит другой запуск: %w", l.Copy, ctx.Err()), file.Close())
-		case <-time.After(200 * time.Millisecond):
-		}
+		return nil, fmt.Errorf("замок копии: %w", err)
 	}
+	return func() { filelock.Unlock(file) }, nil
 }
 
 // checkOwnCopy — на месте копии пусто или прошлая копия с публичного адреса;

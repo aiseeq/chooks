@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"golang.org/x/sys/unix"
+	"github.com/aiseeq/akit/v2/filelock"
 )
 
 // DefaultSlots — сколько судей claim-check идут на машине одновременно: судья
@@ -42,16 +42,11 @@ func acquireSlot(ctx context.Context, dir string, n int, poll time.Duration) (fu
 		first := rand.IntN(n)
 		for k := range n {
 			path := filepath.Join(dir, fmt.Sprintf("slot-%d.lock", (first+k)%n))
-			file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
-			if err != nil {
-				return nil, fmt.Errorf("open judge slot: %w", err)
-			}
-			err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+			file, err := filelock.TryLock(path, filelock.Exclusive)
 			if err == nil {
-				return func() { _ = file.Close() }, nil
+				return func() { filelock.Unlock(file) }, nil
 			}
-			_ = file.Close()
-			if !errors.Is(err, unix.EWOULDBLOCK) {
+			if !errors.Is(err, filelock.ErrBusy) {
 				return nil, fmt.Errorf("lock judge slot: %w", err)
 			}
 		}
@@ -68,33 +63,18 @@ func acquireSlot(ctx context.Context, dir string, n int, poll time.Duration) (fu
 // lockWithin берёт исключительную блокировку файла path, ожидая до конца
 // ctx: дальше errQueueTimeout. Снимает её возвращённая функция. Файлы
 // блокировок — в каталоге времени выполнения: их чистит выход из системы
-func lockWithin(ctx context.Context, path string, poll time.Duration) (func(), error) {
+func lockWithin(ctx context.Context, path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create lock dir: %w", err)
 	}
-	if poll <= 0 {
-		poll = slotPoll
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := filelock.Lock(ctx, path, filelock.Exclusive)
 	if err != nil {
-		return nil, fmt.Errorf("open lock: %w", err)
+		if ctx.Err() != nil {
+			return nil, errQueueTimeout
+		}
+		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
-	for {
-		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			return func() { _ = file.Close() }, nil
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) {
-			return nil, errors.Join(fmt.Errorf("lock %s: %w", path, err), file.Close())
-		}
-		timer := time.NewTimer(poll)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, errors.Join(errQueueTimeout, file.Close())
-		case <-timer.C:
-		}
-	}
+	return func() { filelock.Unlock(file) }, nil
 }
 
 // withFileLock исполняет fn под исключительной блокировкой файла path:
@@ -103,13 +83,10 @@ func withFileLock(path string, fn func() error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create lock dir: %w", err)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := filelock.Lock(context.Background(), path, filelock.Exclusive) // context-first: safe — правка состояния доводится до конца
 	if err != nil {
-		return fmt.Errorf("open lock: %w", err)
+		return fmt.Errorf("lock %s: %w", path, err)
 	}
-	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX); err != nil {
-		return errors.Join(fmt.Errorf("lock %s: %w", path, err), file.Close())
-	}
-	// Блокировку снимает закрытие файла: в файл ничего не пишется
-	return errors.Join(fn(), file.Close())
+	defer filelock.Unlock(file)
+	return fn()
 }

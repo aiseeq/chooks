@@ -1,12 +1,14 @@
 package accounts
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"syscall"
 	"time"
+
+	"github.com/aiseeq/akit/v2/filelock"
 )
 
 // Сроки блокировок Claude Code (proper-lockfile): блокировка — каталог, а
@@ -100,20 +102,18 @@ func claudeLocks(p Paths) (func(), error) {
 // flock берёт исключительный flock файла. wait=false — не ждать: занято,
 // значит ротацию уже ведёт другой процесс
 func flock(path string, wait bool) (func(), bool, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	var f *os.File
+	var err error
+	if wait {
+		f, err = filelock.Lock(context.Background(), path, filelock.Exclusive)
+	} else {
+		f, err = filelock.TryLock(path, filelock.Exclusive)
+	}
+	if !wait && errors.Is(err, filelock.ErrBusy) {
+		return nil, false, nil
+	}
 	if err != nil {
-		return nil, false, fmt.Errorf("cannot open lock %s: %w", path, err)
-	}
-	how := syscall.LOCK_EX
-	if !wait {
-		how |= syscall.LOCK_NB
-	}
-	if err := syscall.Flock(int(f.Fd()), how); err != nil {
-		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, false, nil
-		}
 		return nil, false, fmt.Errorf("cannot lock %s: %w", path, err)
 	}
-	return func() { f.Close() }, true, nil
+	return func() { filelock.Unlock(f) }, true, nil
 }

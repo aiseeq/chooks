@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/aiseeq/akit/v2/atomicfile"
+	"github.com/aiseeq/akit/v2/filelock"
 	"github.com/aiseeq/chooks/internal/core"
 )
 
@@ -73,7 +74,7 @@ type Decision struct {
 // назад. threshold 0 — вызов записывается, уведомления нет. Ошибка записи или
 // получения блокировки возвращает пустое решение; ошибка закрытия замка может
 // сопровождать уже записанное решение.
-func Record(ctx context.Context, dir string, threshold int, ev Event) (decision Decision, retErr error) {
+func Record(ctx context.Context, dir string, threshold int, ev Event) (Decision, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Decision{}, fmt.Errorf("fallback state dir: %w", err)
 	}
@@ -81,17 +82,13 @@ func Record(ctx context.Context, dir string, threshold int, ev Event) (decision 
 	if err != nil {
 		return Decision{}, fmt.Errorf("fallback lock: %w", err)
 	}
-	defer func() {
-		if err := lock.Close(); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("fallback lock close: %w", err))
-		}
-	}()
+	defer filelock.Unlock(lock)
 	if err := core.LockFile(ctx, lock, time.Now().Add(lockWait)); err != nil {
 		return Decision{}, fmt.Errorf("fallback lock: %w", err)
 	}
 	path := filepath.Join(dir, FileName)
 	st, readErr := load(path)
-	decision = st.add(ev, threshold)
+	decision := st.add(ev, threshold)
 	decision.StateReset = readErr
 	data, err := json.Marshal(st)
 	if err != nil {

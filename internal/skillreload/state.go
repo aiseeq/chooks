@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aiseeq/akit/v2/filelock"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
@@ -283,7 +284,7 @@ func SkillCalledContext(ctx context.Context, dir, sessionID string, names []stri
 	if err != nil {
 		return false, fmt.Errorf("cannot open state %s: %w", path, err)
 	}
-	defer file.Close()
+	defer filelock.Unlock(file)
 	if err := core.LockFile(ctx, file, deadline); err != nil {
 		return false, fmt.Errorf("state is locked by another hook: %w", err)
 	}

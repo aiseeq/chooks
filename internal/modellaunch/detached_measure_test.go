@@ -6,6 +6,7 @@ package modellaunch
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -123,7 +124,7 @@ func TestMeasureProcReader(t *testing.T) {
 	if tty, err := p.TTYNr(42); err != nil || tty != 34817 {
 		t.Fatalf("TTYNr = %d, %v; want 34817", tty, err)
 	}
-	if got, err := p.Cgroup(42); err != nil || !inAgentScope(got) || inInteractiveScope(got) {
+	if got, err := p.Cgroup(42); err != nil || !strings.Contains(got, "agents.slice/agent-x-1.scope") || inInteractiveScope(got) {
 		t.Fatalf("Cgroup = %q, %v", got, err)
 	}
 }

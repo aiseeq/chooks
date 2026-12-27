@@ -324,16 +324,6 @@ func cgroupPath(cgroup string) string {
 	return ""
 }
 
-func inAgentScope(cgroup string) bool {
-	parts := strings.Split(cgroupPath(cgroup), "/")
-	for i := 0; i+1 < len(parts); i++ {
-		if parts[i] == "agents.slice" && strings.HasPrefix(parts[i+1], "agent-") && strings.HasSuffix(parts[i+1], ".scope") {
-			return true
-		}
-	}
-	return false
-}
-
 func inInteractiveScope(cgroup string) bool {
 	for part := range strings.SplitSeq(cgroupPath(cgroup), "/") {
 		if (strings.HasPrefix(part, "session-") && strings.HasSuffix(part, ".scope")) || (strings.HasPrefix(part, "app-") && (strings.HasSuffix(part, ".scope") || strings.HasSuffix(part, ".service"))) {

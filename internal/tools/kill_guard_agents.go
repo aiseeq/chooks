@@ -19,6 +19,12 @@ import (
 // unitReason раньше. run-* — юниты systemd-run без имени: служба, scope и
 // таймер, путь, сокет при --on-*, --path-property, --socket-property;
 // run-*.mount — точки монтирования под /run, не systemd-run
+//
+// Это образцы имён для запрета, а не разбор: с proc.ParseUnitName из akit они
+// не совпадают в обе стороны. Запрет ловит и имена, которые разбор не узнаёт
+// (worker-settle.service, agent-foo.scope, graft-heavy-x.scope, run-*), но не
+// ловит worker-io-<pid>.scope и worker-<дерево>.<16 hex>.scope, которые
+// разбор узнаёт
 var agentUnits = sync.OnceValue(func() []struct {
 	re     *regexp.Regexp
 	reason string
@@ -36,7 +42,8 @@ var agentUnits = sync.OnceValue(func() []struct {
 	}
 })
 
-// workerUnitRe юнит бойца (worker run)
+// workerUnitRe юнит бойца (worker run). По нему же actionUnitReason пропускает
+// set-property с пределом IO или CPU
 var workerUnitRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^worker-.+\.service$`) })
 
 // throttleProperties свойства ресурсов, которые только замедляют юнит:

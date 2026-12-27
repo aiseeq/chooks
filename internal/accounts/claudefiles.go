@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/aiseeq/chooks/internal/atomicfile"
+	"github.com/aiseeq/akit/v2/atomicfile"
 )
 
 // oauthKey — поле файла токенов со входом claude.ai. Остальные поля файла

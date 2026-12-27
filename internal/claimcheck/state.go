@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aiseeq/chooks/internal/atomicfile"
+	"github.com/aiseeq/akit/v2/atomicfile"
 )
 
 // Состояние хука в каталоге состояния chooks (~/.local/state/chooks):

@@ -335,7 +335,8 @@ func cleanupDue(dir string, now time.Time) (bool, error) {
 }
 
 // cleanupStale удаляет файлы каталога (записи сессий, тексты), не тронутые
-// дольше stateTTL
+// дольше stateTTL. Так уходят и брошенные временные файлы текстов: имя у них от
+// хеша, второй записи с ним может не быть, и atomicfile их не найдёт
 func cleanupStale(dir string, now time.Time) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {

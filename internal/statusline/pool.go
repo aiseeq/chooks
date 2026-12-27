@@ -13,8 +13,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/aiseeq/akit/v2/atomicfile"
 	"github.com/aiseeq/chooks/internal/accounts"
-	"github.com/aiseeq/chooks/internal/atomicfile"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
 

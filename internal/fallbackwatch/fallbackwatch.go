@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aiseeq/chooks/internal/atomicfile"
+	"github.com/aiseeq/akit/v2/atomicfile"
 	"github.com/aiseeq/chooks/internal/core"
 )
 

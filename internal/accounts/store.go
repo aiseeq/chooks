@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aiseeq/chooks/internal/atomicfile"
+	"github.com/aiseeq/akit/v2/atomicfile"
 )
 
 // Store — хранилище учёток. Файл с правами 600: в нём токены всех подписок

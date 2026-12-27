@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/aiseeq/akit/v2/atomicfile"
 )
 
 // textStore хранит тексты по хешу: запись сессии держит только хеши, а diff
@@ -48,19 +50,7 @@ func (s dirStore) put(text string) (string, error) {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return "", fmt.Errorf("cannot create texts dir: %w", err)
 	}
-	tmp, err := os.CreateTemp(s.dir, hash+".tmp-*")
-	if err != nil {
-		return "", fmt.Errorf("cannot store text: %w", err)
-	}
-	_, writeErr := tmp.WriteString(text)
-	closeErr := tmp.Close()
-	if err := errors.Join(writeErr, closeErr); err != nil {
-		os.Remove(tmp.Name())
-		return "", fmt.Errorf("cannot store text: %w", err)
-	}
-	// Переименование атомарно: параллельный хук видит текст целиком или никак
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
+	if err := atomicfile.Write(path, []byte(text), 0o600); err != nil {
 		return "", fmt.Errorf("cannot store text: %w", err)
 	}
 	return hash, nil

@@ -1432,6 +1432,33 @@ func TestCheckStartsCleanupWithoutWalkingDirectories(t *testing.T) {
 	}
 }
 
+// Писатель погиб до переименования: временный файл не читается как текст и уходит
+// с общей уборкой, свежий остаётся
+func TestCleanupRemovesAbandonedTextTemp(t *testing.T) {
+	f := newFixture(t)
+	now := time.Now()
+	store := newDirStore(f.checker.StateDir)
+	if _, err := store.put("другой текст"); err != nil {
+		t.Fatal(err)
+	}
+	hash := textHash("текст")
+	abandoned, fresh := filepath.Join(store.dir, "."+hash+".tmp-1"), filepath.Join(store.dir, "."+hash+".tmp-2")
+	f.writeFile(abandoned, "тек", now.Add(-stateTTL-time.Hour))
+	f.writeFile(fresh, "тек", now)
+	if got, err := store.get(hash); !errors.Is(err, errTextLost) {
+		t.Errorf("текст прочитан из временного файла: %q, %v", got, err)
+	}
+	if err := CleanupStale(f.checker.StateDir, store.dir, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(abandoned); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("брошенный временный файл остался: %v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("свежий временный файл удалён: %v", err)
+	}
+}
+
 func TestCleanupStartsOnceForTwoFreshChecks(t *testing.T) {
 	f := newFixture(t)
 	now := time.Date(2026, 11, 6, 7, 0, 0, 0, time.UTC)

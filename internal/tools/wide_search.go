@@ -313,34 +313,27 @@ func hasUnknownRecursivePath(calls []shellcmd.Call, home string) bool {
 }
 
 func parallelHasUnknownRecursivePath(c *shellcmd.Call, home string) bool {
-	if command, _ := shellcmd.Unwrap(append([]string{c.Name}, c.Args...)); command > 0 {
-		return parallelCommandPathUnknown(c.Args[command-1:], home)
+	if len(c.Args) == 0 {
+		return false
 	}
-	// Опция, которой shellcmd не знает (--will-cite, --bar): команда — любое
-	// из слов, не похожих на опцию
-	for i, arg := range c.Args {
-		if !strings.HasPrefix(arg, "-") && parallelCommandPathUnknown(c.Args[i:], home) {
-			return true
-		}
+	start := parallelCommandStart(c.Args)
+	if start >= len(c.Args) {
+		return false
 	}
-	return false
-}
-
-// parallelCommandPathUnknown: GNU parallel accepts a command as either
-// multiple words or one shell script string, for example: parallel 'du -s {}'.
-func parallelCommandPathUnknown(words []string, home string) bool {
-	text := words[0]
-	if strings.ContainsAny(text, " \t\n;&|<>$`()") {
-		text = strings.Trim(text, "'\"")
+	// GNU parallel accepts a command as either multiple words or one shell
+	// script string, for example: parallel 'du -s {}'.
+	commandText := c.Args[start]
+	if strings.ContainsAny(commandText, " \t\n;&|<>$`()") {
+		commandText = strings.Trim(commandText, "'\"")
 	} else {
-		text = literalShellWords(words)
+		commandText = literalShellWords(c.Args[start:])
 	}
-	calls, parsed := parseParallelShellCommand(text)
+	command, parsed := parseParallelShellCommand(commandText)
 	if !parsed {
 		return true
 	}
-	for i := range calls {
-		if recursivePathUnknown(&calls[i], home, true) {
+	for i := range command {
+		if recursivePathUnknown(&command[i], home, true) {
 			return true
 		}
 	}
@@ -352,6 +345,42 @@ func parallelCommandPathUnknown(words []string, home string) bool {
 func parseParallelShellCommand(script string) ([]shellcmd.Call, bool) {
 	calls, err := shellcmd.Calls(script)
 	return calls, err == nil
+}
+
+// parallelCommandStart skips parallel options before its command. Options
+// with a separate value consume the following argument; attached values (for
+// example -j4 and --jobs=4) stay in the option word.
+// shellcmd.Unwrap не подходит, пока не знает флагов parallel без значения
+// (--bar, --will-cite, --dry-run): на них он команду не находит.
+func parallelCommandStart(args []string) int {
+	valueOptions := map[string]bool{
+		"-j": true, "--jobs": true, "-n": true, "--max-args": true,
+		"-P": true, "--max-procs": true, "-L": true, "--max-lines": true,
+		"-d": true, "--delimiter": true, "-S": true, "--sshlogin": true,
+		"-a": true, "--arg-file": true, "--sshloginfile": true, "--joblog": true,
+		"--results": true, "--workdir": true, "--env": true, "--block": true,
+		"--recstart": true, "--recend": true, "--regexp": true, "--tagstring": true,
+		"--halt": true, "--timeout": true, "--delay": true, "--memfree": true,
+		"--load": true, "--nice": true, "--filter": true, "--return": true,
+		"--transferfile": true, "--cleanup": true, "--trc": true, "--basefile": true,
+		"--record-env": true, "-C": true, "--colsep": true, "-I": true, "-E": true,
+		"--retries": true, "--tmpdir": true, "--header": true, "--termseq": true,
+		"--sshdelay": true, "--group-by": true, "--compress-program": true,
+		"--limit": true, "--memsuspend": true,
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return i + 1
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			return i
+		}
+		if valueOptions[arg] {
+			i++
+		}
+	}
+	return len(args)
 }
 
 func recursivePathUnknown(c *shellcmd.Call, home string, implicitPath bool) bool {

@@ -203,6 +203,7 @@ func TestShellcmdParallelPath(t *testing.T) {
 		{"attached value, plain command", []string{"--jobs=4", "echo", "x"}, false},
 		{"unknown option, plain command", []string{"--dry-run", "echo", "{}"}, false},
 		{"unknown option, recursive command", []string{"-j", "4", "--will-cite", "du", "-s", "{}"}, true},
+		{"recursive name as an argument", []string{"--will-cite", "echo", "du", "{}"}, false},
 		{"options only", []string{"--will-cite"}, false},
 		{"no arguments", nil, false},
 	} {

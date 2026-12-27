@@ -38,6 +38,9 @@ type watched struct {
 	// LoadBaseAt — время вызова, к тексту которого возвращается база: после
 	// сжатия «текст в контексте от» — это время, а не прошлой выдачи
 	LoadBaseAt time.Time `json:"load_base_at,omitzero"`
+	// Delivered — хеш текста скилла, правку к которому хук после этого вызова
+	// уже выдал: вернёт сжатие текст вызова — повтор придёт одной строкой
+	Delivered string `json:"delivered,omitempty"`
 	// Native — Claude Code сам следит за файлом и покажет агенту ближайшую
 	// правку заметкой «changed on disk»: хук ждёт её, а не пишет второй раз
 	Native bool `json:"native,omitempty"`

@@ -171,6 +171,16 @@ func (f *fixture) check(event Event) []Notice {
 	return result.Notices
 }
 
+// compactSkill — сжатие, после которого Claude Code вернул агенту копию скилла
+func (f *fixture) compactSkill(body string, at time.Time) {
+	f.t.Helper()
+	f.appendTranscript(f.compactLines("", at)...)
+	f.appendTranscript(attachmentLine(f.t, at, map[string]any{
+		"type":   "invoked_skills",
+		"skills": []map[string]string{{"name": "demo", "path": "userSettings:demo", "content": loadHeader + f.skillDir + "\n\n" + body}},
+	}))
+}
+
 // wantDiff проверяет одну выдачу с diff, где есть и нет нужные строки
 func wantDiff(t *testing.T, got []Notice, has, hasNot []string) Notice {
 	t.Helper()
@@ -532,18 +542,84 @@ func TestCompactionRestoresOldSnapshot(t *testing.T) {
 	f.writeSkill("Правка.", base.Add(5*time.Minute))
 	wantDiff(t, f.check(Event{}), []string{"+Правка."}, nil)
 
-	f.appendTranscript(f.compactLines("", base.Add(10*time.Minute))...)
-	f.appendTranscript(attachmentLine(t, base.Add(10*time.Minute), map[string]any{
-		"type":   "invoked_skills",
-		"skills": []map[string]string{{"name": "demo", "path": "userSettings:demo", "content": loadHeader + f.skillDir + "\n\nСнимок."}},
-	}))
+	// До выдачи после сжатия файл изменился ещё раз: новую правку агент не
+	// видел, она приходит от текста вызова
+	f.compactSkill("Снимок.", base.Add(10*time.Minute))
+	f.writeSkill("Вторая правка.", base.Add(11*time.Minute))
 	got := f.check(Event{})
-	wantDiff(t, got, []string{"-Снимок.", "+Правка."}, nil)
+	wantDiff(t, got, []string{"-Снимок.", "+Вторая правка."}, nil)
 	// Сессия 7ec55eed 01.11 04:24: в выдаче «текст в контексте от» стояло время
 	// прошлой выдачи (позже правки), хотя в контексте снова текст вызова
 	if loaded := got[0].LoadedAt; loaded.Sub(base.Add(time.Minute)).Abs() > time.Second {
 		t.Fatalf("текст в контексте — снимок вызова %s, а в выдаче %s", timeIn(base.Add(time.Minute), time.Local), timeIn(loaded, time.Local))
 	}
+}
+
+// repeatLine — выдача повтора после сжатия
+const repeatLine = "Скилл demo обновлён, после сжатия к тебе вернулся прежний текст. Вызови его заново: тогда новый останется и после следующих сжатий."
+
+// Правка, которую агент уже получил, после каждого сжатия приходит одной
+// строкой: у скилла с условием согласия и у урезанной копии тоже
+func TestRepeatAfterCompactionIsOneLine(t *testing.T) {
+	long := strings.TrimSpace(strings.Repeat("длинное правило ", 170))
+	for name, c := range map[string]struct{ old, edited, copied string }{
+		"diff":              {"Снимок.", "Правка.", "Снимок."},
+		"разделы целиком":   {"# Шаги\nПосле «да».", "# Шаги\nПосле «да».\n" + long, "# Шаги\nПосле «да»."},
+		"перечень разделов": {"# Шаги\nкоротко.", "# Шаги\n" + long, "# Шаги\nкоротко."},
+		"урезанная копия":   {"# Шаги\nкоротко.", "# Шаги\nПравка.", "# Шаги\n\n" + truncatedMarker},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.checker.FullSections = nil
+			base := time.Now().Add(-time.Hour)
+			f.writeSkill(c.old, base)
+			f.load(c.old, base.Add(time.Minute))
+			f.check(Event{})
+			f.writeSkill(c.edited, base.Add(5*time.Minute))
+			if first := FormatIn(f.check(Event{}), time.Local); first == "" || strings.Contains(first, "после сжатия") {
+				t.Fatalf("первая выдача: %q", first)
+			}
+			stored := filepath.Join(newDirStore(f.checker.StateDir).dir, textHash(c.edited))
+			for _, at := range []time.Duration{10, 20} {
+				if err := os.Chtimes(stored, base.AddDate(0, 0, -20), base.AddDate(0, 0, -20)); err != nil {
+					t.Fatal(err)
+				}
+				f.compactSkill(c.copied, base.Add(at*time.Minute))
+				if got := FormatIn(f.check(Event{}), time.Local); got != repeatLine {
+					t.Errorf("повтор после сжатия: %q", got)
+				}
+				if info, err := os.Stat(stored); err != nil || time.Since(info.ModTime()) > time.Hour {
+					t.Errorf("текст, от которого пойдёт следующий diff, не освежён: %v", err)
+				}
+				if again := f.check(Event{}); len(again) != 0 {
+					t.Errorf("строка пришла второй раз без сжатия: %+v", again)
+				}
+			}
+			f.writeSkill(c.edited+"\nЕщё.", base.Add(30*time.Minute))
+			if next := FormatIn(f.check(Event{}), time.Local); next == "" || strings.Contains(next, "после сжатия") {
+				t.Errorf("новая правка после повтора: %q", next)
+			}
+			f.load(c.edited+"\nЕщё.", base.Add(40*time.Minute))
+			f.compactSkill(c.edited+"\nЕщё.", base.Add(50*time.Minute))
+			if got := f.check(Event{}); len(got) != 0 {
+				t.Errorf("скилл вызван заново, а после сжатия выдача %+v", got)
+			}
+		})
+	}
+}
+
+// Скилл вызван заново, а Claude Code отдал прежнюю копию: это не сжатие,
+// правка приходит целиком
+func TestStaleReloadIsNotRepeat(t *testing.T) {
+	f := newFixture(t)
+	base := time.Now().Add(-time.Hour)
+	f.writeSkill("Снимок.", base)
+	f.load("Снимок.", base.Add(time.Minute))
+	f.check(Event{})
+	f.writeSkill("Правка.", base.Add(5*time.Minute))
+	f.check(Event{})
+	f.load("Снимок.", base.Add(6*time.Minute))
+	wantDiff(t, f.check(Event{}), []string{"-Снимок.", "+Правка."}, nil)
 }
 
 func TestOwnEditIsNotShown(t *testing.T) {

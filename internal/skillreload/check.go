@@ -295,6 +295,9 @@ func FormatIn(notices []Notice, loc *time.Location) string {
 const noticeSeparator = "\n\n"
 
 func (n *Notice) format(loc *time.Location) string {
+	if n.Repeat {
+		return fmt.Sprintf("Скилл %s обновлён, после сжатия к тебе вернулся прежний текст. Вызови его заново: тогда новый останется и после следующих сжатий.", n.Name)
+	}
 	var subject, reload string
 	if n.Kind == kindSkill {
 		subject = fmt.Sprintf("Скилл %s обновлён (%s)", n.Name, timeIn(n.ChangedAt, loc))

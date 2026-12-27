@@ -35,6 +35,8 @@ type Notice struct {
 	// Overflow — правка не поместилась в выдачу события: перечнем разделов,
 	// база не сдвинута, правка придёт следующей выдачей
 	Overflow bool
+	// Repeat — эту правку агент уже получал, но сжатие вернуло ему текст вызова
+	Repeat bool
 }
 
 // compactWindow — список инструкций, приложенный не позже этого после
@@ -79,7 +81,7 @@ func (t tracker) apply(ev transcriptEvent) error {
 }
 
 // loadSkill запоминает снимок скилла. Сжатие подкладывает снимок прежнего
-// вызова: база возвращается к нему, и правка после вызова будет показана снова
+// вызова: база возвращается к нему, и о правке после вызова агент узнает снова
 func (t tracker) loadSkill(ev transcriptEvent) error {
 	snapshot := textHash(ev.Text)
 	w := t.state.Files[ev.Path]
@@ -114,6 +116,9 @@ func (t tracker) loadSkill(ev transcriptEvent) error {
 	w.Snapshot = snapshot
 	w.LoadBase = base
 	w.LoadBaseAt = ev.At
+	if ev.Kind == evSkillLoad {
+		w.Delivered = ""
+	}
 	// Вызов скилла Claude Code за файлом следить не заставляет; прежнее
 	// чтение файла инструментом — заставляет, оно остаётся в силе
 	w.Deferred = ""
@@ -286,6 +291,9 @@ func (t tracker) deliver(candidates []candidate, now time.Time) []Notice {
 			c.w.Base = c.base
 			c.w.Deferred = ""
 			c.w.LoadedAt = now
+			if c.w.Kind == kindSkill {
+				c.w.Delivered = c.base
+			}
 		}
 	}
 	return notices
@@ -386,6 +394,12 @@ func (t tracker) check(w *watched) (candidate, bool, error) {
 	}
 
 	notice := Notice{Kind: w.Kind, Name: w.Name, Path: w.Path, LoadedAt: w.LoadedAt, ChangedAt: view.ModTime}
+	notice.Repeat = current == w.Delivered && w.Base == w.LoadBase
+	if notice.Repeat {
+		// Запись освежает текст в хранилище: от него пойдёт следующий diff
+		base, err := t.store.put(view.Text)
+		return candidate{w: w, notice: notice, base: base}, err == nil, err
+	}
 	old, err := t.store.get(w.Base)
 	switch {
 	case errors.Is(err, errTextLost):

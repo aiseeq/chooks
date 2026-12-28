@@ -23,6 +23,7 @@ import (
 	"github.com/aiseeq/chooks/internal/hookctx"
 	"github.com/aiseeq/chooks/internal/hookproxy"
 	"github.com/aiseeq/chooks/internal/questioncheck"
+	"github.com/aiseeq/chooks/internal/tools"
 	"github.com/aiseeq/chooks/internal/understandcheck"
 )
 
@@ -910,4 +911,72 @@ func TestOutboundSplit(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.pids, "codex-args")); !os.IsNotExist(err) {
 		t.Fatalf("judge called: %v", err)
 	}
+}
+
+// Ответ на возврат приходит без черновика, но судья следующего черновика его
+// видит
+func TestClaimStopReplyReachesNextDraft(t *testing.T) {
+	e := newClaimEnv(t)
+	transcript := filepath.Join(e.root, "t.jsonl")
+	line := `{"type":"user","message":{"role":"user","content":"сделай"},"timestamp":"2026-11-23T00:00:00Z","origin":{"kind":"human"}}` + "\n" +
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + stopDraft + `"}]},"timestamp":"2026-11-23T00:00:05Z"}` + "\n"
+	if err := os.WriteFile(transcript, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, logger := silentConfig(t)
+	judge := &recordingAsker{answer: claimAnswerFlag}
+	stop := func(answer string, active bool) {
+		var stdout bytes.Buffer
+		deps := claimDeps{judge: judge, notify: func(string, string) error { return nil }}
+		ctx := context.WithValue(hookctx.WithRequest(context.Background(), e.request(&stdout)), claimDepsKey{}, deps)
+		data, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "hook_event_name": "Stop",
+			"stop_hook_active": active, "last_assistant_message": answer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runClaimStop(ctx, data, config, logger, &stdout)
+	}
+	stop(stopDraft, false)
+	stop("Подтверждено: go test в 08:59.", true)
+	stop(stopDraft, false)
+	if len(judge.inputs) != 2 || strings.Contains(judge.inputs[0], `"confirmed"`) || !strings.Contains(judge.inputs[1], "Подтверждено: go test в 08:59.") {
+		t.Fatalf("judge inputs: %q", judge.inputs)
+	}
+}
+
+// Вторая заливка документа доходит до судьи только новыми строками
+func TestOutboundDocumentUploadJudgesNewLines(t *testing.T) {
+	e := newClaimEnv(t)
+	doc := filepath.Join(e.root, "doc.md")
+	transcript := filepath.Join(e.root, "t.jsonl")
+	if err := os.WriteFile(transcript, []byte(`{"type":"user","message":{"role":"user","content":"залей"},"timestamp":"2026-11-23T00:00:00Z","origin":{"kind":"human"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, logger := silentConfig(t)
+	judge := &recordingAsker{answer: `{"final":"","sourced":true,"marked":false,"evidence":""}`}
+	for _, text := range []string{"Олег согласовал срок.\n", "Олег согласовал срок.\nМаша ждёт ответа.\n"} {
+		if err := os.WriteFile(doc, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout bytes.Buffer
+		deps := claimDeps{judge: judge, notify: func(string, string) error { return nil }}
+		ctx := context.WithValue(hookctx.WithRequest(context.Background(), e.request(&stdout)), claimDepsKey{}, deps)
+		sends := tools.OutboundTexts("gdoc-import -u 1abc "+doc, e.root, e.root)
+		runClaimOutbound(ctx, &core.ToolInput{SessionID: "s1", TranscriptPath: transcript, ToolUseID: "u1", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"gdoc-import"}`)}, sends, config, logger)
+	}
+	if len(judge.inputs) != 2 || !strings.Contains(judge.inputs[0], "Олег согласовал") || strings.Contains(judge.inputs[1], "Олег согласовал") || !strings.Contains(judge.inputs[1], "Маша ждёт ответа") {
+		t.Fatalf("judge inputs: %q", judge.inputs)
+	}
+}
+
+// recordingAsker запоминает входы судьи
+type recordingAsker struct {
+	answer string
+	inputs []string
+}
+
+func (a *recordingAsker) Model() string { return "stub" }
+func (a *recordingAsker) Ask(_ context.Context, _, input string) (string, questioncheck.Usage, error) {
+	a.inputs = append(a.inputs, input)
+	return a.answer, questioncheck.Usage{}, nil
 }

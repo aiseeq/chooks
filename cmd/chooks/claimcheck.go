@@ -206,7 +206,7 @@ func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger 
 		return
 	}
 	draft := claimcheck.FindDraft(input.LastAssistantMessage).Text
-	if draft == "" {
+	if draft == "" && !input.StopHookActive {
 		logger.Info("claim check stop", "session", input.SessionID, "outcome", outcomeNoDraft)
 		return
 	}
@@ -217,6 +217,16 @@ func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger 
 	hook, err := newClaimHook(ctx, outboundConfig(config), logger, budget)
 	if err != nil {
 		logger.Warn("claim check unavailable, stop let through", "error", err)
+		return
+	}
+	if input.StopHookActive {
+		if err := hook.StoreReply(input.SessionID, input.LastAssistantMessage); err != nil {
+			logger.Warn("claim check reply not stored", "error", err)
+		}
+	}
+	if draft == "" {
+		// Ответ на возврат часто без самого текста: «подтверждено: …»
+		logger.Info("claim check stop", "session", input.SessionID, "outcome", outcomeNoDraft)
 		return
 	}
 	outcome := hook.Stop(ctx, claimcheck.StopEvent{
@@ -282,6 +292,10 @@ func runClaimOutbound(ctx context.Context, input *core.ToolInput, sends []tools.
 		logger.Warn("claim check outbound body unreadable, judged without it", "session", input.SessionID, "files", unreadable)
 	}
 	text := strings.TrimSpace(strings.Join(texts, "\n\n"))
+	document := ""
+	if len(sends) == 1 && len(unreadable) == 0 {
+		document = sends[0].Document
+	}
 	if text == "" {
 		return claimcheck.Outcome{Result: claimcheck.OutcomeSkip}
 	}
@@ -303,6 +317,7 @@ func runClaimOutbound(ctx context.Context, input *core.ToolInput, sends []tools.
 		ToolInput:      input.ToolInput,
 		Channel:        strings.Join(channels, ", "),
 		Text:           text,
+		Document:       document,
 	})
 	logger.Info("claim check outbound", "session", input.SessionID, "channel", strings.Join(channels, ","), "outcome", outcome.Result)
 	return outcome

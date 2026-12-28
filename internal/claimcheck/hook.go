@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,6 +47,9 @@ const (
 	OutcomeQueueTimeout   = "queue_timeout"
 	OutcomeSecondAnswer   = "second_answer"
 	OutcomeRecovered      = "recovered"
+	// OutcomeSettled — в перезаливаемом документе нет ни одной новой строки:
+	// судья не зовётся
+	OutcomeSettled = "settled"
 )
 
 // Причины сбоя (поле reason у error). Сбоем судьи для счётчика подряд
@@ -140,7 +144,9 @@ type Entry struct {
 	// Key — ключ текста письма: повтор того же текста проходит
 	Key string `json:"key,omitempty"`
 	// Channel — канал действия наружу (outbound): jira, bitbucket, google…
-	Channel string               `json:"channel,omitempty"`
+	Channel string `json:"channel,omitempty"`
+	// Settled — сколько фраз документа не показано судье: они пропущены раньше
+	Settled int                  `json:"settled,omitempty"`
 	Account string               `json:"account,omitempty"`
 	Model   string               `json:"model,omitempty"`
 	Usage   *questioncheck.Usage `json:"usage,omitempty"`
@@ -203,6 +209,9 @@ type OutboundEvent struct {
 	ToolInput json.RawMessage
 	Channel   string
 	Text      string
+	// Document — id документа, который Text заменяет целиком; его фразы,
+	// пропущенные в прошлых версиях, судье не идут. Пусто — памяти нет
+	Document string
 }
 
 // JournalPath — журнал хука в каталоге состояния
@@ -253,6 +262,9 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	}
 	entry.Outcome = OutcomeBlock
 	h.finish(entry, started)
+	if err := h.expectReply(event.SessionID, *entry.Final); err != nil {
+		h.warn("claim check return not stored", "error", err)
+	}
 	return Outcome{Block: true, Reason: reason, Result: OutcomeBlock}
 }
 
@@ -265,6 +277,10 @@ func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, sta
 		return "", err
 	}
 	input.Channel = draftChannel
+	if input.Confirmed, err = h.confirmedReplies(event.SessionID); err != nil {
+		// Без прошлых ответов судья строже, но проверка идёт
+		h.warn("claim check replies not read", "error", err)
+	}
 	if _, err := h.verdict(ctx, entry, input, started); err != nil {
 		return "", err
 	}
@@ -401,7 +417,14 @@ func (h Hook) Outbound(ctx context.Context, event OutboundEvent) Outcome {
 		return h.fail(entry, started, FailState, err)
 	}
 	statePath = strings.TrimSuffix(statePath, ".json") + ".outbound.json"
-	input, err := h.waitLine(ctx, event.TranscriptPath, Options{Answer: event.Text}, &event, false, func(r *row) bool {
+	doc := h.openDocument(event)
+	entry.Settled = doc.hidden()
+	if doc.open == "" {
+		entry.Outcome = OutcomeSettled
+		h.finish(entry, started)
+		return Outcome{Result: OutcomeSettled}
+	}
+	input, err := h.waitLine(ctx, event.TranscriptPath, Options{Answer: doc.open}, &event, false, func(r *row) bool {
 		for i := range r.Blocks {
 			if b := &r.Blocks[i]; b.Type == "tool_use" && b.ID == event.ToolUseID {
 				return true
@@ -413,9 +436,16 @@ func (h Hook) Outbound(ctx context.Context, event OutboundEvent) Outcome {
 		return h.fail(entry, started, FailInput, err)
 	}
 	input.Channel = event.Channel
-	return h.judgeText(ctx, entry, statePath, event.SessionID, event.TranscriptPath, input, started, func(e Entry, _ Verdict) string {
-		return OutboundReason(e, event.Channel, event.Text)
+	outcome := h.judgeText(ctx, entry, statePath, event.SessionID, event.TranscriptPath, input, started, func(e Entry, _ Verdict) string {
+		entry = e
+		// Источник ищется в том, что видел судья: ссылка у пропущенной
+		// строки новую с теми же словами не подтверждает
+		return OutboundReason(e, event.Channel, doc.open)
 	})
+	if err := h.settleDocument(doc, entry, outcome.Result); err != nil {
+		h.warn("claim check document state not written", "document", event.Document, "error", err)
+	}
+	return outcome
 }
 
 // OutboundReason — текст отказа действию наружу по ответу судьи; пусто —
@@ -483,13 +513,7 @@ func sourceBeside(text, final string) bool {
 	// первой буквой самого утверждения
 	start, end := 0, len(text)
 	after := at + len(strings.TrimRight(final, ".!? \n"))
-	for pos := 0; pos < len(text); {
-		m := sentenceEnd().FindStringSubmatchIndex(text[pos:])
-		if m == nil {
-			break
-		}
-		stop := pos + max(m[2], m[4], m[6], m[8])
-		pos = stop + 1
+	for stop := range sentenceStops(text) {
 		switch {
 		case stop < at:
 			start = stop + 1
@@ -505,6 +529,23 @@ func sourceBeside(text, final string) bool {
 		return true
 	}
 	return slices.ContainsFunc(sourceLink().FindAllString(sentence, -1), func(link string) bool { return !bareIssue().MatchString(link) })
+}
+
+// sentenceStops — смещения знаков, которыми кончаются предложения text
+func sentenceStops(text string) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		for pos := 0; pos < len(text); {
+			m := sentenceEnd().FindStringSubmatchIndex(text[pos:])
+			if m == nil {
+				return
+			}
+			stop := pos + max(m[2], m[4], m[6], m[8])
+			pos = stop + 1
+			if !yield(stop) {
+				return
+			}
+		}
+	}
 }
 
 // judgeText судит текст письма или действия наружу: повтор того же текста

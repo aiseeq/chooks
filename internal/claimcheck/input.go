@@ -44,6 +44,8 @@ type Input struct {
 	Location *time.Location `json:"-"`
 	// Channel — канал действия наружу (событие outbound): куда уйдёт answer
 	Channel string `json:"channel,omitempty"`
+	// Confirmed — ответы агента на прошлые возвраты Stop в этой сессии
+	Confirmed []Reply `json:"confirmed,omitempty"`
 }
 type Prompt struct {
 	Type string `json:"type"`
@@ -656,7 +658,9 @@ func buildInputFromRows(ctx context.Context, rows []row, line int, options Optio
 		limit = min(limit, longAnswerContextLimit)
 	}
 	if kind == EventOutbound {
-		limit = outboundContextLimit
+		// Вызов этого же хода — такая же проверка: короткий текст людям не
+		// должен вытеснять его из входа
+		limit, turnLimit = outboundContextLimit, turnToolsCharLimit
 	}
 	if err := appendTurn(ctx, input, rows, results, start, notificationStart, line, answer, words, matcher, options.Unbounded, turnLimit, notifications); err != nil {
 		return nil, err
@@ -1286,9 +1290,60 @@ func selectMatchingTools(ctx context.Context, out *Input, candidates []Tool, wor
 	if err != nil {
 		return err
 	}
+	if out.Event == EventOutbound {
+		if err := secondMatchingPass(ctx, out, candidates, fullWords, minimumSizes, chosen, words, limit); err != nil {
+			return err
+		}
+	}
 	for i := range candidates {
 		if tool, ok := chosen[i]; ok {
 			out.Context.MatchingTools = append(out.Context.MatchingTools, tool)
+		}
+	}
+	return nil
+}
+
+// secondMatchingPass добавляет к chosen по второму вызову на слова текста
+// людям. Первый проход берёт на слово один вызов и часто находит то, что агент
+// написал сам (файл с этим же текстом), а переписка, где это видно, остаётся
+// вне входа, хотя места в нём больше половины
+func secondMatchingPass(ctx context.Context, out *Input, candidates []Tool, fullWords [][]string, minimumSizes []int, chosen map[int]Tool, words []string, limit int) error {
+	selected := make([]bool, len(candidates))
+	remaining := make(map[string]bool)
+	first := *out
+	first.Context.MatchingTools = slices.Clone(out.Context.MatchingTools)
+	for i := range candidates {
+		tool, taken := chosen[i]
+		if taken {
+			selected[i] = true
+			first.Context.MatchingTools = append(first.Context.MatchingTools, tool)
+			continue
+		}
+		for _, word := range fullWords[i] {
+			remaining[word] = true
+		}
+	}
+	second, err := greedyMatchingTools(ctx, &first, candidates, fullWords, minimumSizes, selected, remaining, words, limit)
+	if err != nil {
+		return err
+	}
+	// Второй проход не вытесняет первый: берётся только то, что входит в остаток
+	// предела, сначала поздние вызовы
+	size, err := contextJSONSize(first.Context)
+	if err != nil {
+		return err
+	}
+	for i := len(candidates) - 1; i >= 0; i-- {
+		tool, ok := second[i]
+		if !ok {
+			continue
+		}
+		added, err := toolsJSONSize([]Tool{tool})
+		if err != nil {
+			return err
+		}
+		if size+added <= limit {
+			chosen[i], size = tool, size+added
 		}
 	}
 	return nil
@@ -2799,7 +2854,14 @@ func excerptWithWordsIndexed(s string, words []string, limit int, cachedLines []
 	}
 	lineWords := prepareExcerptLines(lines, indexed, words, limit, matcher, positions)
 	lineLengths := excerptLineLengths(lines, cachedLines, cachedLengths)
-	selected := selectExcerptEvidence(lines, lineWords, lineLengths, limit)
+	owner, evidenceLimit := ownerLine(lines, lineWords), limit
+	if owner >= 0 {
+		evidenceLimit -= lineLengths[owner] + excerptMarkerLength(len(lines)) + 2
+	}
+	selected := selectExcerptEvidence(lines, lineWords, lineLengths, max(evidenceLimit, 0))
+	if owner >= 0 {
+		selected[owner] = true
+	}
 	state := excerptRenderer{lines: lines, lengths: lineLengths, selected: selected}
 	// Boundary context is lower priority than matching evidence.
 	for _, i := range []int{0, len(lines) - 1} {
@@ -2919,6 +2981,20 @@ func excerptLineLengths(lines, cachedLines []string, cachedLengths []int) []int 
 		}
 	}
 	return lengths
+}
+
+var ownerRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(?:Заказчик|Автор|Reporter): \S`) })
+
+// ownerLine — строка шапки тикета с именем, которое есть в ответе; -1 — её
+// нет. Кроме неё, кто поставил задачу, в выводе не видно нигде, а по весу слов
+// короткая строка с одним именем проигрывает описанию и выпадает из выдержки
+func ownerLine(lines []string, lineWords [][]string) int {
+	for i, line := range lines {
+		if len(lineWords[i]) > 0 && ownerRE().MatchString(line) {
+			return i
+		}
+	}
+	return -1
 }
 
 func selectExcerptEvidence(lines []string, lineWords [][]string, lengths []int, limit int) []bool {

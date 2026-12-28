@@ -164,3 +164,23 @@ func TestOutboundPage(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// Document — только у перезаливки целого документа, когда другого текста в
+// этот канал команда не шлёт
+func TestOutboundDocument(t *testing.T) {
+	dir := t.TempDir()
+	md := writeFile(t, dir, "notes.md", "Релиз выкачен")
+	for command, want := range map[string]string{
+		"gdoc-import -u 1abc " + md:                                    "1abc",
+		"/opt/x/gdoc-import -u 1abc " + md + `; echo "exit $?"`:        "1abc",
+		"gdoc-import " + md + " Заголовок root":                        "",
+		`gdoc-import -u "$ID" ` + md:                                   "",
+		"gdoc-import -u 1abc " + md + " && gdoc-import -u 2abc " + md:  "",
+		"$CLI call modify_doc_text document_id=1abc text='Всё готово'": "",
+	} {
+		got := OutboundTexts(command, dir, "/home/u")
+		if len(got) != 1 || got[0].Document != want {
+			t.Errorf("%s: %+v, want document %q", command, got, want)
+		}
+	}
+}

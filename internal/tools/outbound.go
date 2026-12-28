@@ -25,6 +25,9 @@ type Outbound struct {
 	Channel    string
 	Text       string
 	Unreadable []string
+	// Document — id документа, который команда перезаливает целиком (gdoc-import
+	// -u ID); пусто — не перезаливка или в Text есть и другой текст
+	Document string
 	// Rebuilt — файлы, которые программа меняет в этой же команде: какой текст
 	// уйдёт, до запуска не узнать, и команду надо разделить
 	Rebuilt []Rebuilt
@@ -100,7 +103,7 @@ func outboundTexts(command, cwd, home string, depth int) []Outbound {
 	plan := planSends(command, cwd, home, calls, outboundChannelMatch, true)
 	plan.addJiraNew()
 	var out []Outbound
-	add := func(channel, text string, unreadable []string) {
+	add := func(channel, text, document string, unreadable []string) {
 		rebuilt := plan.rebuilt
 		plan.rebuilt = nil
 		for i := range out {
@@ -108,33 +111,34 @@ func outboundTexts(command, cwd, home string, depth int) []Outbound {
 				out[i].Text = joinOutbound(out[i].Text, text)
 				out[i].Unreadable = append(out[i].Unreadable, unreadable...)
 				out[i].Rebuilt = append(out[i].Rebuilt, rebuilt...)
+				out[i].Document = ""
 				return
 			}
 		}
-		out = append(out, Outbound{Channel: channel, Text: text, Unreadable: unreadable, Rebuilt: rebuilt})
+		out = append(out, Outbound{Channel: channel, Text: text, Unreadable: unreadable, Document: document, Rebuilt: rebuilt})
 	}
 	for i := range plan.sends {
 		send := &plan.sends[i]
 		text, unreadable := plan.sendText(send)
-		add(outboundChannel(send.req.endpoint), text, unreadable)
+		add(outboundChannel(send.req.endpoint), text, "", unreadable)
 	}
 	for i := range plan.calls {
 		if channel, files, args := callOutbound(&plan.calls[i]); channel != "" {
 			text, unreadable := plan.callText(i, channel, files, args)
-			add(channel, text, unreadable)
+			add(channel, text, importedDocument(&plan.calls[i]), unreadable)
 		}
 	}
 	for i := range plan.calls {
 		if id, ok := plan.transferID(i); ok {
 			text, unreadable := plan.transferText(i, id)
-			add(outboundIssue, text, unreadable)
+			add(outboundIssue, text, "", unreadable)
 		}
 	}
 	if depth > 0 {
 		for i := range plan.calls {
 			for _, o := range plan.scriptOutbound(i, depth-1) {
 				plan.rebuilt = o.Rebuilt
-				add(o.Channel, o.Text, o.Unreadable)
+				add(o.Channel, o.Text, o.Document, o.Unreadable)
 			}
 		}
 	}
@@ -701,6 +705,19 @@ func callOutbound(c *shellcmd.Call) (channel string, files []int, args []string)
 		return mailOutbound(c.Args)
 	}
 	return "", nil, nil
+}
+
+// importedDocument — id документа, который перезаливает gdoc-import -u ID;
+// пусто — новый документ, другой вызов или id в переменной
+func importedDocument(c *shellcmd.Call) string {
+	if filepath.Base(c.Name) != "gdoc-import" {
+		return ""
+	}
+	i := slices.Index(c.Args, "-u") + 1
+	if i == 0 || i >= len(c.Args) || unexpanded(c.Args[i]) {
+		return ""
+	}
+	return c.Args[i]
 }
 
 // workspaceOutbound — workspace-cli … call <операция записи> key=value:

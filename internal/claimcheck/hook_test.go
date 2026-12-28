@@ -226,12 +226,12 @@ func TestStopHookActiveJudgedNotReturned(t *testing.T) {
 
 // Ответ без текста для людей не судится, даже весь целиком
 func TestStopWithoutDraftSkips(t *testing.T) {
-	for _, active := range []bool{false, true} {
+	for active, want := range map[bool]string{false: OutcomePass, true: OutcomeSecondAnswer} {
 		judge := &stubJudge{answer: flagFinal}
 		h := stopHook(t, judge)
 		event := stopEvent(t)
 		event.Draft, event.StopHookActive = "", active
-		if got := h.Stop(context.Background(), event); got.Block || got.Result != OutcomeSkip || judge.calls.Load() != 0 {
+		if got := h.Stop(context.Background(), event); got.Block || got.Result != want || judge.calls.Load() != 0 {
 			t.Fatalf("active %v: outcome %+v, judge calls %d", active, got, judge.calls.Load())
 		}
 		if entries := journal(t, h); len(entries) != 0 {

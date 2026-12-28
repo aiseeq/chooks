@@ -186,12 +186,9 @@ func sessionNameOf(ctx context.Context, logger core.Logger) string {
 	return name
 }
 
-// outcomeNoDraft — в ответе нет текста для людей, проверять нечего
-const outcomeNoDraft = "no_draft"
-
 // runClaimStop — Stop-хук claim-stop: текст для людей под пометкой черновика или проверенного с
-// утверждением без проверки не заканчивает ход, агент получает флаг. Ответ без
-// такого текста не проверяется совсем. Сбой судьи ход не держит
+// утверждением без проверки не заканчивает ход, агент получает флаг. Метки
+// времени сверяются в каждом ответе, без судьи. Сбой судьи ход не держит
 func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger core.Logger, out io.Writer) {
 	if !claimEnabled(config) {
 		return
@@ -203,11 +200,6 @@ func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger 
 	}
 	input := parseSessionInputForRequest(logger, hookClaimStop, data, &request)
 	if input.AgentID != "" {
-		return
-	}
-	draft := claimcheck.FindDraft(input.LastAssistantMessage).Text
-	if draft == "" && !input.StopHookActive {
-		logger.Info("claim check stop", "session", input.SessionID, "outcome", outcomeNoDraft)
 		return
 	}
 	budget := claimStopBudget
@@ -224,18 +216,13 @@ func runClaimStop(ctx context.Context, data []byte, config *core.Config, logger 
 			logger.Warn("claim check reply not stored", "error", err)
 		}
 	}
-	if draft == "" {
-		// Ответ на возврат часто без самого текста: «подтверждено: …»
-		logger.Info("claim check stop", "session", input.SessionID, "outcome", outcomeNoDraft)
-		return
-	}
 	outcome := hook.Stop(ctx, claimcheck.StopEvent{
 		SessionID:      input.SessionID,
 		Name:           sessionNameOf(ctx, logger),
 		TranscriptPath: input.TranscriptPath,
 		StopHookActive: input.StopHookActive,
 		LastMessage:    input.LastAssistantMessage,
-		Draft:          draft,
+		Draft:          claimcheck.FindDraft(input.LastAssistantMessage).Text,
 	})
 	logger.Info("claim check stop", "session", input.SessionID, "outcome", outcome.Result)
 	if !outcome.Block {

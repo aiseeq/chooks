@@ -204,3 +204,24 @@ func TestStopSourceBesideFrame(t *testing.T) {
 	}
 	s.frame(MarkPassed)
 }
+
+// Время встречи в проверенном тексте верно: возврат просит ту же пометку, и
+// ответ с ней второй раз из-за времени не возвращается
+func TestStopLateInReadyTextAsksForGreenMark(t *testing.T) {
+	const green = "ПРОВЕРЕНО БЕЗ ПРАВОК: Маша"
+	for mark, want := range map[string]bool{readyTo: true, pendingTo: false} {
+		s := newTalk(t, firstOf())
+		s.hook.LateMarks = lateAt("на 13:42")
+		if got := s.stop(mark, "Маша", "Встреча сегодня на 13:42", false); !got.Block || strings.Contains(got.Reason, green) != want {
+			t.Errorf("%s: %+v", mark, got)
+		}
+		for answer, block := range map[string]bool{
+			"Это время встречи, на 13:42.\n\n**" + green + "**\nПроверил: `" + reviewID + "`": false,
+			"Это время встречи, на 13:42.\nТесты прошли.\n**" + green + "**":                  true,
+		} {
+			if got := s.hook.Stop(context.Background(), StopEvent{SessionID: "s1", LastMessage: answer, StopHookActive: true}); got.Block != block {
+				t.Errorf("%q: %+v", answer, got)
+			}
+		}
+	}
+}

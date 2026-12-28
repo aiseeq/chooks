@@ -39,12 +39,15 @@ func (m Mark) Checked() bool { return m.Class == ClassStatus || m.Class == Class
 
 const notLetter = `(?:^|[^\p{L}\p{N}_])`
 
+// zonePattern — пояс рядом со временем; после кириллицы \b в RE2 не срабатывает
+const zonePattern = `(?:CET|CEST|UTC|GMT|MSK)\b|мск|по\s+Кипру|\+\d{2}:?\d{2}\b`
+
 // markRE: «на 09:05», «на 09:05 CET», «На 08.12 13:00», «проверил в 12:59».
 // Час — две цифры, как у date: «на 3:37» — игровое время партии sc2go.
 // Группы: 1 — предлог, 2–3 — день и месяц, 4–6 — часы, минуты, секунды, 7 — пояс
-// (имя или «+02:00»; «-13:00» — конец интервала «на 12:05-13:00», не пояс)
+// (имя, «по Кипру» или «+02:00»; «-13:00» — конец интервала «на 12:05-13:00», не пояс)
 var markRE = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?i)` + notLetter + `((?:(?:на|в)\s+)|\s*)(?:(\d{1,2})\.(\d{2})(?:\.\d{2,4})?\s+(?:в\s+)?)?(\d{2}):(\d{2})(?::(\d{2}))?(?:\s*((?:CET|CEST|UTC|GMT|MSK)\b|\+\d{2}:?\d{2}\b))?`)
+	return regexp.MustCompile(`(?i)` + notLetter + `((?:(?:на|в)\s+)|\s*)(?:(\d{1,2})\.(\d{2})(?:\.\d{2,4})?\s+(?:в\s+)?)?(\d{2}):(\d{2})(?::(\d{2}))?(?:\s*(` + zonePattern + `))?`)
 })
 
 var bareMarkContextRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)по\s+date\s+сейчас\s*$`) })
@@ -70,7 +73,7 @@ var labelRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`
 
 // zoneOffsets — пояса, которые пишут в метках и выводит date
 var zoneOffsets = sync.OnceValue(func() map[string]int {
-	return map[string]int{"CET": 1, "CEST": 2, "UTC": 0, "GMT": 0, "Z": 0, "MSK": 3, "EET": 2, "EEST": 3}
+	return map[string]int{"CET": 1, "CEST": 2, "UTC": 0, "GMT": 0, "Z": 0, "MSK": 3, "МСК": 3, "EET": 2, "EEST": 3}
 })
 
 // Marks — метки итогового сообщения, записанного в written; loc — местный
@@ -82,6 +85,9 @@ func Marks(text string, written time.Time, loc *time.Location) ([]Mark, error) {
 			continue
 		}
 		for _, m := range markRE().FindAllStringSubmatchIndex(line.Raw, -1) {
+			if parentheticalConversion(line.Raw, m[2]) {
+				continue
+			}
 			mark, ok, err := lineMark(line.Raw, m, written, loc)
 			if err != nil {
 				return out, fmt.Errorf("message line %d: %w", number-1, err)
@@ -98,6 +104,20 @@ func Marks(text string, written time.Time, loc *time.Location) ([]Mark, error) {
 		}
 	}
 	return out, nil
+}
+
+var priorClockRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:\d{1,2}\.\d{2}\s+)?\d{2}:\d{2}(?::\d{2})?(?:\s*(?:` + zonePattern + `))?\s*$`)
+})
+
+// parentheticalConversion — время в скобках сразу после другого времени: тот же
+// момент в другом поясе, «12:00 мск (11:00 по Кипру)», отдельная метка не нужна
+func parentheticalConversion(line string, start int) bool {
+	open := strings.LastIndex(line[:start], "(")
+	if open < 0 || strings.Contains(line[open:start], ")") {
+		return false
+	}
+	return priorClockRE().MatchString(line[:open])
 }
 
 // lineMark — метка по совпадению markRE; ok=false — не метка («в» без
@@ -126,7 +146,15 @@ func lineMark(line string, m []int, written time.Time, loc *time.Location) (Mark
 	if hour > 23 || minute > 59 || second > 59 {
 		return Mark{}, false, nil
 	}
-	zone := zoneLocation(strings.ToUpper(group(7)), loc)
+	zoneName := strings.ToUpper(group(7))
+	zone := zoneLocation(zoneName, loc)
+	if strings.HasSuffix(zoneName, "КИПРУ") {
+		nicosia, err := time.LoadLocation("Asia/Nicosia")
+		if err != nil {
+			return Mark{}, false, err
+		}
+		zone = nicosia
+	}
 	var at time.Time
 	if group(2) != "" {
 		day, month, _, err := clockOf(group(2), group(3), "")

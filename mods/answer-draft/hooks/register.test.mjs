@@ -693,3 +693,15 @@ test('возвращённый «текст проверен» не теряет
   assert.match(await s.draw('a', draft), GREEN)
   assert.match(await s.draw('b', ready), GREEN)
 })
+
+// Ответ вернули только из-за времени рядом с текстом: ход идёт дальше, а сам текст проверен
+test('возврат из-за времени рядом с текстом рамку не желтит', async () => {
+  for (const [late, want] of [[true, 'green'], [undefined, 'yellow']]) {
+    const s = session({ verdict: { kind: 'nofact', late } })
+    await s.step(FULL, { turnId: 't' })
+    await s.draw('a', FULL)
+    await s.step('Это срок, а не время проверки.', { turnId: 't' })
+    await s.draw('a', FULL)
+    assert.equal(s.color(), want, `late ${late}`)
+  }
+})

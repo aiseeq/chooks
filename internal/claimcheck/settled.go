@@ -12,8 +12,8 @@ import (
 	"github.com/aiseeq/chooks/internal/questioncheck"
 )
 
-// Память проверки: фразы документа, уже пропущенные в прошлых его версиях
-// (settled/), и ответы агента на возвраты Stop (replies/). Без неё документ,
+// Память проверки: фразы документа и текста людям, уже пропущенные в прошлых
+// его версиях (settled/), и ответы агента на возвраты Stop (replies/). Без неё документ,
 // который перезаливают целиком, получал отказ на одну и ту же верную строку
 // при каждой правке соседней
 
@@ -90,22 +90,66 @@ func (d document) hidden() int {
 // openDocument отделяет от текста то, что пропущено раньше. Состояние не
 // прочиталось — судится весь текст
 func (h Hook) openDocument(event OutboundEvent) document {
-	doc := document{text: event.Text, open: event.Text, shown: []shownPart{{from: span{0, len(event.Text)}}}}
-	if event.Document == "" {
-		return doc
+	doc := h.newDocument(event.Text, event.Document)
+	h.hideSettled(&doc)
+	return doc
+}
+
+// newDocument — текст целиком; id — чья у него память, пусто — ничья
+func (h Hook) newDocument(text, id string) document {
+	doc := document{text: text, open: text, shown: []shownPart{{from: span{0, len(text)}}}}
+	if id != "" {
+		doc.path = filepath.Join(h.stateDir(), "settled", textKey(id)+".json")
+		doc.phrases = splitPhrases(text)
 	}
-	doc.path = filepath.Join(h.stateDir(), "settled", textKey(event.Document)+".json")
-	doc.phrases = splitPhrases(event.Text)
+	return doc
+}
+
+func (h Hook) hideSettled(doc *document) {
+	if doc.path == "" {
+		return
+	}
 	var state documentState
 	if err := readJSON(doc.path, &state); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			h.warn("claim check document state unreadable, whole text judged", "document", event.Document, "error", err)
+			h.warn("claim check document state unreadable, whole text judged", "path", doc.path, "error", err)
 		}
-		return doc
+		return
 	}
 	doc.apply(state.Phrases)
 	doc.hide()
+}
+
+// openDraft — то же для текста людям в ответе (Stop). Память — у пары «сессия и
+// адресат»: пропущенный черновик под «ТЕКСТ ПРОВЕРЕН» заново не судится. Новый
+// черновик тому же адресату — новый текст, и судится он весь
+func (h Hook) openDraft(session, text string, found Draft) document {
+	mark, ok := found.single()
+	if !ok {
+		return h.newDocument(text, "")
+	}
+	doc := h.newDocument(text, "stop\n"+session+"\n"+strings.ToLower(strings.Join(strings.Fields(mark.To), " ")))
+	if mark.Kind == markKinds[verifiedMark] {
+		h.hideSettled(&doc)
+	}
 	return doc
+}
+
+// settleDraft запоминает фразы текста, в котором судья не нашёл непроверенного.
+// Непрошедший черновик стирает память прежнего: к новому тексту она не относится
+func (h Hook) settleDraft(doc document, found Draft, judged Entry) error {
+	passed := judged.Final != nil && !judged.openFinal()
+	if doc.path == "" || !passed && !found.Pending {
+		return nil
+	}
+	var state documentState
+	if passed {
+		for i := range doc.phrases {
+			doc.phrases[i].settled = true
+		}
+		state.Phrases = doc.marks()
+	}
+	return withFileLock(doc.path+".lock", func() error { return writeJSON(doc.path, state) })
 }
 
 // sameKey — номера фраз с одним ключом, по порядку в тексте

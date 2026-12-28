@@ -649,7 +649,7 @@ test('рамка — одна строка под текстом при любо
 })
 
 test('возвращённый «текст проверен» зеленеет на месте по итогу своему адресату', async () => {
-  const text = READY + '<Егор> текст' + CHECKED
+  const text = READY + '<Анна> текст' + CHECKED
   const returned = async () => {
     const s = session({ verdict: { kind: 'returned', note: 'факт' } })
     await s.step(text, { turnId: 't' })
@@ -660,12 +660,12 @@ test('возвращённый «текст проверен» зеленеет 
   for (const turnId of ['t', 'u']) {
     const s = await returned()
     if (turnId === 'u') await s.complete()
-    await s.step('Сверил с записью. ' + CLEAN + '<Егор>' + CHECKED, { turnId })
+    await s.step('Сверил с записью. ' + CLEAN + '<Анна>' + CHECKED, { turnId })
     assert.match(await s.draw('a', text), GREEN)
     assert.equal(s.color(), 'green')
     assert.equal(s.state.get('waiting').length, 0)
   }
-  for (const other of [CLEAN + '<Егор>', CLEAN + '<Роберт>' + CHECKED, 'Подтверждено.' + CHECKED]) {
+  for (const other of [CLEAN + '<Анна>', CLEAN + '<Иван>' + CHECKED, 'Подтверждено.' + CHECKED]) {
     const s = await returned()
     await s.step(other, { turnId: 't' })
     assert.match(await s.draw('a', text), /НЕ ОТПРАВЛЯЙ/, other)
@@ -675,21 +675,21 @@ test('возвращённый «текст проверен» зеленеет 
   await s.step(text, { turnId: 't' })
   await s.draw('a', text)
   await s.complete()
-  await s.step(CLEAN + '<Егор>' + CHECKED, { turnId: 'u' })
+  await s.step(CLEAN + '<Анна>' + CHECKED, { turnId: 'u' })
   assert.match(await s.draw('a', text), /НЕ ОТПРАВЛЯЙ/)
 })
 
 test('возвращённый «текст проверен» не теряет ждущий черновик', async () => {
   const s = session()
   const draft = DRAFT + '<Маша> текст'
-  const ready = READY + '<Егор> текст' + CHECKED
+  const ready = READY + '<Анна> текст' + CHECKED
   await s.step(draft)
   await s.draw('a', draft)
   await s.complete()
   s.verdict({ kind: 'returned', note: 'факт' })
   await s.step(ready, { turnId: 't' })
   await s.draw('b', ready)
-  await s.step(CLEAN + '<Маша>' + CHECKED + ' ' + CLEAN + '<Егор>' + CHECKED, { turnId: 't' })
+  await s.step(CLEAN + '<Маша>' + CHECKED + ' ' + CLEAN + '<Анна>' + CHECKED, { turnId: 't' })
   assert.match(await s.draw('a', draft), GREEN)
   assert.match(await s.draw('b', ready), GREEN)
 })

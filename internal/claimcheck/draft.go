@@ -38,6 +38,8 @@ type Draft struct {
 	// Checked — в ответе есть строка «Проверил: <id>», итог свежего агента. Чем
 	// проверка кончилась, она не говорит: это говорят Marks
 	Checked bool
+	// Reviews — номера проверок из строк «Проверил: <id>»
+	Reviews []string
 	// Marks — пометки ответа по порядку
 	Marks []Mark
 }
@@ -84,8 +86,9 @@ func FindDraft(answer string) Draft {
 				found.Marks = append(found.Marks, Mark{Kind: markKinds[mark], To: addressee(line, mark, rest)})
 				continue
 			}
-			if checkedLine().MatchString(line) {
+			if m := checkedLine().FindStringSubmatch(line); m != nil {
 				found.Checked = true
+				found.Reviews = append(found.Reviews, m[1])
 				for i := len(found.Marks) - 1; i >= 0 && found.Marks[i].Kind == found.Marks[len(found.Marks)-1].Kind; i-- {
 					found.Marks[i].Checked = true
 				}
@@ -98,6 +101,21 @@ func FindDraft(answer string) Draft {
 	finish()
 	found.Text = strings.Join(texts, "\n")
 	return found
+}
+
+// single — пометка единственного текста ответа с названным адресатом; ok=false —
+// текстов несколько или адресата нет, и фразу к своему тексту не отнести
+func (d Draft) single() (mark Mark, ok bool) {
+	for _, m := range d.Marks {
+		if m.Kind != markKinds[draftMark] && m.Kind != markKinds[verifiedMark] {
+			continue
+		}
+		if ok || m.To == "" {
+			return Mark{}, false
+		}
+		mark, ok = m, true
+	}
+	return mark, ok
 }
 
 // addressee — адресат после двоеточия в строке с пометкой; rest — её остаток
@@ -245,5 +263,5 @@ var boldLabel = sync.OnceValue(func() *regexp.Regexp {
 // checkedLine — строка «Проверил: <id>» с номером проверки: id суб-агента
 // (a07277f212cc98040) или бойца (1222-0823-ask)
 var checkedLine = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile("^[^\\p{L}\\d`>]*Проверил:[ *]*`?(?:a[0-9a-f]{7,}|(?:0[1-9]|1[0-2])[0-3]\\d-[0-2]\\d[0-5]\\d)")
+	return regexp.MustCompile("^[^\\p{L}\\d`>]*Проверил:[ *]*`?(a[0-9a-f]{7,}|(?:0[1-9]|1[0-2])[0-3]\\d-[0-2]\\d[0-5]\\d[\\w-]*)")
 })

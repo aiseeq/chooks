@@ -46,6 +46,8 @@ type Input struct {
 	Channel string `json:"channel,omitempty"`
 	// Confirmed — ответы агента на прошлые возвраты Stop в этой сессии
 	Confirmed []Reply `json:"confirmed,omitempty"`
+	// Reviews — отчёты агентов, чьи номера стоят под текстом: «Проверил: <id>»
+	Reviews []Review `json:"reviews,omitempty"`
 }
 type Prompt struct {
 	Type string `json:"type"`
@@ -183,6 +185,8 @@ type Options struct {
 	// Pending — вызов, записи о котором в транскрипте ещё нет: смещение
 	// указывает на конец беседы, известной хуку; только вместе с Answer
 	Pending *PendingCall
+	// Reviews — номера агентов, чьи отчёты нужны судье (Input.Reviews)
+	Reviews []string
 }
 
 // PendingCall — вызов из входа хука вместо записи транскрипта
@@ -669,6 +673,9 @@ func buildInputFromRows(ctx context.Context, rows []row, line int, options Optio
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if input.Reviews, err = reviewReports(ctx, rows[:min(line, len(rows))], options.Reviews, words); err != nil {
 		return nil, err
 	}
 	if options.CallsOnly {

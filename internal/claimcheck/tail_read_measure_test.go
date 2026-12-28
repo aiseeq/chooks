@@ -111,7 +111,7 @@ func TestStopInputReadsTailOnly(t *testing.T) {
 	path := longTranscript(t)
 	h := testHook(t, nil)
 	before := readChars(t)
-	input, err := h.stopInput(context.Background(), StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: draftAnswer, Draft: lastAnswer})
+	input, err := h.stopInput(context.Background(), StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: draftAnswer, Draft: lastAnswer}, nil)
 	read := readChars(t) - before
 	if err != nil {
 		t.Fatal(err)

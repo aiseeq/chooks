@@ -271,7 +271,17 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 // stopReason — причина возврата ответа от судьи; пусто — замечаний нет.
 // Ошибка — сбой судьи или входа: она уже в журнале, исход — в entry.Outcome
 func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, started time.Time) (string, error) {
-	input, err := h.stopInput(ctx, event)
+	found := FindDraft(event.LastMessage)
+	doc := h.openDraft(event.SessionID, event.Draft, found)
+	entry.Settled = doc.hidden()
+	if doc.open == "" {
+		// Весь текст судья пропустил раньше: утверждений без проверки в нём нет
+		none, yes, no := "", true, false
+		entry.Final, entry.Evidence, entry.Sourced, entry.Marked = &none, &none, &yes, &no
+		return "", nil
+	}
+	event.Draft = doc.open
+	input, err := h.stopInput(ctx, event, found.Reviews)
 	if err != nil {
 		entry.Outcome = h.fail(*entry, started, FailInput, err).Result
 		return "", err
@@ -281,10 +291,19 @@ func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, sta
 		// Без прошлых ответов судья строже, но проверка идёт
 		h.warn("claim check replies not read", "error", err)
 	}
-	if _, err := h.verdict(ctx, entry, input, started); err != nil {
-		return "", err
+	_, judgeErr := h.verdict(ctx, entry, input, started)
+	if entry.openFinal() && !unsourced(*entry, event.Draft) {
+		// Источник в самом тексте, которого судья не учёл: и рамка, и память — как у
+		// подтверждённого
+		*entry.Sourced = true
 	}
-	return draftReason(*entry, event.Draft), nil
+	if err := h.settleDraft(doc, found, *entry); err != nil {
+		h.warn("claim check draft state not written", "error", err)
+	}
+	if judgeErr != nil {
+		return "", judgeErr
+	}
+	return draftReason(*entry, event.Draft, found), nil
 }
 
 // secondAnswer — Stop после возврата Stop-хука в том же ходе (stop_hook_active):
@@ -468,17 +487,23 @@ func unsourced(e Entry, text string) bool { return e.openFinal() && !sourceBesid
 
 // draftReason — причина возврата ответа с черновиком; пусто — замечаний нет.
 // Черновик пользователь уже видит и может отправить: возврат просит
-// исправленный текст, а не молчаливую замену
-func draftReason(e Entry, text string) string {
+// исправленный текст, а не молчаливую замену. Текст уже проверил свежий агент —
+// возврат просит и пометку, по которой рамка на экране зеленеет; за черновик,
+// чья проверка ещё идёт, её писать нельзя
+func draftReason(e Entry, text string, found Draft) string {
 	if !unsourced(e, text) {
 		return ""
 	}
+	ready := ""
+	if mark, ok := found.single(); ok && mark.Kind == markKinds[verifiedMark] && mark.Checked {
+		ready = fmt.Sprintf(" После неё — строка «%s: %s» и под ней «Проверил: %s», тогда рамка на экране станет зелёной.", cleanMark, mark.To, found.Reviews[len(found.Reviews)-1])
+	}
 	return fmt.Sprintf("Проверка утверждений (claim-check): в тексте для людей есть утверждение без проверки в этой сессии: «%s». Чем проверить: %s. "+
 		"Пользователь этот текст уже видит и может отправить: проверь утверждение и ответь сразу, до другой работы. "+
-		"Подтвердилось — одна короткая строка: чем и когда проверено; текст не повторяй. "+
+		"Подтвердилось — одна короткая строка: чем и когда проверено; текст не повторяй.%s "+
 		"Неверно — одной фразой назови, что было неверно, и дай исправленный текст целиком под пометкой «%s»: его проверяют заново. "+
 		"Проверить нечем — назови источник в самом тексте или скажи одной строкой, что именно не проверено.",
-		*e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), draftMark)
+		*e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), ready, draftMark)
 }
 
 // sourceMark — источник или пометка в тексте: ссылка на страницу, номер
@@ -764,9 +789,9 @@ func failReason(ctx context.Context, err error) string {
 
 // stopInput — вход судьи на последнем ответе. Транскрипт может отставать от
 // входа Stop: ждём, пока последний ответ в нём совпадёт с last_assistant_message
-func (h Hook) stopInput(ctx context.Context, event StopEvent) (*Input, error) {
+func (h Hook) stopInput(ctx context.Context, event StopEvent, reviews []string) (*Input, error) {
 	want := normalizeSpace(event.LastMessage)
-	return h.waitLine(ctx, event.TranscriptPath, Options{Answer: event.Draft}, nil, true, func(r *row) bool {
+	return h.waitLine(ctx, event.TranscriptPath, Options{Answer: event.Draft, Reviews: reviews}, nil, true, func(r *row) bool {
 		got := normalizeSpace(messageText(r.Blocks))
 		return got != "" && (strings.Contains(want, got) || strings.Contains(got, want))
 	})

@@ -33,7 +33,7 @@ func TestStopInputFindsAnswerBeyondFirstTailWindow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	before := readChars(t)
-	input, err := testHook(t, nil).stopInput(ctx, StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: draftAnswer, Draft: lastAnswer})
+	input, err := testHook(t, nil).stopInput(ctx, StopEvent{SessionID: "s1", TranscriptPath: path, LastMessage: draftAnswer, Draft: lastAnswer}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

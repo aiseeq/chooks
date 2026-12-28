@@ -123,7 +123,7 @@ func TestDraftReasonSourceBeside(t *testing.T) {
 		"Пётр согласовал.": true,
 		"Пётр согласовал: https://example.com/browse/AB-1?focusedCommentId=7": false,
 	} {
-		if got := draftReason(entry, text); (got != "") != want {
+		if got := draftReason(entry, text, Draft{}); (got != "") != want {
 			t.Errorf("draftReason(%q) = %q, want a reason: %v", text, got, want)
 		}
 	}

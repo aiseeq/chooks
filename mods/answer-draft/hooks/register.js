@@ -107,8 +107,7 @@ export function frameOf(drafts, { kind, facts }) {
   if (LOOK[kind]?.color === 'red') return undefined
   if (has('fixed', 'dropped')) return 'replaced'
   if (has('stale')) return 'stale'
-  if (has(undefined)) return undefined
-  if (kind === 'aborted') return undefined
+  if (drafts.length === 0 || has(undefined) || kind === 'aborted') return undefined
   return facts ? 'passed' : 'unread'
 }
 
@@ -188,7 +187,8 @@ function calmOf({ then }, { isCompared, isOver, isAborted }) {
 // Ответ готов, Stop-хуки ещё не запускались. Итоги агента относятся к прежним
 // черновикам, новый черновик этого же ответа ждёт своего
 async function mark($, answer, step, fresh) {
-  const { draft, verified, checked, marks = [] } = await marksOf($, answer)
+  // Прежний chooks marks не отдаёт: черновик ждёт без адресата, итоги не видны
+  const { draft, verified, checked, marks = draft ? [{ kind: 'draft', to: '' }] : [] } = await marksOf($, answer)
   const results = marks.filter((m) => m.kind !== 'draft' && m.checked)
   if (!draft && !verified && results.length === 0) return
   try {
@@ -217,7 +217,8 @@ async function mark($, answer, step, fresh) {
     if (draft || verified) {
       const own = { id: keyOf(answer), step }
       // Рамка у ответа одна: с новым черновиком рядом зелёной она не станет
-      const then = draft ? undefined : checked ? 'passed' : 'unnumbered'
+      const isNumbered = checked && marks.every((m) => m.kind !== 'fixed' || m.checked)
+      const then = draft ? undefined : isNumbered ? 'passed' : 'unnumbered'
       const since = await $.clock.now()
       await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, { ...own, since, then }))
       await put($, own, { kind: draft ? 'checking' : 'comparing' }, fresh)
@@ -234,8 +235,11 @@ export function register(on) {
   // Идущий запрос к модели в главном цикле. Одинаковые тексты различает он:
   // сообщение помнит, при каком запросе его нарисовали впервые, и берёт только
   // пометку своего запроса. После перезагрузки мода запрос неизвестен: пометка
-  // берётся, только если она у текста одна, и дальше не меняется на чужую
+  // берётся, только если она у текста одна, и дальше не меняется на чужую.
+  // seen — запросы после загрузки мода: единственная пометка не из них — у ответа,
+  // нарисованного ещё до неё
   let step
+  const seen = new Set()
   const firstDrawn = new Map()
 
   on('turn.step', async function* ($, e, next) {
@@ -243,6 +247,7 @@ export function register(on) {
     if (e.agentId === undefined) {
       await settle($, { turnId: e.turnId }, fresh)
       step = e.turnId + ':' + e.index
+      seen.add(step)
     }
     const result = yield* next(e)
     if (isMainAnswer(e, result)) await mark($, result.answer, e.turnId + ':' + e.index, fresh)
@@ -259,7 +264,7 @@ export function register(on) {
     if (!firstDrawn.has(e.requestId)) firstDrawn.set(e.requestId, step ?? (value?.length === 1 ? value[0].step : null))
     const drawn = await next(e)
     const own = firstDrawn.get(e.requestId)
-    const mark = value?.find((m) => m.step === own)
+    const mark = value?.find((m) => m.step === own) ?? (value?.length === 1 && !seen.has(value[0].step) ? value[0] : undefined)
     const look = LOOK[mark?.kind]
     if (look === undefined) return drawn
     const { Box, Text } = $.ui.resolve(e)

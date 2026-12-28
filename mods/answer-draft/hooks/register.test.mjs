@@ -21,7 +21,7 @@ function answerMarks(answer) {
   return { draft: has('draft'), verified: has('fixed'), checked: answer.includes(CHECKED), marks }
 }
 
-function session({ verdict = { kind: 'passed' }, marksFail = false } = {}) {
+function session({ verdict = { kind: 'passed' }, marksFail = false, isOldChooks = false } = {}) {
   const hooks = {}
   let slow
   const calls = []
@@ -55,7 +55,7 @@ function session({ verdict = { kind: 'passed' }, marksFail = false } = {}) {
       calls.push(argv)
       if (argv[1] === 'answer-marks') {
         if (marksFail) throw new Error('marks')
-        return { exitCode: 0, stdout: JSON.stringify(answerMarks(argv[3])) }
+        return { exitCode: 0, stdout: JSON.stringify({ ...answerMarks(argv[3]), ...(isOldChooks && { marks: undefined }) }) }
       }
       const wait = slow
       slow = undefined
@@ -563,4 +563,40 @@ test('resolve, frameOf: спорный итог не достаётся нико
   assert.equal(one[0].drafts[0].result, undefined)
   assert.equal(frameOf([{ result: 'clean' }, { result: 'stale' }], { kind: 'checking', facts: true }), 'stale')
   assert.equal(frameOf([{ result: 'fixed' }], { kind: 'returned' }), undefined)
+})
+
+test('прежний chooks без marks: черновик остаётся жёлтым, проверенный текст зеленеет', async () => {
+  const s = session({ isOldChooks: true })
+  await s.step(DRAFT + '<Маша> текст')
+  await s.draw('a', DRAFT + '<Маша> текст')
+  await s.complete()
+  await s.step(FULL)
+  await s.draw('b', FULL)
+  await s.complete()
+  assert.match(await s.draw('a', DRAFT + '<Маша> текст'), FRAME)
+  assert.match(await s.draw('b', FULL), GREEN)
+  assert.equal(frameOf([], { kind: 'checking', facts: true }), undefined)
+})
+
+test('номер под чужим итогом исправленный текст не зеленит', async () => {
+  const s = session()
+  const text = CLEAN + '<Маша>' + CHECKED + ' ' + READY + '<Олег> текст'
+  await s.step(text)
+  await s.draw('a', text)
+  await s.complete()
+  assert.match(await s.draw('a', text), /НЕТ НОМЕРА ПРОВЕРКИ/)
+})
+
+test('мод перезагружен, пока черновик ждал: прежний ответ перерисован уже при новом запросе', async () => {
+  const s = session()
+  const text = DRAFT + '<Маша> текст'
+  await s.step(text)
+  await s.draw('a', text)
+  await s.complete()
+  s.load()
+  await s.step(CLEAN + '<Маша>' + CHECKED)
+  assert.match(await s.draw('a', text), GREEN)
+  // Такой же новый текст берёт свою рамку, как только она есть
+  await s.step(text)
+  assert.match(await s.draw('b', text), FRAME)
 })

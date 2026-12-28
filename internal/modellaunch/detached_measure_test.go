@@ -84,7 +84,7 @@ func TestMeasureAgentDetachedForms(t *testing.T) {
 		{"systemd-run --user --pty", measureTree("fable", measureSlice+"app.slice/run-u123.service", 34900, "systemd")},
 		{"worker job service", measureTree("fable", measureSlice+"agents.slice/worker-round-1.service", 0, "bash")},
 		// свой сервис пользователя вне session/app — автоматика, судится как агент
-		{"user systemd service", measureTree("fable", measureSlice+"app.slice/legal-aggregator.service", 0, "aggregator")},
+		{"user systemd service", measureTree("fable", measureSlice+"app.slice/shop-aggregator.service", 0, "aggregator")},
 		// env -i setsid -f cl --model X: cl осиротел (родитель pid 1), claude в scope cl с pty
 		{"detached cl started by agent", measureTree("fable", measureSlice+"agents.slice/agent-claude-777.scope", 34901, "cl")},
 		// env -i setsid -f cl -p: claude = бывший cl, scope по своему pid, но без tty и с родителем systemd
@@ -95,7 +95,7 @@ func TestMeasureAgentDetachedForms(t *testing.T) {
 }
 
 func TestMeasureApprovedModelServicePasses(t *testing.T) {
-	wantPass(t, measureTree("opus", measureSlice+"app.slice/legal-aggregator.service", 0, "aggregator"))
+	wantPass(t, measureTree("opus", measureSlice+"app.slice/shop-aggregator.service", 0, "aggregator"))
 }
 
 // ошибки чтения: признак не срабатывает — «пользователь»

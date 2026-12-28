@@ -1,8 +1,12 @@
 package claimcheck
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,14 +24,16 @@ type talk struct {
 	t       *testing.T
 	hook    Hook
 	session string
-	before  []any
+	// review — номер под «Проверил»; пусто — reviewID
+	review string
+	before []any
 }
 
 func (s *talk) stop(mark, to, text string, active bool) Outcome {
 	s.t.Helper()
 	answer := mark + to + "**\n\n`" + text + "`"
 	if mark == readyTo {
-		answer += "\n\nПроверил: `" + reviewID + "`"
+		answer += "\n\nПроверил: `" + cmp.Or(s.review, reviewID) + "`"
 	}
 	events := append([]any{ev("user", "2026-01-01T00:00:00Z", "напиши")}, s.before...)
 	events = append(events, ev("user", "2026-01-01T00:01:00Z", "дай текст"),
@@ -238,7 +244,7 @@ func TestReviewReportsWholeSession(t *testing.T) {
 	for range 11 {
 		events = append(events, notice(strings.Repeat("Правка верна. ", 400)))
 	}
-	got, err := reviewReports(context.Background(), fixture(t, events...), []string{reviewID}, answerWords(callClaim))
+	got, err := Hook{}.reviewReports(context.Background(), fixture(t, events...), []string{reviewID}, answerWords(callClaim))
 	if err != nil || len(got) != 12 || !strings.Contains(got[0].Report, "10:39:23") {
 		t.Fatalf("%d reports, err %v", len(got), err)
 	}
@@ -248,5 +254,57 @@ func TestReviewReportsWholeSession(t *testing.T) {
 	}
 	if size > reviewsLimit {
 		t.Fatalf("%d runes of reports, limit %d", size, reviewsLimit)
+	}
+}
+
+// Текст проверял боец worker: судья получает итог каждого его захода по номеру
+// задачи, полному или коротким «дата-время»
+func TestStopJudgeSeesWorkerReports(t *testing.T) {
+	message := func(phase, text string) string {
+		line, err := json.Marshal(map[string]any{"type": "item.completed", "item": map[string]any{"type": "agent_message", "phase": phase, "text": text}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(line) + "\n"
+	}
+	dir := t.TempDir()
+	write := func(id, name, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, id, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const id = "1228-1215-ask-проверка.md"
+	write(id, "att1.jsonl", message("commentary", "Сверю с перепиской.")+message("final_answer", "Просьба верна, реплика 10:39:23."))
+	write(id, "att2.jsonl", message("final_answer", "Отправлять как есть."))
+	write(id, "att3.jsonl", message("commentary", "Смотрю ещё раз."))
+	write("1228-1215-ask-проверка.md-2", "att1.jsonl", message("final_answer", "Чужой отчёт."))
+	write("1228-1300-first", "att1.jsonl", message("final_answer", "Чужой отчёт."))
+	write("1228-1300-second", "att1.jsonl", message("final_answer", "Чужой отчёт."))
+	write("1228-1400-only", "att1.jsonl", message("final_answer", "Просьба верна."))
+	for review, want := range map[string][]string{
+		id:                {"Просьба верна, реплика 10:39:23.", "Отправлять как есть."},
+		"1228-1400":       {"Просьба верна."},
+		"1228-1300":       nil, // два бойца в одну минуту: чей отчёт, неизвестно
+		"1228-1500-never": nil,
+	} {
+		judge := firstOf()
+		s := newTalk(t, judge)
+		s.hook.WorkerDir, s.review = dir, review
+		s.stop(readyTo, "Маша", callClaim, false)
+		var in Input
+		if err := json.Unmarshal([]byte(judge.body), &in); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range in.Reviews {
+			got = append(got, r.Report)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", review, got, want)
+		}
 	}
 }

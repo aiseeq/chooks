@@ -4,12 +4,16 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aiseeq/akit/v2/transcript"
 )
@@ -31,13 +35,26 @@ type Review struct {
 	Report string `json:"report"`
 }
 
-// reviewReports — все отчёты агентов ids из транскрипта: уведомления о конце
-// агента с этим номером. Последний отчёт часто только о правках, факты сверял
-// первый. Номера, которого в беседе нет, нет и здесь
-func reviewReports(ctx context.Context, path string, ids, words []string) ([]Review, error) {
+// reviewReports — все отчёты проверявших с номерами ids: суб-агентов — из
+// транскрипта, бойцов — из их папок. Последний отчёт часто только о правках,
+// факты сверял первый. Номера, которого нет ни там, ни там, нет и здесь
+func (h Hook) reviewReports(ctx context.Context, path string, ids, words []string) ([]Review, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	found, err := agentReports(ctx, path, ids)
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
+		reports, workerErr := h.workerReports(ctx, id)
+		found, err = append(found, reports...), errors.Join(err, workerErr)
+	}
+	for i := range found {
+		found[i].Report = excerptWithWords(found[i].Report, words, min(reviewReportLimit, reviewsLimit/len(found)))
+	}
+	return found, err
+}
+
+// agentReports — уведомления о конце суб-агентов ids в транскрипте
+func agentReports(ctx context.Context, path string, ids []string) ([]Review, error) {
 	var found []Review
 	err := eachTailLine(ctx, path, reviewsTail, func(line []byte) {
 		if !slices.ContainsFunc(ids, func(id string) bool { return bytes.Contains(line, []byte(id)) }) {
@@ -58,10 +75,55 @@ func reviewReports(ctx context.Context, path string, ids, words []string) ([]Rev
 			}
 		}
 	})
-	for i := range found {
-		found[i].Report = excerptWithWords(found[i].Report, words, min(reviewReportLimit, reviewsLimit/len(found)))
-	}
 	return found, err
+}
+
+// workerReports — итог каждого захода бойца worker: последнее его сообщение в
+// att<N>.jsonl. Под текстом бывает и короткий номер, «дата-время»: он годится,
+// когда боец с ним один
+func (h Hook) workerReports(ctx context.Context, id string) ([]Review, error) {
+	if h.WorkerDir == "" || !strings.Contains(id, "-") {
+		return nil, nil
+	}
+	dir := filepath.Join(h.WorkerDir, id)
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		longer, err := filepath.Glob(dir + "-*")
+		if err != nil {
+			return nil, fmt.Errorf("find worker %s: %w", id, err)
+		}
+		if len(longer) != 1 {
+			return nil, nil
+		}
+		dir = longer[0]
+	}
+	rounds, err := filepath.Glob(filepath.Join(dir, "att*.jsonl"))
+	if err != nil {
+		return nil, fmt.Errorf("find rounds of worker %s: %w", id, err)
+	}
+	var found []Review
+	for _, path := range rounds {
+		info, err := os.Stat(path)
+		if err != nil {
+			return found, fmt.Errorf("stat worker round: %w", err)
+		}
+		last := ""
+		err = eachTailLine(ctx, path, reviewsTail, func(line []byte) {
+			var event struct {
+				Item struct{ Type, Phase, Text string }
+			}
+			if bytes.Contains(line, []byte(`"agent_message"`)) && json.Unmarshal(line, &event) == nil &&
+				event.Item.Type == "agent_message" && event.Item.Phase != "commentary" {
+				last = event.Item.Text
+			}
+		})
+		if err != nil {
+			return found, err
+		}
+		if last != "" {
+			found = append(found, Review{ID: id, Time: info.ModTime().Format(time.RFC3339), Report: last})
+		}
+	}
+	return found, nil
 }
 
 // eachTailLine отдаёт fn целые строки последних limit байт файла

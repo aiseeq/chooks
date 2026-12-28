@@ -93,6 +93,9 @@ type Hook struct {
 	// StateDir — каталог состояния chooks: журнал claim-check.jsonl и
 	// claim-check/ (счётчик сбоев, отказы писем)
 	StateDir string
+	// WorkerDir — задачи бойцов worker, по папке на номер; пусто — их отчётов у
+	// судьи нет
+	WorkerDir string
 	// SlotDir — места судей на машине ($XDG_RUNTIME_DIR/chooks/claimcheck)
 	SlotDir string
 	// Slots — сколько судей одновременно; 0 — DefaultSlots
@@ -338,7 +341,7 @@ func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, sta
 		return "", err
 	}
 	input.Channel = draftChannel
-	if input.Reviews, err = reviewReports(ctx, event.TranscriptPath, found.Reviews, answerWords(event.Draft)); err != nil {
+	if input.Reviews, err = h.reviewReports(ctx, event.TranscriptPath, found.Reviews, answerWords(event.Draft)); err != nil {
 		// Без отчётов судья строже, но проверка идёт
 		h.warn("claim check reviews not read", "error", err)
 	}

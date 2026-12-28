@@ -227,27 +227,54 @@ func afterText(line, mark string) (string, bool) {
 	if !found || quoted || strings.HasPrefix(line, ">") {
 		return "", false
 	}
-	tail := strings.TrimLeft(rest, " \t*_)")
-	// После двоеточия или точки стоит сам текст, прочее — подпись к нему
-	inline := tail != "" && strings.ContainsRune(".:", rune(tail[0]))
-	note := strings.HasPrefix(tail, "(")
-	label := strings.HasSuffix(strings.Trim(line, draftDecor), ":")
+	t := tailOf(line, rest)
+	switch {
+	case beforeMark().MatchString(before):
+		return t.body(rest), strings.Trim(t.text, draftDecor) == "" || t.inline || t.note || t.text[0] == '=' || t.label
+	case boldLabel().MatchString(before):
+		return t.body(rest), t.text == "" || t.inline || t.label
+	}
+	return t.body(rest), separated(before) && t.closes(line, before, rest)
+}
+
+// markTail — что стоит в строке после пометки
+type markTail struct {
+	text string
+	// inline — после двоеточия или точки стоит сам текст, прочее — подпись к нему
+	inline bool
+	note   bool // пояснение в скобках
+	label  bool // строка кончается двоеточием
+}
+
+func tailOf(line, rest string) markTail {
+	text := strings.TrimLeft(rest, " \t*_)")
+	return markTail{
+		text:   text,
+		inline: text != "" && strings.ContainsRune(".:", rune(text[0])),
+		note:   strings.HasPrefix(text, "("),
+		label:  strings.HasSuffix(strings.Trim(line, draftDecor), ":"),
+	}
+}
+
+// body — текст для людей в самой строке пометки; подпись к нему — не текст
+func (t markTail) body(rest string) string {
+	if !t.inline && (t.label || t.note) || strings.HasPrefix(t.text, ".") && t.label {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimLeft(rest, draftDecor+".:)"), draftDecor)
+}
+
+// closes — пометка завершает подпись: вся строка — заголовок, а не фраза
+func (t markTail) closes(line, before, rest string) bool {
+	heading := strings.Trim(t.text, draftDecor+".") == "" && (strings.HasPrefix(line, "#") || strings.HasPrefix(line, "="))
 	closesBold := strings.Count(before, "**")%2 == 1 && strings.HasPrefix(strings.TrimLeft(rest, ".:)"), "**")
-	if !inline && (label || note) || strings.HasPrefix(tail, ".") && label {
-		rest = ""
-	}
-	rest = strings.TrimRight(strings.TrimLeft(rest, draftDecor+".:)"), draftDecor)
-	if beforeMark().MatchString(before) {
-		return rest, strings.Trim(tail, draftDecor) == "" || inline || note || tail[0] == '=' || label
-	}
-	if boldLabel().MatchString(before) {
-		return rest, tail == "" || inline || label
-	}
-	// Подпись отделена от пометки знаком; вся строка — заголовок, а не фраза
+	return heading || closesBold || strings.HasPrefix(t.text, ":") || t.note && t.label
+}
+
+// separated — подпись отделена от пометки знаком
+func separated(before string) bool {
 	name := strings.TrimRight(before, " \t*_")
-	separated := strings.HasSuffix(name, "—") || name != "" && strings.ContainsRune(",.:(-", rune(name[len(name)-1]))
-	heading := strings.Trim(tail, draftDecor+".") == "" && (strings.HasPrefix(line, "#") || strings.HasPrefix(line, "="))
-	return rest, separated && (heading || closesBold || strings.HasPrefix(tail, ":") || note && label)
+	return strings.HasSuffix(name, "—") || name != "" && strings.ContainsRune(",.:(-", rune(name[len(name)-1]))
 }
 
 // beforeMark — перед пометкой только оформление, значок и номер

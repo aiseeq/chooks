@@ -874,7 +874,7 @@ func TestFailReasonTempoOnly(t *testing.T) {
 		t.Errorf("long refusal: failReason = %s, want %s", got, FailLimit)
 	}
 	// Событие codex говорит о переподключении, причина — в stderr
-	stderr := fmt.Errorf("Reconnecting 1/5; 401 Unauthorized: %w", &oneshot.Refusal{CLI: "codex", Message: "Reconnecting 1/5"})
+	stderr := fmt.Errorf("codex: Reconnecting 1/5; 401 Unauthorized: %w", &oneshot.Refusal{CLI: "codex", Message: "Reconnecting 1/5"})
 	if got := failReason(ctx, stderr); got != FailAuth {
 		t.Errorf("reason in stderr: failReason = %s, want %s", got, FailAuth)
 	}

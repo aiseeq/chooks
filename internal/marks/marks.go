@@ -151,7 +151,7 @@ func lineMark(line string, m []int, written time.Time, loc *time.Location) (Mark
 	if strings.HasSuffix(zoneName, "КИПРУ") {
 		nicosia, err := time.LoadLocation("Asia/Nicosia")
 		if err != nil {
-			return Mark{}, false, err
+			return Mark{}, false, fmt.Errorf("пояс Кипра: %w", err)
 		}
 		zone = nicosia
 	}

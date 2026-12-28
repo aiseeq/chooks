@@ -285,12 +285,14 @@ func TestStopJudgeSeesWorkerReports(t *testing.T) {
 	write("1228-1300-first", "att1.jsonl", message("final_answer", "Чужой отчёт."))
 	write("1228-1300-second", "att1.jsonl", message("final_answer", "Чужой отчёт."))
 	write("1228-1400-only", "att1.jsonl", message("final_answer", "Просьба верна."))
+	write("1228-1600-ask-one", "att1.jsonl", message("final_answer", "Чужой отчёт."))
 	for review, want := range map[string][]string{
 		id:                {"Просьба верна, реплика 10:39:23.", "Отправлять как есть."},
 		"1228-1400":       {"Просьба верна."},
 		"1228-1300":       nil, // два бойца в одну минуту: чей отчёт, неизвестно
 		"1228-1500-never": nil,
-		"1228-1215-ask":   nil, // полный номер другого бойца, а не короткий
+		"1228-1400-on":    nil,
+		"1228-1600-ask":   nil, // начало номера другого бойца, а не короткий номер
 	} {
 		judge := firstOf()
 		s := newTalk(t, judge)
@@ -321,16 +323,19 @@ func TestStopMemoryKeepsNextPhrase(t *testing.T) {
 	}
 }
 
-// Черновик, который не удалось проверить, стирает память прежнего
+// Черновик, который не удалось проверить, стирает память прежнего, и когда он в
+// ответе не один
 func TestStopFailedDraftForgetsOld(t *testing.T) {
-	s := newTalk(t, firstOf())
-	s.stop(pendingTo, "Маша", callClaim, false)
-	answer := pendingTo + "Маша**\n\n`" + callClaim + "`"
-	s.hook.Stop(context.Background(), StopEvent{SessionID: s.session, TranscriptPath: filepath.Join(t.TempDir(), "none.jsonl"),
-		LastMessage: answer, Draft: FindDraft(answer).Text})
-	s.hook.Judge = firstOf(callClaim)
-	if got := s.stop(readyTo, "Маша", callClaim, false); !got.Block {
-		t.Fatalf("memory survived an unchecked draft: %+v", got)
+	one := pendingTo + "Маша**\n\n`" + callClaim + "`"
+	for _, answer := range []string{one, one + "\n\n" + pendingTo + "Иван**\n\n`Привет`"} {
+		s := newTalk(t, firstOf())
+		s.stop(pendingTo, "Маша", callClaim, false)
+		s.hook.Stop(context.Background(), StopEvent{SessionID: s.session, TranscriptPath: filepath.Join(t.TempDir(), "none.jsonl"),
+			LastMessage: answer, Draft: FindDraft(answer).Text})
+		s.hook.Judge = firstOf(callClaim)
+		if got := s.stop(readyTo, "Маша", callClaim, false); !got.Block {
+			t.Errorf("memory survived an unchecked draft %q: %+v", answer, got)
+		}
 	}
 }
 

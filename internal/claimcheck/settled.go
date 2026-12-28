@@ -125,11 +125,22 @@ func (h Hook) hideSettled(doc *document) {
 // черновик тому же адресату — новый текст: судится он весь, а память прежнего
 // стирается сразу, чтобы не пережить сбой проверки
 func (h Hook) openDraft(session, text string, found Draft) document {
+	id := func(m Mark) string {
+		return "stop\n" + session + "\n" + strings.ToLower(strings.Join(strings.Fields(m.To), " "))
+	}
+	for _, m := range found.Marks {
+		if m.Kind != markKinds[draftMark] || m.To == "" {
+			continue
+		}
+		if err := h.newDocument("", id(m)).remember(documentState{}); err != nil {
+			h.warn("claim check draft memory not cleared", "error", err)
+		}
+	}
 	mark, ok := found.single()
 	if !ok {
 		return h.newDocument(text, "")
 	}
-	doc := h.newDocument(text, "stop\n"+session+"\n"+strings.ToLower(strings.Join(strings.Fields(mark.To), " ")))
+	doc := h.newDocument(text, id(mark))
 	// Фраза помнится вместе со всем текстом до неё и со следующей фразой: «она
 	// согласована» после правки начала и «согласовано следующее» перед другим
 	// продолжением — уже о другом
@@ -144,8 +155,6 @@ func (h Hook) openDraft(session, text string, found Draft) document {
 	}
 	if mark.Kind == markKinds[verifiedMark] {
 		h.hideSettled(&doc)
-	} else if err := doc.remember(documentState{}); err != nil {
-		h.warn("claim check draft memory not cleared", "error", err)
 	}
 	return doc
 }

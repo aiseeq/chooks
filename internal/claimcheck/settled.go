@@ -122,41 +122,48 @@ func (h Hook) hideSettled(doc *document) {
 
 // openDraft — то же для текста людям в ответе (Stop). Память — у пары «сессия и
 // адресат»: пропущенный черновик под «ТЕКСТ ПРОВЕРЕН» заново не судится. Новый
-// черновик тому же адресату — новый текст, и судится он весь
+// черновик тому же адресату — новый текст: судится он весь, а память прежнего
+// стирается сразу, чтобы не пережить сбой проверки
 func (h Hook) openDraft(session, text string, found Draft) document {
 	mark, ok := found.single()
 	if !ok {
 		return h.newDocument(text, "")
 	}
 	doc := h.newDocument(text, "stop\n"+session+"\n"+strings.ToLower(strings.Join(strings.Fields(mark.To), " ")))
-	// Фраза помнится вместе со всем текстом до неё: «она согласована» после
-	// правки начала — уже о другом
+	// Фраза помнится вместе со всем текстом до неё и со следующей фразой: «она
+	// согласована» после правки начала и «согласовано следующее» перед другим
+	// продолжением — уже о другом
 	before := ""
 	for i := range doc.phrases {
-		before = textKey(before + doc.phrases[i].key)
-		doc.phrases[i].key = before
+		p := &doc.phrases[i]
+		before = textKey(before + p.key)
+		p.key = before
+		if i+1 < len(doc.phrases) {
+			p.key = textKey(before + "\n" + doc.phrases[i+1].key)
+		}
 	}
 	if mark.Kind == markKinds[verifiedMark] {
 		h.hideSettled(&doc)
+	} else if err := doc.remember(documentState{}); err != nil {
+		h.warn("claim check draft memory not cleared", "error", err)
 	}
 	return doc
 }
 
-// settleDraft запоминает фразы текста, в котором судья не нашёл непроверенного.
-// Непрошедший черновик стирает память прежнего: к новому тексту она не относится
-func (h Hook) settleDraft(doc document, found Draft, judged Entry) error {
-	passed := judged.Final != nil && !judged.openFinal()
-	if doc.path == "" || !passed && !found.Pending {
+// settleDraft запоминает фразы текста, в котором судья не нашёл непроверенного
+func settleDraft(doc document, judged Entry) error {
+	if doc.path == "" || judged.Final == nil || judged.openFinal() {
 		return nil
 	}
-	var state documentState
-	if passed {
-		for i := range doc.phrases {
-			doc.phrases[i].settled = true
-		}
-		state.Phrases = doc.marks()
+	for i := range doc.phrases {
+		doc.phrases[i].settled = true
 	}
-	return withFileLock(doc.path+".lock", func() error { return writeJSON(doc.path, state) })
+	return doc.remember(documentState{Phrases: doc.marks()})
+}
+
+// remember заменяет память текста
+func (d document) remember(state documentState) error {
+	return withFileLock(d.path+".lock", func() error { return writeJSON(d.path, state) })
 }
 
 // sameKey — номера фраз с одним ключом, по порядку в тексте

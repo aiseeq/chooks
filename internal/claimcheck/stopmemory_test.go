@@ -67,13 +67,13 @@ func TestStopPassedDraftNotJudgedAgain(t *testing.T) {
 		t.Fatalf("%+v, judge calls %d, want %d", got, judge.calls, calls)
 	}
 	s.frame(MarkNoFact)
-	// Новая фраза рядом судится, и судья видит только её
-	got := s.stop(readyTo, "Маша", callClaim+". Пётр уже согласовал. Глянешь?", false)
+	// Новая фраза судится вместе с соседней, а пропущенную раньше судья не видит
+	got := s.stop(readyTo, "Маша", callClaim+". Глянешь? Пётр уже согласовал.", false)
 	if got.Block || strings.Contains(judge.body, `"answer":"`+callClaim) || !strings.Contains(judge.body, "Пётр уже согласовал") {
 		t.Fatalf("%+v %s", got, judge.body)
 	}
 	judge.reply = firstOf("Пётр уже выкатил").reply
-	if got := s.stop(readyTo, "Маша", callClaim+". Пётр уже выкатил. Глянешь?", false); !got.Block {
+	if got := s.stop(readyTo, "Маша", callClaim+". Глянешь? Пётр уже выкатил.", false); !got.Block {
 		t.Fatalf("new claim passed: %+v", got)
 	}
 }
@@ -290,6 +290,7 @@ func TestStopJudgeSeesWorkerReports(t *testing.T) {
 		"1228-1400":       {"Просьба верна."},
 		"1228-1300":       nil, // два бойца в одну минуту: чей отчёт, неизвестно
 		"1228-1500-never": nil,
+		"1228-1215-ask":   nil, // полный номер другого бойца, а не короткий
 	} {
 		judge := firstOf()
 		s := newTalk(t, judge)
@@ -305,6 +306,46 @@ func TestStopJudgeSeesWorkerReports(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: %q, want %q", review, got, want)
+		}
+	}
+}
+
+// Вводная фраза говорит о том, что после неё: другое продолжение — судится и она
+func TestStopMemoryKeepsNextPhrase(t *testing.T) {
+	judge := firstOf()
+	s := newTalk(t, judge)
+	s.stop(pendingTo, "Маша", "Привет. Согласовано следующее. Выкатка на тест.", false)
+	s.stop(readyTo, "Маша", "Привет. Согласовано следующее. Выкатка на прод.", false)
+	if !strings.Contains(judge.body, "Согласовано следующее") {
+		t.Fatalf("intro of another list hidden: %s", judge.body)
+	}
+}
+
+// Черновик, который не удалось проверить, стирает память прежнего
+func TestStopFailedDraftForgetsOld(t *testing.T) {
+	s := newTalk(t, firstOf())
+	s.stop(pendingTo, "Маша", callClaim, false)
+	answer := pendingTo + "Маша**\n\n`" + callClaim + "`"
+	s.hook.Stop(context.Background(), StopEvent{SessionID: s.session, TranscriptPath: filepath.Join(t.TempDir(), "none.jsonl"),
+		LastMessage: answer, Draft: FindDraft(answer).Text})
+	s.hook.Judge = firstOf(callClaim)
+	if got := s.stop(readyTo, "Маша", callClaim, false); !got.Block {
+		t.Fatalf("memory survived an unchecked draft: %+v", got)
+	}
+}
+
+// Битая строка с номером проверяющего — ошибка, но отчёт из целой строки есть;
+// недописанный конец файла — не ошибка
+func TestReviewReportsBrokenLine(t *testing.T) {
+	good := `{"type":"attachment","timestamp":"2026-01-01T00:00:10Z","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"<task-id>` + reviewID + `</task-id> верно"}}` + "\n"
+	for tail, broken := range map[string]bool{`{"type": "` + reviewID + "\n": true, `{"type": "` + reviewID: false} {
+		path := filepath.Join(t.TempDir(), "s.jsonl")
+		if err := os.WriteFile(path, []byte(good+tail), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Hook{}.reviewReports(context.Background(), path, []string{reviewID}, nil)
+		if len(got) != 1 || (err != nil) != broken {
+			t.Errorf("tail %q: %d reports, err %v", tail, len(got), err)
 		}
 	}
 }

@@ -350,7 +350,7 @@ func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, sta
 		h.warn("claim check replies not read", "error", err)
 	}
 	_, judgeErr := h.verdict(ctx, entry, input, started)
-	if err := h.settleDraft(doc, found, *entry); err != nil {
+	if err := settleDraft(doc, *entry); err != nil {
 		h.warn("claim check draft state not written", "error", err)
 	}
 	if judgeErr != nil {

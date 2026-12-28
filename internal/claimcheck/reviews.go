@@ -11,8 +11,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aiseeq/akit/v2/transcript"
@@ -53,19 +55,28 @@ func (h Hook) reviewReports(ctx context.Context, path string, ids, words []strin
 	return found, err
 }
 
-// agentReports — уведомления о конце суб-агентов ids в транскрипте
+// agentReports — уведомления о конце суб-агентов ids в транскрипте. Строка с
+// номером, которую не разобрать, — ошибка вместе с найденным в остальных
 func agentReports(ctx context.Context, path string, ids []string) ([]Review, error) {
 	var found []Review
+	var broken error
 	err := eachTailLine(ctx, path, reviewsTail, func(line []byte) {
 		if !slices.ContainsFunc(ids, func(id string) bool { return bytes.Contains(line, []byte(id)) }) {
 			return
 		}
 		record, err := transcript.ParseRecord(line)
 		if err != nil {
-			return // чужая или недописанная строка — не отчёт
+			if bytes.HasSuffix(line, []byte("\n")) { // без конца строки — ещё пишется
+				broken = fmt.Errorf("decode transcript line with a review: %w", err)
+			}
+			return
 		}
 		prompt, ok, err := userPrompt(&row{E: record})
-		if err != nil || !ok || prompt.Type != "task-notification" {
+		if err != nil {
+			broken = fmt.Errorf("read transcript prompt with a review: %w", err)
+			return
+		}
+		if !ok || prompt.Type != "task-notification" {
 			return
 		}
 		for _, id := range ids {
@@ -75,8 +86,11 @@ func agentReports(ctx context.Context, path string, ids []string) ([]Review, err
 			}
 		}
 	})
-	return found, err
+	return found, errors.Join(err, broken)
 }
+
+// shortWorkerID — «дата-время», начало номера бойца
+var shortWorkerID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d{4}-\d{4}$`) })
 
 // workerReports — итог каждого захода бойца worker: последнее его сообщение в
 // att<N>.jsonl. Под текстом бывает и короткий номер, «дата-время»: он годится,
@@ -86,7 +100,7 @@ func (h Hook) workerReports(ctx context.Context, id string) ([]Review, error) {
 		return nil, nil
 	}
 	dir := filepath.Join(h.WorkerDir, id)
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) && shortWorkerID().MatchString(id) {
 		longer, err := filepath.Glob(dir + "-*")
 		if err != nil {
 			return nil, fmt.Errorf("find worker %s: %w", id, err)

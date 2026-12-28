@@ -496,8 +496,7 @@ func TestClaimStopHook(t *testing.T) {
 	}
 }
 
-// Время в тексте для людей — чаще встреча, чем проверка: claim-stop его не
-// сверяет ни в первом ответе, ни во втором, ни без судьи
+// Метку в тексте для людей сверяет claim-stop без пропуска.
 func TestClaimStopDraftEventTime(t *testing.T) {
 	clean := fixedAsker{answer: `{"final":"","sourced":true,"marked":false,"evidence":""}`, calls: new(int)}
 	for _, tc := range []struct {
@@ -507,10 +506,10 @@ func TestClaimStopDraftEventTime(t *testing.T) {
 		active bool
 		want   string // исход в журнале
 	}{
-		{"первый ответ", "ЧЕРНОВИК, НА ПРОВЕРКЕ", clean, false, "pass"},
-		{"проверенный текст", "ТЕКСТ ПРОВЕРЕН", clean, false, "pass"},
-		{"второй ответ", "ЧЕРНОВИК, НА ПРОВЕРКЕ", clean, true, "second_answer"},
-		{"судьи нет", "ЧЕРНОВИК, НА ПРОВЕРКЕ", nil, false, "error"},
+		{"первый ответ", "ЧЕРНОВИК, НА ПРОВЕРКЕ", clean, false, "block"},
+		{"проверенный текст", "ТЕКСТ ПРОВЕРЕН", clean, false, "block"},
+		{"второй ответ", "ЧЕРНОВИК, НА ПРОВЕРКЕ", clean, true, "block"},
+		{"судьи нет", "ЧЕРНОВИК, НА ПРОВЕРКЕ", nil, false, "block"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newClaimEnv(t)
@@ -535,7 +534,12 @@ func TestClaimStopDraftEventTime(t *testing.T) {
 				t.Fatal(err)
 			}
 			entries := readJournal(t, claimcheck.JournalPath(stateDir))
-			if len(entries) != 1 || entries[0]["outcome"] != tc.want || entries[0]["time_marks"] != nil || stdout.Len() != 0 {
+			if len(entries) == 0 {
+				t.Fatalf("journal %v, stdout %q", entries, stdout.String())
+			}
+			last := entries[len(entries)-1]
+			marks, _ := last["time_marks"].([]any)
+			if last["outcome"] != tc.want || len(marks) != 1 || !strings.Contains(stdout.String(), "Время в ответе") {
 				t.Fatalf("journal %v, stdout %q", entries, stdout.String())
 			}
 		})

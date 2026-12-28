@@ -163,6 +163,8 @@ type TimeMark struct {
 	Text string `json:"text"`
 	// AheadS — на сколько секунд метка позже отправки
 	AheadS int `json:"ahead_s"`
+	// InDraft — метка стоит в самом тексте для людей
+	InDraft bool `json:"in_draft,omitempty"`
 }
 
 // Outcome — что хук отдаёт Claude Code
@@ -233,38 +235,82 @@ const transcriptWait = 15 * time.Second
 // конца файла
 const outboundWait = 2 * time.Second
 
-// Stop судит текст для людей из ответа в конце хода; промпт хука —
-// PromptOutbound. Время в тексте — чаще
-// встреча или релиз, чем проверка, поэтому метки времени не сверяются. Второй
-// ответ после блока (stop_hook_active) судья смотрит, но не возвращает: один
-// круг на ход, его исход — в журнал, откуда его берёт пометка на экране
-// (StopMark)
+// Stop сверяет метки времени каждого ответа в конце хода, а текст для людей из
+// него отдаёт судье; промпт хука — PromptOutbound. Второй ответ после блока
+// (stop_hook_active) судья смотрит, но не возвращает: один круг на ход, его
+// исход — в журнал, откуда его берёт пометка на экране (StopMark)
 func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	started := h.now()
 	entry := Entry{Time: started.Format(time.RFC3339), Session: event.Name, SessionID: event.SessionID,
-		Transcript: event.TranscriptPath, Event: EventStop, Prompt: h.Prompt, Channel: draftChannel}
-	if strings.TrimSpace(event.Draft) == "" {
-		return Outcome{Result: OutcomeSkip}
+		Transcript: event.TranscriptPath, Event: EventStop, Prompt: h.Prompt}
+	late := h.stopLateMarks(event, started)
+	if event.Draft == "" {
+		return h.stopPlain(entry, event, late, started)
+	}
+	entry.Channel = draftChannel
+	if event.StopHookActive {
+		entry.Answer = questioncheck.Excerpt(event.Draft, answerExcerpt)
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.Budget)
 	defer cancel()
-	if event.StopHookActive {
-		return h.secondAnswer(ctx, entry, event, started)
+	judged := entry
+	reason, err := h.stopReason(ctx, event, &judged, started)
+	if err == nil {
+		entry = judged
 	}
-	reason, err := h.stopReason(ctx, event, &entry, started)
-	if err != nil { //nolint:silent-error-handling stopReason logs the failure in the journal before returning
+	if event.StopHookActive {
+		// Второй ответ судья смотрит, но не возвращает. Исход — в полях записи,
+		// без них судья не ответил
+		reason = ""
+	}
+	if reason == "" && len(late) == 0 {
+		switch {
+		case event.StopHookActive:
+			entry.Outcome = OutcomeSecondAnswer
+		case err != nil:
+			return Outcome{Result: judged.Outcome}
+		default:
+			entry.Outcome = OutcomePass
+		}
+		h.finish(entry, started)
 		return Outcome{Result: entry.Outcome}
 	}
-	if reason == "" {
-		entry.Outcome = OutcomePass
-		h.finish(entry, started)
-		return Outcome{Result: OutcomePass}
+	if reason != "" {
+		if err := h.expectReply(event.SessionID, *entry.Final); err != nil {
+			h.warn("claim check return not stored", "error", err)
+		}
+	}
+	return h.stopBlock(entry, reason, late, started)
+}
+
+// stopPlain — ответ без текста для людей: судьи нет, сверяется только время
+func (h Hook) stopPlain(entry Entry, event StopEvent, late []TimeMark, started time.Time) Outcome {
+	switch {
+	case len(late) > 0:
+		if event.StopHookActive {
+			entry.Answer = questioncheck.Excerpt(event.LastMessage, answerExcerpt)
+		}
+		return h.stopBlock(entry, "", late, started)
+	case event.StopHookActive:
+		return Outcome{Result: OutcomeSecondAnswer}
+	case strings.TrimSpace(event.LastMessage) == "":
+		return Outcome{Result: OutcomeSkip}
+	}
+	return Outcome{Result: OutcomePass}
+}
+
+// stopBlock — возврат ответа: reason — причина от судьи, late — метки времени
+func (h Hook) stopBlock(entry Entry, reason string, late []TimeMark, started time.Time) Outcome {
+	if len(late) > 0 {
+		entry.TimeMarks = late
+		if reason == "" {
+			reason = lateReason(late, started)
+		} else {
+			reason += "\n\n" + lateBesideReason(late, started)
+		}
 	}
 	entry.Outcome = OutcomeBlock
 	h.finish(entry, started)
-	if err := h.expectReply(event.SessionID, *entry.Final); err != nil {
-		h.warn("claim check return not stored", "error", err)
-	}
 	return Outcome{Block: true, Reason: reason, Result: OutcomeBlock}
 }
 
@@ -287,18 +333,23 @@ func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, sta
 	return draftReason(*entry, event.Draft), nil
 }
 
-// secondAnswer — Stop после возврата Stop-хука в том же ходе (stop_hook_active):
-// судья зовётся, но возврата не даёт. Исход остаётся в полях записи
-// second_answer, без них — судья не ответил
-func (h Hook) secondAnswer(ctx context.Context, entry Entry, event StopEvent, started time.Time) Outcome {
-	entry.Answer = questioncheck.Excerpt(event.Draft, answerExcerpt)
-	judged := entry
-	if _, err := h.stopReason(ctx, event, &judged, started); err == nil { //nolint:error-checked-only-for-success stopReason logs the failure in the journal before returning
-		entry = judged
+// stopLateMarks — метки ответа и текста для людей в нём позже отправки. Текст
+// сверяется и отдельно: в ответе он часто стоит в кавычках кода, а метки в них
+// считаются цитатой. Второй ответ в одну строку — объяснение, что это за время
+func (h Hook) stopLateMarks(event StopEvent, sent time.Time) []TimeMark {
+	if event.StopHookActive && !strings.Contains(strings.TrimSpace(event.LastMessage), "\n") {
+		return nil
 	}
-	entry.Outcome = OutcomeSecondAnswer
-	h.finish(entry, started)
-	return Outcome{Result: OutcomeSecondAnswer}
+	late := h.lateMarks(event.Draft, sent)
+	for i := range late {
+		late[i].InDraft = true
+	}
+	for _, mark := range h.lateMarks(event.LastMessage, sent) {
+		if !slices.ContainsFunc(late, func(m TimeMark) bool { return m.Text == mark.Text }) {
+			late = append(late, mark)
+		}
+	}
+	return late
 }
 
 // lateMarks — метки текста позже его отправки
@@ -315,8 +366,41 @@ func (h Hook) lateMarks(text string, sent time.Time) []TimeMark {
 
 // lateSendReason — текст отказа письму по меткам позже его отправки
 func lateSendReason(late []TimeMark, sent time.Time) string {
-	return fmt.Sprintf("Время в письме позже его отправки в %s: %s. Если это время проверки, выполни date, перепроверь факт и поставь время из вывода. Если это время будущего события (срок, таймер), отправь то же письмо без изменений: повтор пройдёт без этой проверки.",
-		sent.Format("15:04:05"), quoteLate(late))
+	clock, command := lateClock(late, sent)
+	return fmt.Sprintf("Время в письме позже его отправки в %s: %s. Если это время проверки, выполни %s, перепроверь факт и поставь время из вывода. Если это время будущего события (срок, таймер), отправь то же письмо без изменений: повтор пройдёт без этой проверки.",
+		clock, quoteLate(late), command)
+}
+
+// lateReason — причина возврата ответа по меткам позже его отправки
+func lateReason(late []TimeMark, sent time.Time) string {
+	clock, command := lateClock(late, sent)
+	return fmt.Sprintf("Время в ответе позже его отправки в %s: %s. Если это время проверки, выполни %s, перепроверь факт и поставь время из вывода. Если это время будущего события (срок, таймер), ответь одной строкой, что это за время, и итог не повторяй.", clock, quoteLate(late), command)
+}
+
+// lateBesideReason — то же рядом с возвратом судьи: ответ нужен один
+func lateBesideReason(late []TimeMark, sent time.Time) string {
+	clock, command := lateClock(late, sent)
+	return fmt.Sprintf("Время в ответе позже его отправки в %s: %s. Учти это в том же ответе, отдельного не пиши. Если это время проверки, выполни %s, перепроверь факт и поставь время из вывода, а ошибочное не повторяй. Если это время будущего события (срок, таймер), назови его сроком.", clock, quoteLate(late), command)
+}
+
+// lateClock — время отправки в поясе первой метки и команда, которая его даёт
+func lateClock(late []TimeMark, sent time.Time) (clock, command string) {
+	text := strings.ToLower(late[0].Text)
+	switch {
+	case strings.Contains(text, "по кипру"):
+		if loc, err := time.LoadLocation("Asia/Nicosia"); err == nil {
+			return sent.In(loc).Format("15:04:05 по Кипру"), "TZ=Asia/Nicosia date"
+		}
+	case strings.Contains(text, "мск"):
+		if loc, err := time.LoadLocation("Europe/Moscow"); err == nil {
+			return sent.In(loc).Format("15:04:05 мск"), "TZ=Europe/Moscow date"
+		}
+	case strings.Contains(text, "utc"):
+		return sent.UTC().Format("15:04:05 UTC"), "date -u"
+	case strings.Contains(text, "cet"):
+		return sent.In(time.FixedZone("CET", 3600)).Format("15:04:05 CET"), "date"
+	}
+	return sent.Format("15:04:05"), "date"
 }
 
 func quoteLate(late []TimeMark) string {

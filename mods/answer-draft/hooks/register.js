@@ -175,7 +175,7 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     const query = ['claim-verdict', '--session', await $.session.id(), '--since-ms', String(open.since)]
     const verdict = (await ask($, query)) ?? (await ask($, query))
     const isCompared = COMPARED.includes(verdict?.kind)
-    const mark = redOf(verdict) ?? calmOf(open, { isCompared, isOver: isEnd || !isOwn, isAborted })
+    const mark = redOf(verdict) ?? calmOf(open, { isCompared, isOver: isEnd || !isOwn || verdict?.late, isAborted })
     // Черновик ждёт свежего агента, а прошла ли сверка фактов, понадобится его итогу
     if (mark) await put($, open, mark, fresh)
     else await put($, open, { ...(await read($, open, fresh)).own, facts: isCompared }, fresh)
@@ -189,7 +189,8 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
 
 // Пометка ответа, в котором claim-stop ничего не нашёл; undefined — прежняя.
 // Зелёная — только когда ход ответа кончился и сверка прошла: сбой судьи и
-// пропавшая запись её не дают. Ход пошёл дальше — ответ вернул какой-то Stop-хук. Новый ход бывает раньше, чем обработан конец
+// пропавшая запись её не дают. Ход пошёл дальше — ответ вернул какой-то Stop-хук;
+// late — вернул сам claim-stop из-за времени рядом с текстом, к тексту претензий нет. Новый ход бывает раньше, чем обработан конец
 // прежнего, и ставит ту же пометку
 function calmOf({ then }, { isCompared, isOver, isAborted }) {
   if (isAborted) return { kind: 'aborted' }

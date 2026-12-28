@@ -25,6 +25,9 @@ const (
 type StopMark struct {
 	Kind string `json:"kind"`
 	Note string `json:"note,omitempty"`
+	// Late — ответ вернули только из-за времени рядом с текстом: сам текст
+	// проверен, хотя ход и продолжается
+	Late bool `json:"late,omitempty"`
 }
 
 // ReadStopMark — исход последней проверки Stop сессии session, начатой не
@@ -60,13 +63,26 @@ func ReadStopMark(stateDir, session string, since time.Time) (StopMark, error) {
 }
 
 func (e Entry) stopMark() StopMark {
+	if e.Outcome != OutcomeBlock || e.openFinal() {
+		return e.judgedMark()
+	}
+	// Вернули только из-за времени
+	for _, m := range e.TimeMarks {
+		if m.InDraft {
+			return StopMark{Kind: MarkReturned, Note: "время «" + m.Text + "» позже отправки"}
+		}
+	}
+	e.Outcome = OutcomePass
+	mark := e.judgedMark()
+	mark.Late = true
+	return mark
+}
+
+// judgedMark — пометка по исходу судьи
+func (e Entry) judgedMark() StopMark {
 	switch {
 	case e.Outcome == OutcomeBlock:
-		note := ""
-		if e.openFinal() {
-			note = strings.TrimSpace(*e.Final)
-		}
-		return StopMark{Kind: MarkReturned, Note: note}
+		return StopMark{Kind: MarkReturned, Note: strings.TrimSpace(*e.Final)}
 	case e.Outcome != OutcomePass && e.Outcome != OutcomeSecondAnswer, e.Final == nil:
 		return StopMark{Kind: MarkFailed}
 	case e.openFinal():

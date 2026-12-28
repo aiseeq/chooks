@@ -131,9 +131,8 @@ func parsePatternArgs(name string, args []word) (patternArgs, string) {
 }
 
 // option разбирает опцию args[*i]: длинную (--signal 9, --signal=9),
-// сигнал (-9, -KILL) или связку коротких (-fi, -fu aisee, -s9) — буква со
-// значением берёт остаток слова или следующее слово; i сдвигается на слово
-// значения
+// сигнал (-9, -KILL) или связку коротких (-fi, -fu u, -s9) — буква со значением
+// берёт остаток слова или следующее слово; i сдвигается на слово значения.
 func (pa *patternArgs) option(options map[string]patternOption, args []word, i *int) {
 	a := args[*i].text
 	if strings.HasPrefix(a, "--") {

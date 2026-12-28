@@ -18,11 +18,11 @@ func TestKillGuardForeignUnitsBlock(t *testing.T) {
 	}
 	commands = append(commands,
 		// имя без типа systemctl дополняет .service; прочие типы run-*
-		`systemctl --user stop worker-job-1117-1029-audit-thunk`,
+		`systemctl --user stop worker-job-1111-1111-audit-thunk`,
 		`systemctl --user stop run-u123`,
 		`systemctl --user stop run-sleep.scope`,
 		`systemctl --user stop run-r0123abcd.timer`,
-		`systemctl --user stop agent-chooks-master-1331786-r1.scope worker-x.service`,
+		`systemctl --user stop agent-shop-master-1331786-r1.scope worker-x.service`,
 		`sudo systemctl stop run-u5.service`,
 		`systemctl --user --now disable worker-x.service`,
 		// юнит из переменной, ввода, шаблоном

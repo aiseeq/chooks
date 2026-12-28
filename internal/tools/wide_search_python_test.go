@@ -2,8 +2,8 @@ package tools
 
 import "testing"
 
-// Обход транскриптов, который подсказка раньше пропускала (тикет
-// wide-search-python-glob): команды пяти случаев, сокращённые до обхода
+// Обход транскриптов, который подсказка раньше пропускала: команды пяти
+// случаев, сокращённые до обхода
 func TestWideSearchTranscriptCases(t *testing.T) {
 	const home = "/home/u"
 	cases := []struct{ name, command, walk string }{
@@ -59,7 +59,7 @@ func TestWideSearchPython(t *testing.T) {
 		{"Path по частям", heredoc("root = Path.home() / '.claude' / 'projects'\nroot.rglob('*.jsonl')"), true},
 		{"Path.glob от дома", heredoc("Path.home().glob('.claude/projects/*/*.jsonl')"), true},
 		{"rglob codex", heredoc("Path('/home/u/.codex/sessions').rglob('rollout-*.jsonl')"), true},
-		{"весь проект", heredoc("glob.glob('/home/u/.claude/projects/-home-u-git-dream/*.jsonl')"), true},
+		{"весь проект", heredoc("glob.glob('/home/u/.claude/projects/-home-u-git-shop-master/*.jsonl')"), true},
 		{"субагенты всех сеансов", heredoc("glob.glob('/home/u/.claude/projects/*/*/subagents/agent-*.jsonl')"), true},
 		{"tee и запуск", "tee /tmp/a.py <<'E' >/dev/null\nglob.glob('/home/u/.claude/projects/*/*.jsonl')\nE\npython3 /tmp/a.py", true},
 		{"запись от cwd, запуск", "cd /tmp && cat > a.py <<'E'\nglob.glob('/home/u/.claude/projects/*/*.jsonl')\nE\npython3 -I /tmp/a.py", true},
@@ -79,25 +79,25 @@ func TestWideSearchPython(t *testing.T) {
 		{"шаблон в переменной, expanduser", heredoc("pat='~/.claude/projects/*/*.jsonl'\nglob.glob(os.path.expanduser(pat))"), true},
 		{"from glob import glob", heredoc("from glob import glob\nglob('/home/u/.claude/projects/*/*.jsonl')"), true},
 		{"проект из переменной", heredoc("R='/home/u/.claude/projects'\nglob.glob(f'{R}/{p}/*.jsonl')"), true},
-		{"папка проекта отдельной строкой", heredoc("d='/home/u/.claude/projects/-home-u-git-dream'\nglob.glob(d+'/*.jsonl')"), true},
+		{"папка проекта отдельной строкой", heredoc("d='/home/u/.claude/projects/-home-u-git-shop-master'\nglob.glob(d+'/*.jsonl')"), true},
 		{"класс символов вместо имени", heredoc("glob.glob('/home/u/.claude/projects/*/[a-f]*.jsonl')"), true},
 		{"субагенты через **", heredoc("glob.glob('/home/u/.claude/projects/**/subagents/*.jsonl', recursive=True)"), true},
 
-		{"шаблон одного сеанса в переменной", heredoc("pat='/home/u/.claude/projects/*/7535c60c*.jsonl'\nglob.glob(pat)"), false},
+		{"шаблон одного сеанса в переменной", heredoc("pat='/home/u/.claude/projects/*/11111111*.jsonl'\nglob.glob(pat)"), false},
 		{"subagents сеанса из переменных", heredoc("R='/home/u/.claude/projects'\nd=os.path.join(R,p,sid)\nglob.glob(d+'/subagents/*.jsonl')"), false},
 		{"файл от корня, glob в другой папке", heredoc("R='/home/u/.claude/projects'\nopen(R+'/-x/abc.jsonl')\nglob.glob('out/*.jsonl')"), false},
 		{"начало имени сеанса из переменной", heredoc("R='/home/u/.claude/projects'\nos.chdir(R+'/-x')\nglob.glob(sid+'*.jsonl')"), false},
 		{"временный дом по частям", heredoc("glob.glob(os.path.join('/tmp/stand/.claude','projects','*','*.jsonl'))\nglob.glob(R+'/*/*.jsonl')"), false},
 		{"временный дом", heredoc("glob.glob('/tmp/stand/.claude/projects/*/*.jsonl')"), false},
 		{"запуск одноимённого файла", "cat > /tmp/a/run.py <<'E'\nglob.glob('/home/u/.claude/projects/*/*.jsonl')\nE\npython3 /tmp/b/run.py", false},
-		{"один названный файл", heredoc("for l in open('/home/u/.claude/projects/-home-u-git-dream/eec08882-29ee.jsonl'): pass"), false},
-		{"один файл и чужой glob", heredoc("open('/home/u/.claude/projects/-home-u-git-dream/eec08882.jsonl')\nglob.glob('/proc/1/task/*')"), false},
-		{"один сеанс по началу имени", heredoc("f=glob.glob('/home/u/.claude/projects/-home-u-work/7535c60c*.jsonl')[0]"), false},
-		{"один сеанс в любом проекте", heredoc("glob.glob('/home/u/.claude/projects/*/7535c60c*.jsonl')"), false},
+		{"один названный файл", heredoc("for l in open('/home/u/.claude/projects/-home-u-git-shop-master/22222222-29ee.jsonl'): pass"), false},
+		{"один файл и чужой glob", heredoc("open('/home/u/.claude/projects/-home-u-git-shop-master/22222222.jsonl')\nglob.glob('/proc/1/task/*')"), false},
+		{"один сеанс по началу имени", heredoc("f=glob.glob('/home/u/.claude/projects/-home-u-git-billing/11111111*.jsonl')[0]"), false},
+		{"один сеанс в любом проекте", heredoc("glob.glob('/home/u/.claude/projects/*/11111111*.jsonl')"), false},
 		{"имя сеанса из переменной", heredoc("R='/home/u/.claude/projects'\nglob.glob(R+'/*/'+sid+'.jsonl')"), false},
 		{"имя сеанса в f-строке", heredoc("glob.glob(f'/home/u/.claude/projects/*/{sid}*.jsonl')"), false},
-		{"всё внутри одного сеанса", heredoc("glob.glob('/home/u/.claude/projects/-home-u-work/7535c60c*/**/*.jsonl',recursive=True)"), false},
-		{"subagents одного сеанса", heredoc("b='/home/u/.claude/projects/-home-u-git-dream/eec08882'\nglob.glob(b+'/subagents/*.jsonl')"), false},
+		{"всё внутри одного сеанса", heredoc("glob.glob('/home/u/.claude/projects/-home-u-git-billing/11111111*/**/*.jsonl',recursive=True)"), false},
+		{"subagents одного сеанса", heredoc("b='/home/u/.claude/projects/-home-u-git-shop-master/22222222'\nglob.glob(b+'/subagents/*.jsonl')"), false},
 		{"один день codex", heredoc("glob.glob('/home/u/.codex/sessions/2026/12/18/*.jsonl')"), false},
 		{"список проектов", heredoc("glob.glob('/home/u/.claude/projects/*')"), false},
 		{"корень рядом, glob по репо", heredoc("h='/home/u/.claude/projects'\nglob.glob(home+'/git/*')\nPath('docs').rglob('*.md')"), false},

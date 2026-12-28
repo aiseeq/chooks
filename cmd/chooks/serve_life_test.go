@@ -741,9 +741,8 @@ func (l frozenErrorLogger) Error(msg string, args ...any) {
 	l.Logger.Error(msg, args...)
 }
 
-// hook-timeouts-1203: 02.12 02:53 и 13:46, 03.12 03:51 сторож сработал в срок,
-// но ответ прокси ждал строки Error в лог, запись которой стояла, и хук убит по
-// таймауту. Ответ уходит до строки лога
+// Сторож сработал в срок, но ответ прокси ждал записи строки Error в лог и
+// хук был убит по таймауту. Ответ уходит до строки лога.
 func TestServeStuckHandlerFrozenLog(t *testing.T) {
 	thaw, release := make(chan struct{}), make(chan struct{})
 	ts := startServer(t, func(context.Context, hookctx.Context, string) int {
@@ -1551,8 +1550,8 @@ func TestSystemdSocketUnit(t *testing.T) {
 	t.Logf("starts:\n%s\nfallbacks: %q; daemon unavailable: %d", readFile(t, filepath.Join(home, "starts")), lines(readFile(t, runs)), len(unavailable))
 }
 
-// TestSystemdCrashRestart — падение демона (тикет hooks-daemon): демон под
-// временным socket unit со свойствами боевого падает — выход с кодом 3 по
+// TestSystemdCrashRestart — падение демона: демон под временным socket unit со
+// свойствами боевого падает — выход с кодом 3 по
 // флагу, тестовый флаг падения вместо сигнала (dev-process, «Тестирование»).
 // Поднятый systemd демон ждёт, пока тест снимет флаг, поэтому следующий хук
 // детерминированно уходит в CLI: там он судится по-настоящему (отказ

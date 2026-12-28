@@ -18,7 +18,7 @@ func TestKillGuardSessionEndBlocks(t *testing.T) {
 		`systemctl --user set-property "$U" MemoryMax=1M`,
 		// имя команды из подстановки: аргументы — разрушающий вызов
 		"`echo systemctl` --user stop plasma-kwin_wayland.service",
-		`$(echo loginctl) terminate-user aisee`,
+		`$(echo loginctl) terminate-user u`,
 		`$(echo systemctl) --user set-property agent-x-1.scope MemoryMax=1M`,
 		// KDE: выход из сеанса, остановка панели и композитора
 		`qdbus org.kde.Shutdown /Shutdown org.kde.Shutdown.logout`,

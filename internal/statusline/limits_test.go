@@ -86,7 +86,7 @@ func TestMergeWeeklyLimitStaleSessionKeepsMax(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "limits.json")
 	base := time.Date(2026, 10, 21, 1, 31, 13, 0, time.UTC)
 	merge(t, path, 61, workResets, "demu", base)
-	merged, verdict := merge(t, path, 57, workResets, "git-admin", base.Add(47*time.Second))
+	merged, verdict := merge(t, path, 57, workResets, "Иван", base.Add(47*time.Second))
 	if verdict != weekStale || merged.used != 61 {
 		t.Errorf("старая доля: %v, полоса %v, ожидалось 61", verdict, merged.used)
 	}

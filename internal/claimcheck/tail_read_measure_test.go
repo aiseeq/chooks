@@ -105,8 +105,8 @@ func readChars(t *testing.T) int64 {
 }
 
 // Вход судьи последнего ответа строится по хвосту транскрипта: длинная
-// история сессии перед ходом не читается (тикет io-freeze-user-freeze — Stop
-// читал транскрипт в 667 МБ с начала дважды и держал его разобранным в памяти)
+// история сессии перед ходом не читается: прежде Stop дважды читал транскрипт
+// размером 667 МБ с начала и держал его разобранным в памяти.
 func TestStopInputReadsTailOnly(t *testing.T) {
 	path := longTranscript(t)
 	h := testHook(t, nil)
@@ -131,7 +131,7 @@ func TestSendInputReadsTailOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	letter := ev("assistant", "2026-01-01T00:00:04Z", []any{map[string]any{"type": "tool_use", "id": "send1", "name": "SendMessage", "input": map[string]any{"to": "git-admin", "message": "письмо"}}})
+	letter := ev("assistant", "2026-01-01T00:00:04Z", []any{map[string]any{"type": "tool_use", "id": "send1", "name": "SendMessage", "input": map[string]any{"to": "Иван", "message": "письмо"}}})
 	b, err := json.Marshal(letter)
 	if err != nil {
 		t.Fatal(err)

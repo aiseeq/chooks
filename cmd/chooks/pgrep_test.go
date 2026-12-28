@@ -112,11 +112,11 @@ func TestWebFetchEffortSilent(t *testing.T) {
 		config *core.Config
 		input  string
 	}{
-		"явный max": {config, `{"subagent_type":"web-fetch","prompt":"x","effort":"max"}`},
-		"явный low": {config, `{"subagent_type":"web-fetch","prompt":"x","effort":"low"}`},
-		"fighter":   {config, `{"subagent_type":"fighter","prompt":"x"}`},
-		"без типа":  {config, `{"prompt":"x"}`},
-		"выключен":  {off, `{"subagent_type":"web-fetch","prompt":"x"}`},
+		"явный max":   {config, `{"subagent_type":"web-fetch","prompt":"x","effort":"max"}`},
+		"явный low":   {config, `{"subagent_type":"web-fetch","prompt":"x","effort":"low"}`},
+		"shop-worker": {config, `{"subagent_type":"shop-worker","prompt":"x"}`},
+		"без типа":    {config, `{"prompt":"x"}`},
+		"выключен":    {off, `{"subagent_type":"web-fetch","prompt":"x"}`},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

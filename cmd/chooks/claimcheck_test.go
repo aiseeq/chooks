@@ -183,12 +183,12 @@ func readJournal(t *testing.T, path string) []map[string]any {
 	return out
 }
 
-const claimLetter = "git-admin, тест прошёл."
+const claimLetter = "Иван, тест прошёл."
 
 func letterTranscript(t *testing.T, dir string) string {
 	t.Helper()
-	human, _ := json.Marshal("напиши git-admin итог")
-	call, _ := json.Marshal(map[string]any{"to": "git-admin", "message": claimLetter})
+	human, _ := json.Marshal("напиши Иван итог")
+	call, _ := json.Marshal(map[string]any{"to": "Иван", "message": claimLetter})
 	lines := []string{
 		`{"type":"user","message":{"role":"user","content":` + string(human) + `},"uuid":"u1","timestamp":"2026-11-23T00:00:00Z","origin":{"kind":"human"},"sessionId":"s"}`,
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"SendMessage","input":` + string(call) + `}]},"uuid":"a1","timestamp":"2026-11-23T00:00:05Z","sessionId":"s"}`,
@@ -234,7 +234,7 @@ func TestLetterJudgesCombined(t *testing.T) {
 			ctx := context.WithValue(hookctx.WithRequest(context.Background(), req), claimDepsKey{}, deps)
 			config, logger := silentConfigNoEnv(t)
 			input, _ := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "tool_name": "SendMessage",
-				"tool_use_id": "toolu_1", "tool_input": map[string]any{"to": "git-admin", "message": claimLetter}})
+				"tool_use_id": "toolu_1", "tool_input": map[string]any{"to": "Иван", "message": claimLetter}})
 			started := time.Now()
 			runUnderstandCheck(ctx, input, config, logger, &stdout)
 			elapsed := time.Since(started)
@@ -344,7 +344,7 @@ func TestLostJudgeHooksDoNotCallJudgeAgain(t *testing.T) {
 				configText = strings.Replace(configText, "understand_check: {enabled: false}", "understand_check: {enabled: true}\n  claim_check: {enabled: false}", 1)
 				transcript := letterTranscript(t, e.root)
 				input, _ = json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "tool_name": "SendMessage",
-					"tool_use_id": "toolu_1", "tool_input": map[string]any{"to": "git-admin", "message": claimLetter}})
+					"tool_use_id": "toolu_1", "tool_input": map[string]any{"to": "Иван", "message": claimLetter}})
 				deps.understand = fixedUnderstandAsker{calls: &calls}
 			} else {
 				answer := stopDraft
@@ -416,7 +416,7 @@ func TestLostUnderstandCheckRecoversStoredDenial(t *testing.T) {
 	}
 	transcript := letterTranscript(t, e.root)
 	input, _ := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "tool_name": "SendMessage",
-		"tool_use_id": "toolu_1", "tool_input": map[string]any{"to": "git-admin", "message": claimLetter}})
+		"tool_use_id": "toolu_1", "tool_input": map[string]any{"to": "Иван", "message": claimLetter}})
 	var stdout, stderr bytes.Buffer
 	request := e.request(&stdout)
 	request.ConfigPath = configPath
@@ -561,8 +561,7 @@ func writeStopTranscript(t *testing.T, dir, answer string) string {
 
 // Учётку судьи выбирает worker account pick на каждый вызов. codex выходит с
 // ненулевым кодом, а отказ по кредитам — turn.failed в JSON stdout: его полный
-// текст уходит worker (--out --why), вызов идёт на замену (тикет
-// claimcheck-account-single-1216)
+// текст уходит worker (--out --why), вызов идёт на замену.
 func TestClaimStopFailoverByWorkerPick(t *testing.T) {
 	e := newClaimEnv(t)
 	answer := stopDraft
@@ -813,14 +812,14 @@ func TestOutboundFromAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	letter, _ := json.Marshal(claimAnswerFlag)
-	answer, _ := json.Marshal(`{"final":"PROJ-2628 ждёт ответа Олега","sourced":false,"evidence":"переписка","marked":false}`)
+	answer, _ := json.Marshal(`{"final":"SHOP-111 ждёт ответа Олега","sourced":false,"evidence":"переписка","marked":false}`)
 	if !bytes.Contains(script, letter) {
 		t.Fatal("stub answer not found")
 	}
 	if err := os.WriteFile(codex, bytes.Replace(script, letter, answer, 1), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	command := `curl -X POST "$JIRA/rest/api/3/issue/PROJ-2628/comment" -d '{"body":"PROJ-2628 ждёт ответа Олега"}'`
+	command := `curl -X POST "$JIRA/rest/api/3/issue/SHOP-111/comment" -d '{"body":"SHOP-111 ждёт ответа Олега"}'`
 	call, err := json.Marshal(map[string]any{"command": command})
 	if err != nil {
 		t.Fatal(err)
@@ -830,7 +829,7 @@ func TestOutboundFromAgent(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(agentPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	human := `{"type":"user","message":{"role":"user","content":"отпиши в PROJ-2628"},"uuid":"u1","timestamp":"2026-11-23T00:00:00Z","sessionId":"s"}`
+	human := `{"type":"user","message":{"role":"user","content":"отпиши в SHOP-111"},"uuid":"u1","timestamp":"2026-11-23T00:00:00Z","sessionId":"s"}`
 	rows := human + "\n" + `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":` + string(call) + `}]},"uuid":"a1","timestamp":"2026-11-23T00:00:05Z","sessionId":"s"}` + "\n"
 	for path, text := range map[string]string{mainPath: human + "\n", agentPath: rows} {
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
@@ -864,16 +863,15 @@ func (a inputAsker) Ask(_ context.Context, _, input string) (string, questionche
 	return `{"final":"","sourced":true,"evidence":"","marked":false}`, questioncheck.Usage{}, nil
 }
 
-// Записи вызова в транскрипте ещё нет: судья видит команду из события хука
-// (outbound-transcript-late-1222)
+// Записи вызова в транскрипте ещё нет: судья видит команду из события хука.
 func TestOutboundCallNotInTranscript(t *testing.T) {
 	e := newClaimEnv(t)
 	transcript := filepath.Join(e.root, "s.jsonl")
-	human := `{"type":"user","message":{"role":"user","content":"закрой PROJ-2628 и отпиши"},"uuid":"u1","timestamp":"2026-11-23T00:00:00Z","sessionId":"s"}`
+	human := `{"type":"user","message":{"role":"user","content":"закрой SHOP-111 и отпиши"},"uuid":"u1","timestamp":"2026-11-23T00:00:00Z","sessionId":"s"}`
 	if err := os.WriteFile(transcript, []byte(human+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	command := `curl -X POST "$JIRA/rest/api/3/issue/PROJ-2628/transitions" -d '{"transition":{"id":"31"}}' && curl -X POST "$JIRA/rest/api/3/issue/PROJ-2628/comment" -d '{"body":"PROJ-2628 закрыта"}'`
+	command := `curl -X POST "$JIRA/rest/api/3/issue/SHOP-111/transitions" -d '{"transition":{"id":"31"}}' && curl -X POST "$JIRA/rest/api/3/issue/SHOP-111/comment" -d '{"body":"SHOP-111 закрыта"}'`
 	input, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": transcript, "tool_name": "Bash",
 		"tool_use_id": "toolu_1", "tool_input": map[string]any{"command": command}})
 	if err != nil {
@@ -887,7 +885,7 @@ func TestOutboundCallNotInTranscript(t *testing.T) {
 	ctx := context.WithValue(hookctx.WithRequest(context.Background(), e.request(&stdout)), claimDepsKey{}, deps)
 	config, logger := silentConfig(t)
 	runUnderstandCheck(ctx, input, config, logger, &stdout)
-	if !strings.Contains(judged, "PROJ-2628 закрыта") || !strings.Contains(judged, "/transitions") {
+	if !strings.Contains(judged, "SHOP-111 закрыта") || !strings.Contains(judged, "/transitions") {
 		t.Fatalf("judge input without the call: %q, stdout %q", judged, stdout.String())
 	}
 }

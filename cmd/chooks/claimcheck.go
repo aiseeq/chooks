@@ -26,8 +26,7 @@ import (
 // включает строка claim-stop в settings.json, письма — строка understand-check
 const claimCheckTool = "claim_check"
 
-// Судья claim-check — luna/high, промпт v3: пользователь 22.11 23:41 CET (tl
-// 27d21ddd:21337) «Включайте хук на luna high v3»
+// Судья claim-check использует модель luna/high и промпт v3.
 const (
 	claimModel  = "luna"
 	claimEffort = "high"
@@ -260,9 +259,9 @@ func outboundConfig(config *core.Config) *core.Config {
 	return &outbound
 }
 
-// runClaimOutbound проверяет текст людям из команды Bash (тикет
-// outbound-claim-check-1221): все каналы команды — одним судьёй. Файл тела,
-// который не прочитать до запуска, — в журнал, текст судится без него
+// runClaimOutbound проверяет текст людям из команды Bash: все каналы команды —
+// одним судьёй. Файл тела, который не прочитать до запуска, уходит в журнал,
+// а текст судится без него.
 func runClaimOutbound(ctx context.Context, input *core.ToolInput, sends []tools.Outbound, config *core.Config, logger core.Logger) claimcheck.Outcome {
 	var channels, texts, unreadable []string
 	var rebuilt []tools.Rebuilt

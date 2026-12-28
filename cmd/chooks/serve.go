@@ -533,7 +533,7 @@ func (s *server) executeWatched(ctx context.Context, request hookctx.Context, wi
 		s.logger.Debug("daemon: stuck message not written", "hook", wire.Subcommand, "error", err)
 	}
 	// Строка лога — в горутине: запись в лог бывает стоит секундами (фриз
-	// диска), и ответ прокси не должен её ждать (hook-timeouts-1203)
+	// диска), и ответ прокси не должен её ждать.
 	go func() {
 		s.logger.Error("daemon: hook handler stuck past its deadline, slot held", "hook", wire.Subcommand, "pid", wire.PID,
 			"stuck", stuck, "slots", cap(s.sem))
@@ -663,10 +663,9 @@ func admitRequest(wire hookwire.Request, peerPID int) (admitted, string) {
 }
 
 // daemonAbsoluteEnv — переменные-пути, относительное значение которых демон
-// не обслуживает (тикет hooks-daemon, записи 07:40 и 10:39 22.11): CLI
-// разрешает их от своего cwd, демон — только повтором. ZONEINFO,
-// XDG_CONFIG_HOME, XDG_CACHE_HOME и CLAUDE_PROJECT_DIR — сверх списка, по тому
-// же правилу
+// не обслуживает. CLI разрешает их от своего cwd, демон — только повтором.
+// ZONEINFO, XDG_CONFIG_HOME, XDG_CACHE_HOME и CLAUDE_PROJECT_DIR — сверх
+// списка, по тому же правилу.
 var daemonAbsoluteEnv = []string{
 	string(hookctx.EnvHome), string(hookctx.EnvRuntimeDir), string(hookctx.EnvTmpDir), string(hookctx.EnvStateHome),
 	string(hookctx.EnvClaudeConfigDir), string(hookctx.EnvModelsApproved), string(hookctx.EnvClaudeCodeTmpDir),

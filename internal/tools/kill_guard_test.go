@@ -133,7 +133,7 @@ func TestKillGuardBlocks(t *testing.T) {
 		"sudo -u a sudo -s <<E\nkill $p\nE",
 		`nice -n 5 sudo -s <<< 'kill 1500'`,
 		"timeout 5 sudo -i <<'E'\nkill -9 2100\nE",
-		// kill за ключевым словом оболочки (тикет kill-guard-gaps)
+		// kill за ключевым словом оболочки
 		`for p in $(pgrep -f foo); do kill $p; done`,
 		`if kill $PID; then echo x; fi`,
 		`if true; then echo; else kill 1500; fi`,
@@ -145,8 +145,8 @@ func TestKillGuardBlocks(t *testing.T) {
 		`builtin kill 1500`,
 		// скрипт sh -c и eval — те же команды
 		// в тикете — $PPID; та же ветка вычисляемого PID, $PPID в литерале
-		// glint (signal-implicit-target, строгое правило) считает исполняемым сигналом родителю:
-		// данные таблицы через поле структуры он не отличает от shell (тикет glint signal-table-through-struct-field отклонён)
+		// glint (signal-implicit-target, строгое правило) считает исполняемым сигналом
+		// родителю: данные таблицы через поле структуры он не отличает от shell.
 		`bash -c 'kill -9 $PID'`,
 		`sh -c "pkill -f claude"`,
 		`bash -lc 'kill 1500'`,
@@ -160,15 +160,15 @@ func TestKillGuardBlocks(t *testing.T) {
 		`echo a(b); kill 455274`,
 		`bash -c 'echo a(b); kill 455274'`,
 		// фильтр без шаблона выбирает все процессы пользователя, родителя, терминала
-		`pkill -u aisee`,
-		`killall -u aisee`,
+		`pkill -u u`,
+		`killall -u u`,
 		`pkill -P 1`,
 		`pkill -t pts/1`,
 		`killall5`,
 		`killall5 -9`,
 		// -l у pkill не список сигналов (это флаг pgrep): справкой не считается
-		`pkill -l -u aisee`,
-		// обходы из проверки kill-guard-gaps (тикет kill-guard-gaps-2):
+		`pkill -l -u u`,
+		// обходы из проверки:
 		// \ оболочка снимает
 		`\kill -9 $PID`,
 		`k\ill -9 $PID`,
@@ -184,7 +184,7 @@ func TestKillGuardBlocks(t *testing.T) {
 		`bash -O extglob -c 'kill -9 $PID'`,
 		`bash --rcfile /dev/null -c 'kill 1500'`,
 		// значения опций обёрток
-		`sudo -u aisee kill $PID`,
+		`sudo -u u kill $PID`,
 		`nice -n 10 kill $PID`,
 		`timeout -s 9 5 kill $PID`,
 		`FOO=1 kill $PID`,
@@ -208,35 +208,35 @@ func TestKillGuardBlocks(t *testing.T) {
 		`find . -execdir kill -9 {} \;`,
 		`find . -ok kill 1500 \;`,
 		`find . -okdir kill 1500 \;`,
-		`systemd-run --user --scope pkill -u aisee`,
+		`systemd-run --user --scope pkill -u u`,
 		`ionice -c 3 kill 1500`,
 		// строка-скрипт
 		`watch -n1 'kill -9 $PID'`,
-		`watch -n 1 pkill -u aisee`,
+		`watch -n 1 pkill -u u`,
 		`trap 'kill -9 $PID' EXIT`,
 		`trap 'kill 1500' EXIT`,
-		`su aisee -c 'kill 1500'`,
-		`runuser -u aisee --command='kill 1500'`,
-		`env -S 'pkill -u aisee'`,
+		`su u -c 'kill 1500'`,
+		`runuser -u u --command='kill 1500'`,
+		`env -S 'pkill -u u'`,
 		`env -i -S'kill 1500'`,
 		`env --split-string='kill 1500'`,
 		`env -u HOME -- kill 1500`,
-		// полный разбор оболочки (тикет kill-guard-shellcmd): имя из
+		// полный разбор оболочки: имя из
 		// переменной, ANSI-C кавычки, функции, coproc, склеенные опции
 		`K=kill; $K -9 $PID`,
 		`$'kill' -9 $PID`,
-		`$'pkill' -u aisee`,
+		`$'pkill' -u u`,
 		`function f { kill -9 $PID; }; f`,
 		`f() { kill 1500; }; f`,
 		`coproc K { kill -9 $PID; }`,
-		`sudo -iu aisee kill -9 $PID`,
-		`sudo -Eu aisee kill 1500`,
+		`sudo -iu u kill -9 $PID`,
+		`sudo -Eu u kill 1500`,
 		`$(echo kill) -9 1500`,
-		"`echo pkill` -u aisee",
+		"`echo pkill` -u u",
 		`K=xargs; pgrep foo | $K kill`,
 		`K=pkill; $K -f "$NAME"`,
 		// оболочка исполняет текст из ввода, который shellcmd не прочитал
-		// (тикет kill-guard-script-input): kill в нём не виден как вызов
+		// kill в нём не виден как вызов
 		`echo 'kill 1' | tee | bash`,
 		`{ echo kill 1; } | bash`,
 		`printf '%s' 'kill 1 #\c' | bash`,
@@ -246,8 +246,8 @@ func TestKillGuardBlocks(t *testing.T) {
 		`. <(echo kill 1)`,
 		`bash < <(echo kill 1)`,
 		`echo kill 1 | bash -`,
-		// скрипт eval и sh -c с подстановкой и ввод, который xargs -I
-		// подставляет в скрипт (тикет kill-guard-stdin-gaps)
+		// скрипт eval и sh -c с подстановкой и ввод, который xargs -I подставляет
+		// в скрипт
 		`eval "$(echo kill 1)"`,
 		`eval $(echo kill 1)`,
 		`bash -c "$(echo kill 1)"`,
@@ -255,16 +255,16 @@ func TestKillGuardBlocks(t *testing.T) {
 		`echo kill 1 | xargs -I{} bash -c {}`,
 		`echo kill 1 | xargs -n 1 -I % sh -c '%'`,
 		`echo kill 1 | xargs -i bash -c {}`,
-		// те же признаки на shellcmd без своего лексера (тикет
-		// kill-guard-shellcmd): скрипт с подстановкой у watch, trap, su -c и
+		// Те же признаки на shellcmd без своего лексера: скрипт с подстановкой у
+		// watch, trap, su -c и sh -c, ввод в скрипт за обёрткой и имя из
 		// у sh -c, который shellcmd разобрал ($X раскроется до запуска
 		// оболочки), ввод в скрипт за обёрткой, имя из
 		// переменной перед kill
 		`X='; kill -9 -1'; bash -c "echo $X"`,
 		`watch "$X"; kill 455274`,
 		`trap "$X" EXIT; kill 455274`,
-		`su aisee -c "$X"; kill 455274`,
-		`runuser -u aisee -c "$X"; kill 455274`,
+		`su u -c "$X"; kill 455274`,
+		`runuser -u u -c "$X"; kill 455274`,
 		`eval "echo $X"; kill 455274`,
 		`echo 'x; kill 1' | xargs -I{} sh -c 'echo {}'`,
 		`echo 'x; kill 1' | xargs -I {} nice sh -c 'echo {}'`,
@@ -362,7 +362,7 @@ func TestKillGuardBlocks(t *testing.T) {
 		// за sudo, и за обёртками перед sudo тоже
 		`sudo -u root -- X=1 kill -9 -1`,
 		`sudo -u root -- X=a/b kill 1`,
-		`nice sudo -u aisee -- X=1 Y=2 kill 1500`,
+		`nice sudo -u u -- X=1 Y=2 kill 1500`,
 		`sudo -E X=1 kill 1`,
 		`sudo X=1 Y=2 kill 1500`,
 		`sudo X=1 timeout 5 kill 2100`,
@@ -437,7 +437,7 @@ func TestKillGuardParseErrorReason(t *testing.T) {
 }
 
 // Самоссылка через eval в подстановке разбирается (akit v1.104.0): отказ
-// называет цель kill, а не ошибку разбора (tl 34ec935c:51701)
+// указывает цель kill, а не ошибку разбора
 func TestKillGuardEvalSelfReference(t *testing.T) {
 	if r := validateKill(t, `V=$(eval echo $V); sudo ls`); !r.IsValid {
 		t.Errorf("команда без kill получила отказ: %v", r.Suggestions)
@@ -481,7 +481,7 @@ func TestKillGuardAllows(t *testing.T) {
 		`pkill -f '[f]arm-reflect-longcat'`,
 		`pkill -x sleep`,
 		// якорь $ в литеральном шаблоне — не подстановка (ложные отказы
-		// 02–09.12: af9810c5:90, ad6c34b0:82, ac04ae5e:55, a7796e4b:188)
+		// Литеральный якорь $ не считается подстановкой.
 		`pkill '^cat$'`,
 		`pkill ^cat$`,
 		`pkill -f 'sleep 30$'`,
@@ -509,7 +509,7 @@ func TestKillGuardAllows(t *testing.T) {
 		`kill -TERM 455274 &>/dev/null`,
 		`kill 455274 2> /tmp/kill.err`,
 		// тело here-doc для файла или утилиты — текст, не команды (ложный
-		// отказ aguard-master 27.10: комментарий «(kill -TERM, --resume)» в sub)
+		// ложный отказ: комментарий «(kill -TERM, --resume)» в sub)
 		"sed -n 1,2p decide.go && sub <<'EOF'\ndecide.go\n// замер 27.10 (kill -TERM, --resume) и (kill -TERM, -p --resume /compact)\nEOF",
 		"cat > note.md <<-EOF\n\tkill $p\n\tEOF\nkill 455274",
 		"graft commit -m \"fix: сброс\n(kill -TERM, --resume) и kill $p\"",
@@ -520,15 +520,15 @@ func TestKillGuardAllows(t *testing.T) {
 		`time kill 455274`,
 		`bash -c 'kill 455274'`,
 		`eval "kill 455274"`,
-		`pkill -u aisee -x sleep`,
+		`pkill -u u -x sleep`,
 		`killall -l`,
-		// ложные отказы из проверки kill-guard-gaps: комментарий и сигнал 0
+		// Комментарии и сигнал 0 не должны вызывать отказ.
 		`echo hi # later; kill it`,
 		"echo hi\n# kill $p\nls",
 		`echo a#b; kill 455274`,
-		`pkill -0 -u aisee`,
-		`pkill --signal 0 -u aisee`,
-		`killall -s 0 -u aisee`,
+		`pkill -0 -u u`,
+		`pkill --signal 0 -u u`,
+		`killall -s 0 -u u`,
 		`kill \
   455274`,
 		`bash <<< 'kill 455274'`,
@@ -553,7 +553,7 @@ func TestKillGuardAllows(t *testing.T) {
 		`$(git rev-parse --show-toplevel)/scripts/x.sh; echo kill`,
 		`f() { kill 455274; }; f`,
 		`K=kill; $K 455274`,
-		`sudo -iu aisee kill -0 455274`,
+		`sudo -iu u kill -0 455274`,
 		`pkill --help`,
 		`pkill -V`,
 		`killall --version`,

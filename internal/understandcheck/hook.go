@@ -43,7 +43,7 @@ type Call struct {
 	AgentID        string
 	Tool           string
 	Input          json.RawMessage
-	// Name — имя сессии Claude Code (lead, work-admin), если известно
+	// Name — имя сессии Claude Code (например, lead), если известно
 	Name string
 }
 

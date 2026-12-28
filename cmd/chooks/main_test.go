@@ -388,7 +388,7 @@ func TestWatchArgsCarryUrgency(t *testing.T) {
 // дата — находки; без --doc вывод прежний (снят бинарём до правки 15.11)
 func TestStyleCmdDoc(t *testing.T) {
 	clean := "## Итоги встречи 14.11\n\n| Задача | Кто |\n|---|---|\n" +
-		"| [PROJ-12](https://jira.example/browse/PROJ-12) | Егор |\n\n" +
+		"| [PROJ-12](https://jira.example/browse/PROJ-12) | Иван |\n\n" +
 		"- **Решение:** выкатка в пятницу 21.11\n- проверка во вторник, 18.11\n"
 	if out, code := runStyle(t, clean, "--doc", "--keys", "PROJ", "-"); code != exitAllowed || out != "" {
 		t.Fatalf("чистая сводка: код %d, вывод %q", code, out)
@@ -407,7 +407,7 @@ func TestStyleCmdDoc(t *testing.T) {
 	oldClean := "1: markdown-заголовок: \"## Итоги встречи 14.11\", нужно: обычный текст без решёток\n" +
 		"3: markdown-таблица: \"| Задача | Кто |\", нужно: строки '- ' или текст без таблицы\n" +
 		"4: markdown-таблица: \"|---|---|\", нужно: строки '- ' или текст без таблицы\n" +
-		"5: markdown-таблица: \"| [PROJ-12](https://jira.example/browse/PROJ-12) | Егор |\", нужно: строки '- ' или текст без таблицы\n" +
+		"5: markdown-таблица: \"| [PROJ-12](https://jira.example/browse/PROJ-12) | Иван |\", нужно: строки '- ' или текст без таблицы\n" +
 		"5: markdown-ссылка: \"[PROJ-12](https://jira.example/browse/PROJ-12)\", нужно: голая ссылка или ключ тикета\n" +
 		"7: markdown-жирный: \"**Решение:**\", нужно: обычный текст без звёздочек\n"
 	if out, code := runStyle(t, clean, "-"); code != exitStyleViolations || out != oldClean {

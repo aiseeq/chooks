@@ -642,7 +642,7 @@ func sendTranscript(t *testing.T, letters ...string) string {
 	rows := []any{ev("user", "2026-01-01T00:00:00Z", "напиши мастеру")}
 	for i, text := range letters {
 		rows = append(rows, ev("assistant", fmt.Sprintf("2026-01-01T00:00:%02dZ", i+1), []any{map[string]any{"type": "tool_use", "id": fmt.Sprintf("send%d", i),
-			"name": "SendMessage", "input": map[string]any{"to": "git-admin", "message": text}}}))
+			"name": "SendMessage", "input": map[string]any{"to": "Иван", "message": text}}}))
 	}
 	return fixture(t, rows...)
 }

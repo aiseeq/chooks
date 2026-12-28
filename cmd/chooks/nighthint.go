@@ -79,7 +79,7 @@ func nightHintDepsContext(ctx context.Context, config *core.Config, deadline tim
 // Запись ждётся не дольше deadline — срока хука от старта процесса, как у
 // skill-reload: до неё UserPromptSubmit уже ждал запись night-hint дважды (по
 // lockWait) и logind (lockTimeout), и без срока сумма выходила за таймаут хука
-// 3 с из settings.json (тикет night-hint-night-work-budget). Срок наступил —
+// 3 с из settings.json. Срок наступил —
 // запись не читается, подсказка идёт по правилу «раз за ночь», причина — в лог
 func autonomousSkillCalledIn(config *core.Config, deadline time.Time, stateDir func() (string, error)) func(sessionID string) (bool, error) {
 	return autonomousSkillCalledContext(context.Background(), config, deadline, stateDir)

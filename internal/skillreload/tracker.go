@@ -162,8 +162,7 @@ func (t tracker) chooseBase(ev transcriptEvent) (string, error) {
 
 // skillBase — текст скилла у агента после вызова. Снимок, полученный из
 // файла подстановкой аргументов вызова, — это файл: базой берётся его текст,
-// иначе каждый вызов с аргументами давал бы ложную правку (сессия лида 22.10
-// 18:59, $1 в web-page)
+// иначе каждый вызов с аргументами давал бы ложную правку ($1 в тексте скилла)
 func (t tracker) skillBase(ev transcriptEvent, view fileView) (string, error) {
 	if view.Exists && (view.Text == ev.Text || matchesRendered(view.Text, ev.Text)) {
 		return t.store.put(view.Text)

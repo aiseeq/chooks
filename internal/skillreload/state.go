@@ -231,8 +231,7 @@ func migrate(old sessionState) sessionState {
 // save записывает запись на место старой, не снимая блокировку. Размер файла
 // не уменьшается: короче прежней запись добивается пробелами, которые JSON
 // пропускает. Truncate на btrfs /home стоял секунды, когда ФС занята
-// (замер 21.11 за 55 мин: truncate до 3,2 с, запись на месте — до 1,7 мс; тикет
-// hook-slow-1120)
+// (замер за 55 мин: truncate до 3,2 с, запись на месте — до 1,7 мс)
 func (l *lockedState) save() error {
 	data, err := json.Marshal(l.State)
 	if err != nil {

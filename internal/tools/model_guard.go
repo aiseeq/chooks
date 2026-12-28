@@ -2301,9 +2301,9 @@ func specialBuiltinCall(script string, n *syntax.CallExpr, calls []shellcmd.Call
 // export/declare и внутри скриптов оболочки (bash -c, ssh, here-doc,
 // исполняемый оболочкой). Слово с именем переменной в промпте, в теле
 // here-doc для файла или у другой команды — не присваивание для claude
-// (ревью 12.11). shellcmd присваиваний не отдаёт (тикет akit
-// shellcmd-assignments): их читает разбор mvdan/sh, а что исполнится за
-// присваиванием — вызовы shellcmd calls того же скрипта. Вложенный скрипт —
+// shellcmd присваиваний не отдаёт; их читает разбор mvdan/sh, а исполняемые
+// после присваивания вызовы shellcmd calls берутся из того же скрипта.
+// Вложенный скрипт —
 // часть внешнего, рекурсия кончается
 func envModelCandidates(script string, calls []shellcmd.Call, logger core.Logger) []modelCandidate {
 	file, err := syntax.NewParser().Parse(strings.NewReader(script), "")

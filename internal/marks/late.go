@@ -8,7 +8,6 @@ import (
 
 // late — метка на ahead позже отправки сообщения. До 30 с вперёд —
 // округление до ближайшей минуты: разметчики расходились на 25 с
-// (fed786ea:989), тикет marks-rule-holdout
 func late(ahead time.Duration) bool { return ahead > 30*time.Second }
 
 // Late — метки проверки сообщения, которые позже его отправки в sent; пояс

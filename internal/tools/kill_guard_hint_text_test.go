@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Тексты отказа systemctl без юнита (тикет kill-guard-hint-text) — по man
+// Тексты отказа systemctl без юнита — по man
 // systemctl: isolate, default, rescue и emergency переключают цель и гасят
 // юниты вне неё; poweroff, halt, reboot, kexec, soft-reboot и exit (вне
 // контейнера — как poweroff) гасят машину; switch-root меняет корень и

@@ -57,7 +57,7 @@ func TestMeasureUserLaunches(t *testing.T) {
 		name string
 		f    *fakeProcess
 	}{
-		{"cl interactive", cl(measureSlice+"agents.slice/agent-chooks-master-1331786-r3.scope", 34824)},
+		{"cl interactive", cl(measureSlice+"agents.slice/agent-shop-master-1331786-r3.scope", 34824)},
 		{"tty4 login bash", underLogin(measureTree("fable", "0::/user.slice/user-1000.slice/session-11.scope", 1028, "bash"))},
 		{"ssh without tty in session scope", measureTree("fable", "0::/user.slice/user-1000.slice/session-12.scope", 0, "bash")},
 		{"Konsole tab", measureTree("fable", measureSlice+"app.slice/app-org.kde.konsole-7438.scope/tab(7492).scope", 34817, "bash")},
@@ -83,7 +83,7 @@ func TestMeasureAgentDetachedForms(t *testing.T) {
 		{"systemd-run --user", measureTree("fable", measureSlice+"app.slice/run-u123.service", 0, "systemd")},
 		{"systemd-run --user --pty", measureTree("fable", measureSlice+"app.slice/run-u123.service", 34900, "systemd")},
 		{"worker job service", measureTree("fable", measureSlice+"agents.slice/worker-round-1.service", 0, "bash")},
-		// решение мастера 22.11: свой сервис пользователя вне session/app — автоматика, судится как агент
+		// свой сервис пользователя вне session/app — автоматика, судится как агент
 		{"user systemd service", measureTree("fable", measureSlice+"app.slice/legal-aggregator.service", 0, "aggregator")},
 		// env -i setsid -f cl --model X: cl осиротел (родитель pid 1), claude в scope cl с pty
 		{"detached cl started by agent", measureTree("fable", measureSlice+"agents.slice/agent-claude-777.scope", 34901, "cl")},

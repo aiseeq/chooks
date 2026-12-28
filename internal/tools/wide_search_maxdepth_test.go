@@ -109,7 +109,7 @@ func TestWideSearchMaxdepth(t *testing.T) {
 		{"find | head; du /tmp/a", "find ~ -maxdepth 1 | head; du -s /tmp/a", "/tmp", false},
 		// xargs дописывает вывод find к своему пути: широкий (круг 5)
 		{"find | xargs -r du /tmp/a", "find ~ -maxdepth 1 -newer x | xargs -r du -s /tmp/a", "/tmp", true},
-		// tree вне списка, на который пользователь дал «да» (тикет wide-search-hint): подсказки нет
+		// tree вне списка, на который пользователь дал «да»: подсказки нет
 		{"tree ~", "tree ~", "/tmp", false},
 		{"tree -L 1 ~", "tree -L 1 ~", "/tmp", false},
 	}

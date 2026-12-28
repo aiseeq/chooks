@@ -86,17 +86,16 @@ var bashPath = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`[~$\w{}./-]*(?:CLAUDE\.md|AGENTS\.md|SKILL\.md|\.claude/(?:skills|rules|agents|hooks|improve/prompts)/[\w./-]+|\.claude/projects/[^/\s]+/memory/[\w./-]+|\.claude/decisions\.md|\.claude/settings(?:\.local)?\.json|\.claude/codex/(?:frag|manifest)/[\w./-]+|\.claude/codex/constitution\.md|\.config/chooks/config\.yaml|\.config/models/approved|\.config/cl/[\w./-]+)`)
 })
 
-// bashEditor — команда правит файлы, названные в ней: sub из akit, sed -i,
-// perl -i, tee. Ищется в тексте, и слово в кавычках тоже срабатывает: это один
-// лишний вызов судьи. Исключения по разбору оболочки пробовались и сняты (тикет
-// understand-bash-editor-quoted, aa76883, 93aa24c): пропускали настоящие правки,
-// а на 132 случаях за 7 дней не сработали ни разу. Имя редактора — и в
-// кавычках, после пути, \, = и обратного апострофа (bash -c "sub …", ~/bin/sub,
-// E=sub); флаг -i и --in-place у sed и perl — в любом месте до конца простой
-// команды: строка в кавычках и перенос через \ её не кончают, -i внутри
-// кавычек не флаг (тикет understand-bash-editor-missed-forms). Лишнее
-// срабатывание стоит вызова судьи, и только когда в команде назван файл
-// инструкций
+// bashEditor — команда правит названные в ней файлы: sub из akit, sed -i,
+// perl -i, tee. Ищется в тексте, поэтому слово в кавычках тоже срабатывает:
+// это один лишний вызов судьи. Исключения по разбору оболочки пробовали и
+// сняли, потому что они пропускали настоящие правки; на 132 случаях за 7 дней
+// исключения не сработали ни разу. Имя редактора ищется в кавычках, после
+// пути, \, = и обратного апострофа (bash -c "sub …", ~/bin/sub, E=sub); флаг
+// -i и --in-place у sed и perl — в любом месте до конца простой команды:
+// строка в кавычках и перенос через \ её не кончают, а -i внутри кавычек не
+// флаг. Лишнее срабатывание стоит вызова судьи, только когда назван файл
+// инструкций.
 var bashEditor = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?:^|[\s;&|(\x60'"\\/=])(?:sub|tee)(?:[\s;'"\x60]|$)|(?:\b|\\n)(?:sed|perl)\b(?:'[^']*'|"[^"]*"|\\\n|[^|;&\n'"])*\s(?:-\w*i|--in-place)`)
 })

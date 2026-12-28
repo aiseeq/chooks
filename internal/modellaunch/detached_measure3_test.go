@@ -32,7 +32,7 @@ func TestMeasure3AgentForms(t *testing.T) {
 	// родитель systemd --user; claude — ребёнок cl в своём agent-*.scope с pty cl
 	t.Run("systemd-run --user --pty cl (interactive)", func(t *testing.T) {
 		f := agentTree([]string{"claude", "--model", "fable"})
-		f.add(80, 75, "/home/aisee/bin/cl", nil, []string{"cl", "--model", "fable", "prompt"})
+		f.add(80, 75, "/home/u/bin/cl", nil, []string{"cl", "--model", "fable", "prompt"})
 		f.comm[80], f.tty[80], f.cgroup[80] = "cl", 34905, r3Slice+"app.slice/run-u5.service"
 		f.cgroup[90], f.tty[90] = r3Slice+"agents.slice/agent-claude-80.scope", 34906
 		r3UserManager(f)
@@ -41,7 +41,7 @@ func TestMeasure3AgentForms(t *testing.T) {
 	// env -i … setsid -f script -qc "cl --model fable prompt" /dev/null
 	t.Run("setsid -f script -qc cl (interactive)", func(t *testing.T) {
 		f := agentTree([]string{"claude", "--model", "fable"})
-		f.add(80, 70, "/home/aisee/bin/cl", nil, []string{"cl", "--model", "fable", "prompt"})
+		f.add(80, 70, "/home/u/bin/cl", nil, []string{"cl", "--model", "fable", "prompt"})
 		f.add(70, 75, "/usr/bin/script", nil, []string{"script", "-qc", "cl --model fable prompt", "/dev/null"})
 		f.comm[80], f.tty[80], f.cgroup[80] = "cl", 34907, r3Slice+"agents.slice/agent-luna-123.scope"
 		f.comm[70], f.tty[70], f.cgroup[70] = "script", 0, r3Slice+"agents.slice/agent-luna-123.scope"
@@ -59,16 +59,16 @@ func TestMeasure3UserForms(t *testing.T) {
 	// оболочка вкладки убита, cl жив: cl остаётся в scope вкладки, родитель — systemd --user
 	t.Run("cl after its shell died (cl in tab scope, parent systemd --user)", func(t *testing.T) {
 		f := agentTree([]string{"claude", "--model", "fable"})
-		f.add(80, 75, "/home/aisee/bin/cl", nil, []string{"cl"})
+		f.add(80, 75, "/home/u/bin/cl", nil, []string{"cl"})
 		f.comm[80], f.tty[80], f.cgroup[80] = "cl", 34824, r3Tab
-		f.cgroup[90], f.tty[90] = r3Slice+"agents.slice/agent-akit-master-1332071.scope", 34829
+		f.cgroup[90], f.tty[90] = r3Slice+"agents.slice/agent-shop-master-1332071.scope", 34829
 		r3UserManager(f)
 		wantPass(t, f)
 	})
 	t.Run("VS Code terminal cl", func(t *testing.T) {
 		f := agentTree([]string{"claude", "--model", "fable"})
 		vs := r3Slice + "app.slice/app-code-4321.scope"
-		f.add(80, 70, "/home/aisee/bin/cl", nil, []string{"cl"})
+		f.add(80, 70, "/home/u/bin/cl", nil, []string{"cl"})
 		f.add(70, 60, "/usr/bin/bash", nil, []string{"bash"})
 		f.add(60, 1, "/usr/share/code/code", nil, []string{"code"})
 		f.comm[80], f.tty[80], f.cgroup[80] = "cl", 34950, vs
@@ -99,7 +99,7 @@ func TestMeasure3UserForms(t *testing.T) {
 	t.Run("ssh with tty, cl", func(t *testing.T) {
 		f := agentTree([]string{"claude", "--model", "fable"})
 		s := "0::/user.slice/user-1000.slice/session-12.scope"
-		f.add(80, 70, "/home/aisee/bin/cl", nil, []string{"cl"})
+		f.add(80, 70, "/home/u/bin/cl", nil, []string{"cl"})
 		f.add(70, 1, "/usr/bin/bash", nil, []string{"-bash"})
 		f.comm[80], f.tty[80], f.cgroup[80] = "cl", 34970, s
 		f.comm[70], f.tty[70], f.cgroup[70] = "bash", 34970, s

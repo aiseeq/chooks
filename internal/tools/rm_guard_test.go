@@ -357,7 +357,7 @@ func TestRmGuardExtra(t *testing.T) {
 		command string
 		deny    bool
 	}{
-		// случай из сессии лида: перед присваиванием есть другие команды
+		// живой случай: перед присваиванием есть другие команды
 		{`cd /home/u/proj && ls; S=/home/u/scratchpad/sl; rm -f $S/*; ls`, true},
 		{"T=$(mktemp -d)\nfalse && rm -rf \"$T\"/*", true},
 		{`T=$(mktemp -d); rm -rf "${T:?}"/*`, false},
@@ -555,8 +555,8 @@ func TestRmGuard330Extras(t *testing.T) {
 		{`cd sub && rm -f cl/*`, true},
 		{`cd sub/a && rm -f cl/*`, true},
 		{`cd ./sub/a && rm -f cl/*`, false},
-		{`cd /home/aisee/.cache/claude-tmp/rmcc330/sb && rm -f cl/*`, true},
-		{`cd /home/aisee/.cache/claude-tmp/rmcc330/sb/Extra-0/sub && rm -f cl/*`, true},
+		{`cd /home/u/.cache/claude-tmp/rmcc330/sb && rm -f cl/*`, true},
+		{`cd /home/u/.cache/claude-tmp/rmcc330/sb/Extra-0/sub && rm -f cl/*`, true},
 		{`cd ./nonexist && rm -f cl/*`, false},
 		{`cd /home/u/proj/nonexist && rm -f cl/*`, false},
 		{`cd ./sub; rm -f cl/*`, true},
@@ -732,7 +732,7 @@ func TestRmGuard330HomeWorkspace(t *testing.T) {
 			t.Errorf("cwd=%s: deny=%v, ожидалось %v", tc.cwd, !result.IsValid, tc.deny)
 		}
 	}
-	const sandboxHome = "/home/aisee/.cache/claude-tmp/rmcc330/home"
+	const sandboxHome = "/home/u/.cache/claude-tmp/rmcc330/home"
 	// HOME приходит из контекста запроса: ValidateTool берёт env оттуда
 	rmGuardEnv["HOME"] = sandboxHome
 	t.Cleanup(func() { rmGuardEnv["HOME"] = "/home/u" })

@@ -9,8 +9,8 @@ import (
 	"github.com/aiseeq/chooks/internal/core"
 )
 
-// Остаток приёмки kill-guard-gaps-4 (тикет kill-guard-gaps-5): начало
-// длинной опции pkill и killall, tmux kill-server\; и сервер по умолчанию
+// Остаток приёмки: начало длинной опции pkill и killall, tmux kill-server\;
+// и сервер по умолчанию
 // через -S и -L, пустая цель -t, рестарт звука
 func TestKillGuardGaps5Blocks(t *testing.T) {
 	for _, command := range []string{

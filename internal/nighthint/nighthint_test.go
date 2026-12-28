@@ -297,7 +297,7 @@ func TestHasQuestion(t *testing.T) {
 		want    bool
 	}{
 		{"ответ без ❓", "Готово.\n✅ сделано", false},
-		// 27.11 03:20 CET, git-admin (tl 27d21ddd:58476): знак внутри строки
+		// Знак внутри строки не считается самостоятельным вопросом.
 		{"знак внутри строки", "⏳ вопрос в доке, ночью я не дублирую его строкой ❓ в консоли", false},
 		{"знак в коде посреди строки", "Метка `❓` ставится в начале строки", false},
 		{"строка с ❓", "❓ Да?", true},
@@ -306,7 +306,7 @@ func TestHasQuestion(t *testing.T) {
 		{"нумерованный список", "Итог:\n  2. ❓ Да?", true},
 		{"отступ", "   ❓ Да?", true},
 		{"плюс списка", "+ ❓ Да?", true},
-		// 20.11 06:53 CET (tl 4994d6a8:1638): метка внутри жирного выделения
+		// Жирная метка внутри списка тоже учитывается.
 		{"жирная метка в списке", "- **❓ От тебя:** приложи палец к сканеру отпечатков", true},
 		{"цитата чужого вопроса", "> ❓ Да?", false},
 	}
@@ -460,8 +460,7 @@ func TestDamagedRecord(t *testing.T) {
 	}
 }
 
-// Адрес ночного вопроса — админ пространства (autonomous-work п.3 с 16.11,
-// тикет night-hint-question-to-admin), не прежний «блоком в Сон»
+// Адрес ночного вопроса — админ пространства, а не прежний «блоком в Сон».
 func TestTextAddressesSpaceAdmin(t *testing.T) {
 	text := Text(time.Date(2026, 11, 15, 23, 5, 0, 0, time.Local))
 	if !strings.Contains(text, "админу пространства") {
@@ -479,8 +478,7 @@ func TestTextAddressesSpaceAdmin(t *testing.T) {
 
 // Сессия после /clear получила подсказку на SessionStart, первый ход будит
 // письмо другой сессии: пока autonomous-work не вызван, подсказка на каждом
-// UserPromptSubmit, после вызова — раз за ночь (тикет
-// night-hint-after-clear-first-turn)
+// UserPromptSubmit, после вызова — раз за ночь.
 func TestPromptRepeatsUntilSkillCalled(t *testing.T) {
 	fake := newFake(t, at(16, 5, 6), true)
 	called := false
@@ -583,8 +581,8 @@ func TestPromptSkillCheckOnlyAtLockedNight(t *testing.T) {
 }
 
 // Подсказка велит вызвать скилл, а не называет его: «скилл autonomous-work»
-// без глагола на свежем старте ночи 17→18.11 не вызвали 4 из 8 сессий без
-// текста скилла в контексте (тикет night-hint-skill-share-1118). Сессия, у
+// без глагола на свежем старте ночи не вызвали 4 из 8 сессий без текста скилла
+// в контексте. Сессия, у
 // которой скилл уже в контексте (вызван или в invoked_skills после
 // компакции), вызывать его заново не обязана
 func TestTextOrdersSkillCall(t *testing.T) {

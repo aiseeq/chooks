@@ -17,7 +17,7 @@ import (
 )
 
 // Outbound — текст, который команда Bash отправит людям от имени
-// пользователя (тикет outbound-claim-check-1221): запись в Jira и Bitbucket,
+// пользователя: запись в Jira и Bitbucket,
 // в Google Docs и Drive через workspace-cli и gdoc-import, черновик письма
 // himalaya, задача Jira из тикета (tk transfer) и через jira-new. Unreadable — файлы тела,
 // которые не прочитать до запуска: их текста в Text нет
@@ -1001,9 +1001,8 @@ type PageFile struct {
 
 // OutboundPage — текст страницы для людей (mcp__claude-artifacts__publish_files):
 // видимый текст HTML и Markdown, строки скриптов и данных JS/JSON — страница
-// бывает собрана из данных (противник замысла outbound-claim-check-1221,
-// п. 1). Строки JS — только с не-ASCII буквами: английские строки кода
-// библиотек (gazette.js) судье не нужны
+// бывает собрана из данных. Строки JS — только с не-ASCII буквами:
+// английские строки кода библиотек (gazette.js) судье не нужны.
 func OutboundPage(files []PageFile) Outbound {
 	out := Outbound{Channel: "page"}
 	var texts []string

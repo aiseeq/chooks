@@ -13,10 +13,8 @@ import (
 	"github.com/aiseeq/chooks/internal/questioncheck"
 )
 
-// workerPicker — выбор учётки codex у worker (llmark, README worker, «Выбор
-// учётки Codex»): правило одно на все вызовы codex, у хука своего нет
-// (пользователь 16.12 21:50 CET, tl 0feabd7d:6076: «любой механизм должен
-// быть реалиован только в одном месте»)
+// workerPicker — выбор учётки codex у worker: правило едино для всех вызовов
+// codex и находится в worker; у хука своего порядка учёток нет.
 type workerPicker struct {
 	// For — срок использования учётки (--for): бюджет вызова судьи
 	For time.Duration

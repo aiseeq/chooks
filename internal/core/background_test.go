@@ -53,8 +53,7 @@ func TestRecordBackground_AbandonedTaskExpires(t *testing.T) {
 
 // Слежение за правками Artifact Claude Code ставит сам при публикации и не
 // снимает даже после /clear: агент его не ждёт, паузу оно не держит и в
-// строке статуса не видно (27.10 work-admin стоял на паузе без уведомления о
-// конце хода)
+// строке статуса не видно (сессия стояла на паузе без уведомления о конце хода)
 func TestRecordBackground_ArtifactWatchIsNotWaited(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 

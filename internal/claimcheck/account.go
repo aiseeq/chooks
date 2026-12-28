@@ -12,9 +12,8 @@ type Account struct {
 	Home string
 }
 
-// Picker — выбор учётки codex. Правило выбора и метки учёток — у worker
-// (worker account pick, тикет claimcheck-account-single-1216): у хука своего
-// порядка учёток нет
+// Picker — выбор учётки codex. Правило выбора и метки учёток — у worker;
+// у хука своего порядка учёток нет.
 type Picker interface {
 	// Pick — учётка на новый вызов
 	Pick(ctx context.Context) (Account, error)

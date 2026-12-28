@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const adfComment = `{"body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"PROJ-2628 ждёт ответа Олега"}]}]}}`
+const adfComment = `{"body":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"SHOP-111 ждёт ответа Олега"}]}]}}`
 
 func writeFile(t *testing.T, dir, name, body string) string {
 	t.Helper()
@@ -30,22 +30,22 @@ func TestOutboundTexts(t *testing.T) {
 	for _, tc := range []struct {
 		name, command, channel, want string
 	}{
-		{"jira literal", `curl -s -X POST -H "Content-Type: application/json" "$JIRA/rest/api/3/issue/PROJ-2628/comment" -d '` + adfComment + `'`, "jira", "PROJ-2628 ждёт ответа Олега"},
-		{"jira file", `curl -s -X POST "$JIRA/rest/api/3/issue/PROJ-2628/comment" -d @` + comment, "jira", "PROJ-2628 ждёт ответа Олега"},
+		{"jira literal", `curl -s -X POST -H "Content-Type: application/json" "$JIRA/rest/api/3/issue/SHOP-111/comment" -d '` + adfComment + `'`, "jira", "SHOP-111 ждёт ответа Олега"},
+		{"jira file", `curl -s -X POST "$JIRA/rest/api/3/issue/SHOP-111/comment" -d @` + comment, "jira", "SHOP-111 ждёт ответа Олега"},
 		{"jira fields", `curl -X PUT "$JIRA/rest/api/3/issue/PROJ-1" --json '{"fields":{"summary":"Готово к релизу"}}'`, outboundIssue, "Готово к релизу"},
-		{"jira create", `curl -X POST "$JIRA/rest/api/3/issue" -d @` + comment, outboundIssue, "PROJ-2628 ждёт ответа Олега"},
-		{"jira heredoc", "cat > " + dir + "/n.json <<'EOF'\n" + adfComment + "\nEOF\ncurl -X POST $JIRA/rest/api/3/issue/PROJ-2/comment -d @" + dir + "/n.json", "jira", "PROJ-2628 ждёт ответа Олега"},
+		{"jira create", `curl -X POST "$JIRA/rest/api/3/issue" -d @` + comment, outboundIssue, "SHOP-111 ждёт ответа Олега"},
+		{"jira heredoc", "cat > " + dir + "/n.json <<'EOF'\n" + adfComment + "\nEOF\ncurl -X POST $JIRA/rest/api/3/issue/PROJ-2/comment -d @" + dir + "/n.json", "jira", "SHOP-111 ждёт ответа Олега"},
 		{"bitbucket", `curl -X POST "https://api.bitbucket.org/2.0/repositories/w/r/pullrequests/12/comments" -d @` + bb, "bitbucket", "Поправил, тесты проходят"},
 		{"google doc text", `$CLI call modify_doc_text document_id=1abc text='Согласовано с Машей'`, "google", "Согласовано с Машей"},
 		{"google import", `/home/u/.claude/skills/google-workspace/gdoc-import -u 1abc ` + md, "google", "Релиз выкачен на прод"},
 		{"google drive file", `/home/u/.local/bin/workspace-cli --url http://127.0.0.1:8765/mcp call update_drive_file file_id=1 file_path=` + md, "google", "Релиз выкачен на прод"},
-		{"issue link no text", `curl -X POST "$JIRA/rest/api/3/issueLink" -d '{"type":{"name":"Relates"},"inwardIssue":{"key":"PROJ-1"}}' && curl -X POST "$JIRA/rest/api/3/issue/PROJ-1/comment" -d @` + comment, "jira", "PROJ-2628 ждёт ответа Олега"},
+		{"issue link no text", `curl -X POST "$JIRA/rest/api/3/issueLink" -d '{"type":{"name":"Relates"},"inwardIssue":{"key":"PROJ-1"}}' && curl -X POST "$JIRA/rest/api/3/issue/PROJ-1/comment" -d @` + comment, "jira", "SHOP-111 ждёт ответа Олега"},
 		{"mail draft", `himalaya message add -m "[Gmail]/Drafts" ` + eml, "mail", "задача закрыта"},
 		{"python generator", "python3 - <<'EOF' | curl -s -w '%{http_code}' -X POST $JIRA/rest/api/3/issue/PROJ-3/comment -d @-\nimport json\ntext = \"\"\"Выкачено на тест,\nпроверено QA\"\"\"\nprint(json.dumps({\"body\": text}))\nEOF", "jira", "проверено QA"},
 		{"google file from heredoc", "cat > " + dir + "/new.md <<'EOF'\nРелиз согласован с Машей\nEOF\ngdoc-import -u 1abc " + dir + "/new.md", "google", "Релиз согласован с Машей"},
 		{"adf link", `curl -X POST "$JIRA/rest/api/3/issue/PROJ-1/comment" -d '{"body":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"PROJ-2 ждёт ответа Маши, "},{"type":"text","text":"вопрос","marks":[{"type":"link","attrs":{"href":"https://chat.example/m/1"}}]},{"type":"inlineCard","attrs":{"url":"https://j.example/browse/PROJ-2"}}]}]}}'`, "jira", "PROJ-2 ждёт ответа Маши, вопрос (https://chat.example/m/1) https://j.example/browse/PROJ-2"},
-		{"body in variable", `body='{"body":"PROJ-2628 ждёт ответа Олега"}'; curl -X POST -d "$body" "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", "PROJ-2628 ждёт ответа Олега"},
-		{"adf in variable", `body='` + adfComment + `' && curl -X POST -d "$body" "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", "PROJ-2628 ждёт ответа Олега"},
+		{"body in variable", `body='{"body":"SHOP-111 ждёт ответа Олега"}'; curl -X POST -d "$body" "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", "SHOP-111 ждёт ответа Олега"},
+		{"adf in variable", `body='` + adfComment + `' && curl -X POST -d "$body" "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", "SHOP-111 ждёт ответа Олега"},
 		{"jq arg from variable", `T="Ждём \"ответа\" Маши"; curl -X POST -d "$(jq -n --arg t "$T" '{body:$t}')" "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", `Ждём "ответа" Маши`},
 		{"curl heredoc", "curl -X POST --data-binary @- \"$JIRA/rest/api/3/issue/PROJ-1/comment\" <<'EOF'\n{\"body\":\"Маша согласовала\"}\nEOF", "jira", "Маша согласовала"},
 		{"transition comment", `c='Маша согласовала'; curl -X POST -d "$(jq -n --arg c "$c" '{transition:{id:"31"},update:{comment:[{add:{body:$c}}]}}')" "$JIRA/rest/api/3/issue/PROJ-1/transitions"`, "jira", "Маша согласовала"},
@@ -59,9 +59,9 @@ func TestOutboundTexts(t *testing.T) {
 		{"mail echo variable", `T='Олег подтвердил выкатку'; echo "$T" | himalaya message send`, "mail", "Олег подтвердил выкатку"},
 		{"google printf file", `printf 'Олег подтвердил выкатку' > ` + dir + `/a.md; gdoc-import -u 1abc ` + dir + `/a.md`, "google", "Олег подтвердил выкатку"},
 		{"script opens file", "python3 - > /tmp/x-adf.json <<'PY'\nimport json\nt=open('" + dir + "/notes.md').read()\nopen('/tmp/x-other.md','w').write(t)\nprint(json.dumps({'body':t}))\nPY\ncurl -X POST -d @/tmp/x-adf.json \"$JIRA/rest/api/3/issue/PROJ-1/comment\"", "jira", "Релиз выкачен на прод"},
-		{"sed edits body", `sed 's/a/b/' ` + dir + `/c.json > /tmp/x-c2.json && curl -X POST -d @/tmp/x-c2.json "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", "PROJ-2628 ждёт ответа Олега"},
-		{"path after and", `source .env && k=c && curl -X POST -d @` + dir + `/$k.json "$JIRA/rest/api/3/issue/PROJ-$k/comment"`, "jira", "PROJ-2628 ждёт ответа Олега"},
-		{"path in loop", `D=` + dir + ` && for k in c bb; do curl -X POST -d @$D/$k.json "$JIRA/rest/api/3/issue/PROJ-1/comment"; done`, "jira", "PROJ-2628 ждёт ответа Олега\nПоправил, тесты проходят"},
+		{"sed edits body", `sed 's/a/b/' ` + dir + `/c.json > /tmp/x-c2.json && curl -X POST -d @/tmp/x-c2.json "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", "SHOP-111 ждёт ответа Олега"},
+		{"path after and", `source .env && k=c && curl -X POST -d @` + dir + `/$k.json "$JIRA/rest/api/3/issue/PROJ-$k/comment"`, "jira", "SHOP-111 ждёт ответа Олега"},
+		{"path in loop", `D=` + dir + ` && for k in c bb; do curl -X POST -d @$D/$k.json "$JIRA/rest/api/3/issue/PROJ-1/comment"; done`, "jira", "SHOP-111 ждёт ответа Олега\nПоправил, тесты проходят"},
 		{"built in loop", `for k in notes; do jq -Rs '{body:.}' ` + dir + `/$k.md > /tmp/x-$k.json && curl -X POST -d @/tmp/x-$k.json "$JIRA/rest/api/3/issue/PROJ-1/comment"; done`, "jira", "Релиз выкачен на прод"},
 		{"jq in variable", `body=$(jq -n '{body:{type:"doc",content:[{type:"text",text:"Ждём ответа Маши"}]}}'); curl -X POST -d "$body" "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", "Ждём ответа Маши"},
 		{"jq arg inline", `T='Ждём ответа Маши'; curl -X POST -d "$(jq -n --arg t 'Ждём "ответа" Маши' '{body:$t}')" "$JIRA/rest/api/3/issue/PROJ-1/comment"`, "jira", `Ждём "ответа" Маши`},
@@ -100,8 +100,8 @@ func TestOutboundTexts(t *testing.T) {
 // (противник замысла, п. 8), bulkfetch, чтение дока, grep по имени скрипта
 func TestOutboundTextsReads(t *testing.T) {
 	for _, command := range []string{
-		`curl -s "$JIRA/rest/api/3/issue/PROJ-2628?fields=status"`,
-		`curl -s -G "$JIRA/rest/api/3/issue/PROJ-2628/comment" --data-urlencode 'expand=renderedBody'`,
+		`curl -s "$JIRA/rest/api/3/issue/SHOP-111?fields=status"`,
+		`curl -s -G "$JIRA/rest/api/3/issue/SHOP-111/comment" --data-urlencode 'expand=renderedBody'`,
 		`curl -sG --data-urlencode 'jql=key=PROJ-1' "$JIRA/rest/api/3/issue/PROJ-1/comment"`,
 		`curl -X POST "$JIRA/rest/api/3/issue/bulkfetch" -d '{"issueIdsOrKeys":["PROJ-1"]}'`,
 		`$CLI call get_doc_as_markdown document_id=1abc`,
@@ -147,7 +147,7 @@ func TestOutboundPage(t *testing.T) {
 	dir := t.TempDir()
 	page := writeFile(t, dir, "index.html", `<html><head><style>.a{color:red}</style></head><body><h1>Релиз 22.12</h1>
 <p>PROJ-1 &mdash; выкачено</p><p><b>PROJ-3</b> ждёт ответа Маши: <a class="x" href="https://chat.example/m/3">вопрос</a></p><div id="x"></div><script>const rows = [{"key":"PROJ-2422","note":"ждёт решения Олега"}]; render("ok now");</script></body></html>`)
-	data := writeFile(t, dir, "data.js", `window.DATA = {"PROJ-2628": "ждёт ответа Олега", "kind": "error while loading"};`)
+	data := writeFile(t, dir, "data.js", `window.DATA = {"SHOP-111": "ждёт ответа Олега", "kind": "error while loading"};`)
 	lib := writeFile(t, dir, "gazette.js", `function g(){ throw new Error("gazette: bad layout here") }`)
 	got := OutboundPage([]PageFile{{Path: page}, {Path: data}, {Path: lib}})
 	for _, want := range []string{"Релиз 22.12", "PROJ-1 — выкачено", "PROJ-3 ждёт ответа Маши: вопрос (https://chat.example/m/3)", "ждёт решения Олега", "ждёт ответа Олега"} {

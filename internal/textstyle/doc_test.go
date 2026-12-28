@@ -12,7 +12,7 @@ func TestCheckDocAllowsMarkdown(t *testing.T) {
 		"\n" +
 		"| Задача | Кто | Срок |\n" +
 		"|---|---|---|\n" +
-		"| [PROJ-12](https://jira.example/browse/PROJ-12) | Егор | пт 21.11 |\n" +
+		"| [PROJ-12](https://jira.example/browse/PROJ-12) | Иван | пт 21.11 |\n" +
 		"\n" +
 		"- **Решение:** выкатка в пятницу 21.11, откат по [PROJ-13](https://jira.example/browse/PROJ-13)\n" +
 		"- проверка во вторник, 18.11, отчёт в среду 19.11\n" +
@@ -124,7 +124,7 @@ func TestCheckDocFindsMarkers(t *testing.T) {
 		{"выкатка на нынешней неделе", RelativeDate.Description, "на нынешней неделе"},
 		{"обсуждали на той неделе", RelativeDate.Description, "на той неделе"},
 		{"созвонимся на неделе", RelativeDate.Description, "на неделе"},
-		{"на неделе Роберт отдаёт экраны", RelativeDate.Description, "на неделе"},
+		{"на неделе Иван отдаёт экраны", RelativeDate.Description, "на неделе"},
 		{"Ваня в течение недели уходит", RelativeDate.Description, "в течение недели"},
 		{"ответим в ближайшие дни", RelativeDate.Description, "в ближайшие дни"},
 		{"в ближайшее время не изменится", RelativeDate.Description, "в ближайшее время"},
@@ -135,8 +135,8 @@ func TestCheckDocFindsMarkers(t *testing.T) {
 		{"спустя неделю вернулись", RelativeDate.Description, "спустя неделю"},
 		{"спустя 2 месяца вернулись", RelativeDate.Description, "спустя 2 месяца"},
 		{"готово к выходным", RelativeDate.Description, "к выходным"},
-		{"к выходным Роберт отдаёт", RelativeDate.Description, "к выходным"},
-		{"к выходным Роберт отдаёт экраны клиентам", RelativeDate.Description, "к выходным"},
+		{"к выходным Иван отдаёт", RelativeDate.Description, "к выходным"},
+		{"к выходным Иван отдаёт экраны клиентам", RelativeDate.Description, "к выходным"},
 		{"к выходным обновим отчёт", RelativeDate.Description, "к выходным"},
 		{"до выходных решим", RelativeDate.Description, "до выходных"},
 		{"к выходным нам нужно закрыть", RelativeDate.Description, "к выходным"},
@@ -146,8 +146,8 @@ func TestCheckDocFindsMarkers(t *testing.T) {
 		{"созвон в пятницу 14", RelativeDate.Description, "в пятницу"},
 		{"выходит в понедельник, с 20 сентября начинает", RelativeDate.Description, "в понедельник"},
 		// дата у оборота в скобках или после запятой — пояснение: находка,
-		// как в чек-листе meeting-summary (решение пользователя 16.11); у дня
-		// недели дата после запятой — дата дня, не находка, а в скобках —
+		// как в чек-листе meeting-summary. У дня недели дата после запятой —
+		// дата дня, не находка, а в скобках —
 		// пояснение, находка
 		{"на этой неделе (02.11 - 08.11)", RelativeDate.Description, "на этой неделе"},
 		{"завтра (17.11)", RelativeDate.Description, "завтра"},
@@ -416,7 +416,7 @@ func TestCheckDocRelativeDateLookalikes(t *testing.T) {
 		"в конце недели 16.11 - 20.11 встреча",
 		"на неделе 12-16.10 уходят в тестирование",
 		"на неделе 19.10 встречается",
-		"Роберт на неделе с 09.11 отдаёт экраны",
+		"Иван на неделе с 09.11 отдаёт экраны",
 		"подключит на неделе 12.10-18.10",
 		"на неделе 12-15.10 планируется",
 		"через неделю 20.11 релиз",

@@ -11,9 +11,8 @@ import (
 	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
-// WideSearchHintText — подсказка на обход большого дерева диска (тикет
-// wide-search-hint, «да» пользователя 20.11 12:17 CET на рекомендацию лида):
-// такие обходы фризили диск у разных сессий 20–21.11
+// WideSearchHintText — подсказка на обход большого дерева диска:
+// такие обходы фризили диск у разных сессий 20–21.11.
 const WideSearchHintText = "обход большого дерева вешает диск всем. В следующий раз: код — `git grep` в репо, транскрипты — `tl`, имена файлов — `plocate` (индекс ночной, без ~/.cache и транскриптов); нужен именно обход — сузь путь или срок"
 
 // wideRoots — большие деревья относительно домашнего каталога; обход их
@@ -24,8 +23,7 @@ const WideSearchHintText = "обход большого дерева вешае�
 // (корпуса и данные demu, grep -rl прочитал 568 МБ 21.11); .config (12 ГБ,
 // из них профиль Chrome 9,7 ГБ, фриз 3,3 с 07.12), .local/share (14 ГБ) и
 // .var/app (2,5 ГБ, данные flatpak; .var — его предок) — общие хранилища
-// многих программ, тикет wide-search-config; папка одной программы в них —
-// не широкая
+// многих программ; папка одной программы в них — не широкая.
 var wideRoots = sync.OnceValue(func() []string {
 	return []string{"", ".cache", ".cache/claude-tmp", ".cache/claude-tmp/claude-1000", "git", "work",
 		".local/state", ".local/state/worker", transcriptsRoot, codexSessionsRoot, codexPersonalSessionsRoot, ".claude/improve/runs", "sc2", "sc2/demu",
@@ -37,15 +35,14 @@ var wideRoots = sync.OnceValue(func() []string {
 // проектов меняется. Глубже (папка сессии, subagents) и файл сессии — нет
 const transcriptsRoot = ".claude/projects"
 
-// codexSessionsRoot, codexPersonalSessionsRoot — транскрипты codex двух
-// учёток (тикет wide-search-python-glob)
+// codexSessionsRoot, codexPersonalSessionsRoot — транскрипты codex двух учёток.
 const (
 	codexSessionsRoot         = ".codex/sessions"
 	codexPersonalSessionsRoot = ".codex-personal/sessions"
 )
 
 // shallowSearchMaxDepth — глубина find и rg, до которой обход не считается
-// широким (тикеты wide-search-shallow-find, wide-search-depth-flags)
+// широким.
 const shallowSearchMaxDepth = 3
 
 // WideSearch — первый в команде рекурсивный обход большого дерева: grep -r,
@@ -122,8 +119,8 @@ func xargsAppendsInput(c *shellcmd.Call, calls []shellcmd.Call) bool {
 	return !slices.Contains(c.Via[xargs+1:], "-c")
 }
 
-// shallowFind — у find литеральный -maxdepth от 0 до 3 (тикет
-// wide-search-shallow-find); GNU find берёт его в любом месте выражения
+// shallowFind — у find литеральный -maxdepth от 0 до 3; GNU find берёт его
+// в любом месте выражения.
 func shallowFind(args []string) bool {
 	var maxDepth string
 	foundDepth := false

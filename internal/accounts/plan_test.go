@@ -113,7 +113,7 @@ func TestPlanUnit(t *testing.T) {
 	}
 }
 
-// Причина ротации — в % недели подписки за $100 (лид 12.11 17:39)
+// Причина ротации — в % недели подписки за $100
 func TestChooseReasonUnit(t *testing.T) {
 	now := time.Date(2026, 10, 22, 10, 0, 0, 0, time.UTC)
 	homeRates(t, ratesHead+"2026-03-01\tanthropic\tultra\t200\t1600\n")
@@ -133,7 +133,7 @@ func TestChooseReasonUnit(t *testing.T) {
 const ratesTierHead = "valid_from\tprovider\tplan\tplan_usd_month\tapi_usd_week\ttier\n"
 
 // Цена плана — из последней строки с tier учёток: новая строка без tier или с
-// другим tier её не меняет (plan-price-not-from-rate-row-1222). Строки с
+// другим tier её не меняет. Строки с
 // тарифом учёток нет — пометка «уч»; без колонки tier — как прежде
 func TestPlanUnitTier(t *testing.T) {
 	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.Local)

@@ -23,7 +23,7 @@ func TestParseToolInput(t *testing.T) {
 		},
 		{
 			// Monitor исполняет command оболочкой: без него kill в Monitor не
-			// проверялся (тикет kill-guard-gaps)
+			// проверялся.
 			name:        "Monitor",
 			payload:     `{"tool_name":"Monitor","tool_input":{"command":"kill $PID","description":"x"}}`,
 			wantTool:    "Monitor",

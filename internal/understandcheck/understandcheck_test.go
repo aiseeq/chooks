@@ -26,7 +26,7 @@ func final(line int, s string) transcript.Event {
 }
 
 func TestCollector_TurnBoundaries(t *testing.T) {
-	c := Collector{Session: "abcd1234"}
+	c := Collector{Session: "11111111"}
 	events := []transcript.Event{
 		final(1, "Выкатить по таймеру или сразу?"),
 		text(2, transcript.User, "по таймеру"),
@@ -48,7 +48,7 @@ func TestCollector_TurnBoundaries(t *testing.T) {
 		t.Fatalf("want 2 cases (send in user turn, agent), got %d: %+v", len(got), got)
 	}
 	send := got[0]
-	if send.ID != "abcd1234:3" || send.Kind != KindSend || send.Human != "по таймеру" || send.Prev != "Выкатить по таймеру или сразу?" {
+	if send.ID != "11111111:3" || send.Kind != KindSend || send.Human != "по таймеру" || send.Prev != "Выкатить по таймеру или сразу?" {
 		t.Errorf("send case wrong: %+v", send)
 	}
 	if send.Next != "И да, один сегодняшний деплой" {
@@ -69,10 +69,10 @@ func TestCollector_UnansweredRepliesAccumulate(t *testing.T) {
 		text(2, transcript.User, "снижать потребление luna. А ты как считаешь?"),
 		text(3, transcript.Agent, "Смотрю замер."),
 		text(4, transcript.User, "\"лид\" - все агенты"),
-		cmd(5, "SendMessage", map[string]any{"to": "git-admin", "message": "Luna вдвое меньше"}),
+		cmd(5, "SendMessage", map[string]any{"to": "Иван", "message": "Luna вдвое меньше"}),
 		final(6, "Разослал."),
 		text(7, transcript.User, "нет, я про планку"),
-		cmd(8, "SendMessage", map[string]any{"to": "git-admin", "message": "отменяю"}),
+		cmd(8, "SendMessage", map[string]any{"to": "Иван", "message": "отменяю"}),
 	} {
 		c.Add(e)
 	}
@@ -151,23 +151,23 @@ func TestBashRuleFile_WriteSemantics(t *testing.T) {
 		{"mv approved target", "mv /tmp/approved ~/.config/models/approved", true},
 		{"cd config redirect", "cd ~/.config/cl && cat > config.json", true},
 		{"git codex fragment", "git -C ~/.claude/codex/frag checkout HEAD~1 -- fragment-12.md", true},
-		{"mv target", "mv /tmp/s.json /home/aisee/.claude/settings.json", true},
+		{"mv target", "mv /tmp/s.json /home/u/.claude/settings.json", true},
 		{"install target", "install -m644 /tmp/x.md ~/.claude/rules/go.md", true},
-		{"python open write", `python3 -c "open('/home/aisee/.claude/CLAUDE.md','w').write('x')"`, true},
-		{"python heredoc", "python3 - <<'EOF'\np='/home/aisee/.claude/skills/x/SKILL.md'\ns=open(p).read()\nopen(p,'w').write(s)\nEOF", true},
-		{"pathlib", `python3 -c "import pathlib; pathlib.Path('/home/aisee/.claude/rules/go.md').write_text('x')"`, true},
+		{"python open write", `python3 -c "open('/home/u/.claude/CLAUDE.md','w').write('x')"`, true},
+		{"python heredoc", "python3 - <<'EOF'\np='/home/u/.claude/skills/x/SKILL.md'\ns=open(p).read()\nopen(p,'w').write(s)\nEOF", true},
+		{"pathlib", `python3 -c "import pathlib; pathlib.Path('/home/u/.claude/rules/go.md').write_text('x')"`, true},
 		{"sponge", "jq '.x=1' ~/.claude/settings.json | sponge ~/.claude/settings.json", true},
 		{"cd redirect", "cd ~/.claude && cat > settings.json <<'EOF'\n{}\nEOF", true},
-		{"relative redirect", "cd /home/aisee/git/chooks; printf x > CLAUDE.md", true},
+		{"relative redirect", "cd /home/u/git/chooks; printf x > CLAUDE.md", true},
 		{"git checkout", "cd ~/.claude && git checkout HEAD~1 -- CLAUDE.md", true},
 		{"git -C checkout", "git -C ~/.claude checkout HEAD~1 -- CLAUDE.md", true},
-		{"git restore", "git restore --source HEAD~1 /home/aisee/git/chooks/CLAUDE.md", true},
+		{"git restore", "git restore --source HEAD~1 /home/u/git/chooks/CLAUDE.md", true},
 		{"tee target", "tee ~/.claude/CLAUDE.md < /tmp/x", true},
 		{"read grep", "grep -n sub ~/.claude/CLAUDE.md", false},
 		{"tee copy", "cat ~/.claude/CLAUDE.md | tee /tmp/copy.md", false},
 		{"cp source", "cp ~/.claude/CLAUDE.md /tmp/backup.md", false},
 		{"git diff", "git -C ~/.claude diff -- CLAUDE.md", false},
-		{"python read", `python3 -c "print(open('/home/aisee/.claude/CLAUDE.md').read())"`, false},
+		{"python read", `python3 -c "print(open('/home/u/.claude/CLAUDE.md').read())"`, false},
 		{"sed read", "sed -n 1,20p ~/.claude/CLAUDE.md", false},
 		{"cd other redirect", "cd ~/.claude && cat > /tmp/settings.json <<EOF\n{}\nEOF", false},
 		{"eval fallback", `eval "sed -i s/a/b/ CLAUDE.md"`, true},
@@ -180,15 +180,15 @@ func TestBashRuleFile_WriteSemantics(t *testing.T) {
 		{"grep > relative", "grep -v x CLAUDE.md > .claude/rules/x.md", true},
 		{"grep; tee", "grep -c x a; tee .claude/rules/x.md < src", true},
 		{"grep | tee $F", `F=~/.claude/rules/a.md; grep x b | tee "$F"`, true},
-		{"grep || tee -a $F", `F=/home/aisee/git/x/CLAUDE.md; grep -q x "$F" || tee -a "$F" < y`, true},
+		{"grep || tee -a $F", `F=/home/u/git/x/CLAUDE.md; grep -q x "$F" || tee -a "$F" < y`, true},
 		// прежние дыры: каталог-цель, второй cd, >&, git без --
 		{"cp into rules dir", "cp x.md ~/.claude/rules/", true},
-		{"mv into agents dir", "mv new.md /home/aisee/.claude/agents", true},
+		{"mv into agents dir", "mv new.md /home/u/.claude/agents", true},
 		{"cp -t rules", "cp -t ~/.claude/rules x.md", true},
-		{"cp --target-directory", "cp --target-directory=/home/aisee/.claude/rules x.md", true},
+		{"cp --target-directory", "cp --target-directory=/home/u/.claude/rules x.md", true},
 		{"cp relative target", "cp x .claude/settings.json", true},
 		{"cd twice", "cd ~/.claude && cd rules && cp /tmp/x a.md", true},
-		{"redirect >&", "echo x >& /home/aisee/CLAUDE.md", true},
+		{"redirect >&", "echo x >& /home/u/CLAUDE.md", true},
 		{"2>&1 in skills dir", "cd ~/.claude/skills/dream && ls 2>&1 | head", false},
 		{"git checkout no --", "git checkout HEAD~1 CLAUDE.md", true},
 		{"git -C restore", "git -C ~/.claude restore rules/a.md", true},
@@ -204,10 +204,10 @@ func TestBashRuleFile_WriteSemantics(t *testing.T) {
 		// python: путь собран в скрипте
 		{"python expanduser", `python3 -c "import os; open(os.path.expanduser('~/.claude/CLAUDE.md'),'w').write('x')"`, true},
 		{"python Path.home", "python3 - <<'EOF'\nfrom pathlib import Path\n(Path.home()/'.claude'/'rules'/'a.md').write_text('x')\nEOF", true},
-		{"python mode=", "python3 - <<'EOF'\nwith open('/home/aisee/.claude/decisions.md', mode='a') as f: f.write('x')\nEOF", true},
-		{"python sys.argv", "python3 - /home/aisee/.claude/projects/-home-aisee/memory/a.md <<'EOF'\nimport sys\np=sys.argv[1]\nopen(p,'w').write('x')\nEOF", true},
+		{"python mode=", "python3 - <<'EOF'\nwith open('/home/u/.claude/decisions.md', mode='a') as f: f.write('x')\nEOF", true},
+		{"python sys.argv", "python3 - /home/u/.claude/projects/-home-u/memory/a.md <<'EOF'\nimport sys\np=sys.argv[1]\nopen(p,'w').write('x')\nEOF", true},
 		{"python prose mention", "python3 - <<'EOF'\nopen('/tmp/notes.md','a').write('внести в глобальный CLAUDE.md правило')\nEOF", false},
-		{"python shutil", `python3 -c "import shutil; shutil.copy('/tmp/x', '/home/aisee/.claude/settings.json')"`, true},
+		{"python shutil", `python3 -c "import shutil; shutil.copy('/tmp/x', '/home/u/.claude/settings.json')"`, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -296,8 +296,7 @@ func TestBashRuleFile_RealEdit(t *testing.T) {
 	}
 }
 
-// Формы вызова редактора, которые регулярка пропускала (тикет
-// understand-bash-editor-missed-forms, проверка 05.11)
+// Формы вызова редактора, которые регулярка пропускала.
 func TestBashRuleFile_MissedForms(t *testing.T) {
 	commands := []string{
 		"'sub' a b CLAUDE.md",

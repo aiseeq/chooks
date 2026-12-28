@@ -7,8 +7,8 @@ import (
 	"github.com/aiseeq/chooks/internal/core"
 )
 
-// Формы проверены bash 5.3.9 с подставным claude: каждая запускает claude
-// с этой моделью или этим окружением (тикет model-guard-wrapper-stdin-holes)
+// Формы проверены bash 5.3.9 с подставным claude: каждая запускает claude с
+// этой моделью или этим окружением.
 func TestModelGuardFunctionWrapper(t *testing.T) {
 	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{

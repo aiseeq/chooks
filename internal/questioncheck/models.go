@@ -30,8 +30,7 @@ func NewCLIJudgeFromPath(name, effort, dir, path string) (CLIJudge, error) {
 	if !ok {
 		return CLIJudge{}, fmt.Errorf("model %q is not in %s", name, path)
 	}
-	// не ниже high: пользователь 22.11 (tl 27d21ddd:21210) «Ни одну из моделей
-	// нельзя использовать менее чем на high»
+	// не ниже high
 	if err := oneshot.CheckEffort(effort); err != nil {
 		return CLIJudge{}, fmt.Errorf("effort %q: %w", effort, err)
 	}

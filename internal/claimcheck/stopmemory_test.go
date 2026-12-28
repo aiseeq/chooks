@@ -277,22 +277,22 @@ func TestStopJudgeSeesWorkerReports(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const id = "1228-1215-ask-проверка.md"
+	const id = "1111-1215-ask-проверка.md"
 	write(id, "att1.jsonl", message("commentary", "Сверю с перепиской.")+message("final_answer", "Просьба верна, реплика 10:39:23."))
 	write(id, "att2.jsonl", message("final_answer", "Отправлять как есть."))
 	write(id, "att3.jsonl", message("commentary", "Смотрю ещё раз."))
-	write("1228-1215-ask-проверка.md-2", "att1.jsonl", message("final_answer", "Чужой отчёт."))
-	write("1228-1300-first", "att1.jsonl", message("final_answer", "Чужой отчёт."))
-	write("1228-1300-second", "att1.jsonl", message("final_answer", "Чужой отчёт."))
-	write("1228-1400-only", "att1.jsonl", message("final_answer", "Просьба верна."))
-	write("1228-1600-ask-one", "att1.jsonl", message("final_answer", "Чужой отчёт."))
+	write("1111-1215-ask-проверка.md-2", "att1.jsonl", message("final_answer", "Чужой отчёт."))
+	write("1111-1300-first", "att1.jsonl", message("final_answer", "Чужой отчёт."))
+	write("1111-1300-second", "att1.jsonl", message("final_answer", "Чужой отчёт."))
+	write("1111-1400-only", "att1.jsonl", message("final_answer", "Просьба верна."))
+	write("1111-1600-ask-one", "att1.jsonl", message("final_answer", "Чужой отчёт."))
 	for review, want := range map[string][]string{
 		id:                {"Просьба верна, реплика 10:39:23.", "Отправлять как есть."},
-		"1228-1400":       {"Просьба верна."},
-		"1228-1300":       nil, // два бойца в одну минуту: чей отчёт, неизвестно
-		"1228-1500-never": nil,
-		"1228-1400-on":    nil,
-		"1228-1600-ask":   nil, // начало номера другого бойца, а не короткий номер
+		"1111-1400":       {"Просьба верна."},
+		"1111-1300":       nil, // два бойца в одну минуту: чей отчёт, неизвестно
+		"1111-1500-never": nil,
+		"1111-1400-on":    nil,
+		"1111-1600-ask":   nil, // начало номера другого бойца, а не короткий номер
 	} {
 		judge := firstOf()
 		s := newTalk(t, judge)

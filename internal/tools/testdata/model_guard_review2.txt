@@ -278,10 +278,10 @@ F01-recursive-fn-claude-word allow
 fact() { [ "$1" -le 1 ] && { echo 1; return; }; echo $(( $1 * $(fact $(( $1 - 1 ))) )); }; fact 5; echo "see claude docs"
 =====
 F02-cat-claude-script-pipe-bash allow
-cat /home/aisee/.claude/scripts/x.sh | bash
+cat /home/u/.claude/scripts/x.sh | bash
 =====
 F03-bash-n-syntax-check allow
-cat /home/aisee/git/chooks/scripts/claude-x.sh | bash -n
+cat /home/u/git/chooks/scripts/claude-x.sh | bash -n
 =====
 F04-shift-wrapper-bash-c allow
 retry() { local n=$1; shift; for i in $(seq $n); do "$@" && return; sleep 1; done; }; retry 3 bash -c 'make test'; echo claude done
@@ -333,7 +333,7 @@ HOME=/tmp/x claude -p --model opus hi
 EOF
 =====
 F17-recursive-tree-walk allow
-walk() { for f in "$1"/*; do [ -d "$f" ] && walk "$f"; done; }; walk /home/aisee/.claude/skills; echo claude
+walk() { for f in "$1"/*; do [ -d "$f" ] && walk "$f"; done; }; walk /home/u/.claude/skills; echo claude
 =====
 S7-600-calls-heredoc-bash allow
 g() { bash <<'EOF'
@@ -668,7 +668,7 @@ for m in "" "set -o posix;"; do for b in export readonly declare typeset local; 
 bash --posix -c 'X=1 export A; echo "--posix export X=[$X]"'; sh -c 'X=1 export A; echo "sh export X=[$X]"'; bash -c 'POSIXLY_CORRECT=1; X=1 declare A; echo "POSIXLY_CORRECT declare X=[$X]"'
 =====
 corpus9301 refuse
-cd /home/aisee/.cache/claude-tmp/claude-1000/-home-aisee-git-chooks/623c734a-3c21-4f67-baec-dc72adc1b443/scratchpad && export PATH=$PWD/fakebin:$PATH && cat > probes1.txt <<'XEOF'
+cd /home/u/.cache/claude-tmp/claude-1000/-home-u-git-chooks/22222222-2222-4222-8222-222222222222/scratchpad && export PATH=$PWD/fakebin:$PATH && cat > probes1.txt <<'XEOF'
 f() { "$@"; }; f claude -p --model sonnet hi
 a[0]() { "$@"; }; a[0] claude -p --model sonnet hi
 bash <<EOF
@@ -688,7 +688,7 @@ bash -c "bash <<<'HOME=/tmp/x claude -p --model opus hi'"
 bash -c 'c=:; set -o posix; ANTHROPIC_MODEL=sonnet $c; claude -p hi'
 =====
 corpus47672 refuse
-mkdir -p /home/aisee/.cache/claude-tmp/claude-1000/-home-aisee-git-chooks/623c734a-3c21-4f67-baec-dc72adc1b443/scratchpad/probe && cd /home/aisee/.cache/claude-tmp/claude-1000/-home-aisee-git-chooks/623c734a-3c21-4f67-baec-dc72adc1b443/scratchpad/probe && bash --version | head -1 && cat > claude <<'EOF'
+mkdir -p /home/u/.cache/claude-tmp/claude-1000/-home-u-git-chooks/22222222-2222-4222-8222-222222222222/scratchpad/probe && cd /home/u/.cache/claude-tmp/claude-1000/-home-u-git-chooks/22222222-2222-4222-8222-222222222222/scratchpad/probe && bash --version | head -1 && cat > claude <<'EOF'
 #!/bin/bash
 echo "CLAUDE argv=$* HOME=$HOME MODEL=${ANTHROPIC_MODEL-unset}"
 EOF

@@ -43,7 +43,7 @@ var (
 
 // pythonWideGlob — корень транскриптов, который обходит через glob или rglob
 // скрипт вызова calls[i]: python с -c, с текстом на stdin (heredoc, <<<) или с
-// файлом, записанным раньше в той же команде (тикет wide-search-python-glob).
+// файлом, записанным раньше в той же команде.
 // Пустая строка — обхода нет
 func pythonWideGlob(calls []shellcmd.Call, i int, home string) string {
 	if !pythonName().MatchString(calls[i].Name) {

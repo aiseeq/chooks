@@ -22,7 +22,7 @@ type Config struct {
 }
 
 // DefaultFallbackAlert — порог уведомления о запасном пути по умолчанию:
-// уходов в CLI за скользящий час (тикет hooks-daemon, этап 2б-2)
+// уходов в CLI за скользящий час.
 const DefaultFallbackAlert = 10
 
 // DaemonConfig — демон хуков chooks serve и его запасной путь
@@ -65,7 +65,7 @@ type ToolConfig struct {
 
 	// SentOnly (unsent_check) — проверкой чата считается только `reddy sent`,
 	// не `reddy history`. Включается вместе с правилами chat и write-as-user,
-	// которые называют reddy sent (тикет unsent-check-sent-and-match)
+	// которые называют reddy sent.
 	SentOnly bool `yaml:"sent_only"`
 
 	// Специфичные для notifier

@@ -72,7 +72,7 @@ func TestReadTurn_PeerStartsTurn(t *testing.T) {
 		agentLine(1, "Вопрос?", "end_turn"),
 		humanLine(2, "да"),
 		agentLine(3, "Сделал.", "end_turn"),
-		peerLine(4, "git-admin", "итог"),
+		peerLine(4, "Иван", "итог"),
 	)
 	turn, err := ReadTurn(path, understandTestRequest(t))
 	if err != nil {
@@ -308,7 +308,7 @@ func TestHook_SkipsWithoutJudge(t *testing.T) {
 		agentLine(1, "Вопрос?", "end_turn"),
 		humanLine(2, "да"),
 		agentLine(3, "Сделал.", "end_turn"),
-		peerLine(4, "git-admin", "итог"),
+		peerLine(4, "Иван", "итог"),
 	}
 	edit, _ := json.Marshal(map[string]any{"file_path": "/home/u/git/p/main.go", "old_string": "a", "new_string": "b"})
 	bash, _ := json.Marshal(map[string]any{"command": "go test ./..."})
@@ -404,7 +404,7 @@ func TestClipHeadHidesSecretTail(t *testing.T) {
 }
 
 // Отказ несёт поправку судьи и не помечен пробой со сроком: хук действует без
-// даты конца (пользователь 10.11: «следует вычистить это "проба" отовсюду»)
+// даты конца.
 func TestDenyReasonCarriesFixWithoutTrialMark(t *testing.T) {
 	got := DenyReason(Verdict{Verdict: "fix", Fixes: []Fix{{Quote: "поставь таймер", Action: "CronCreate", Why: "просил таймер на час.", Fix: "срок 1 час."}}})
 	if !strings.HasPrefix(got, "Проверка понимания: судья") {

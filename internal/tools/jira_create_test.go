@@ -21,7 +21,7 @@ func jiraCreateForTest(t *testing.T) *JiraCreateTool {
 }
 
 // Прямое создание задачи Jira — отказ с командой jira-new; всё прочее с Jira
-// и упоминания адреса в тексте проходят (jira-create-through-check-1222)
+// и упоминания адреса в тексте проходят.
 func TestJiraCreate(t *testing.T) {
 	dir := t.TempDir()
 	onDisk := filepath.Join(dir, "sub.sh")
@@ -83,7 +83,7 @@ func TestJiraCreate(t *testing.T) {
 		{"backlog", `curl -X POST --data '{"issues":["PROJ-1"]}' "$JIRA_BASE_URL/rest/agile/1.0/backlog/issue"`, false},
 		{"search", `curl -G "$JIRA_BASE_URL/rest/api/3/search/jql" --data-urlencode 'jql=issue in (PROJ-1)'`, false},
 		{"plain read", `curl -s "$JIRA_BASE_URL/rest/api/3/issue"`, false},
-		{"transfer", `tk transfer pay-limit --estimate 1h`, false},
+		{"transfer", `tk transfer shop-limit --estimate 1h`, false},
 		{"checked command", `jira-new /tmp/b.json`, false},
 		{"text of a ticket", "tk new x --text - <<'EOF'\ncurl -X POST -d @b.json \"$JIRA_BASE_URL/rest/api/3/issue\"\nEOF", false},
 		{"document", "cat > /tmp/brief.md <<'EOF'\ncurl -X POST -d @b.json \"$JIRA_BASE_URL/rest/api/3/issue\"\nEOF", false},

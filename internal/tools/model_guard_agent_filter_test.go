@@ -6,8 +6,8 @@ import (
 	"github.com/aiseeq/chooks/internal/core"
 )
 
-// Фильтры, которые пишут только в stdout, не делают чтение агентов записью
-// (agent-def-grep-pattern-1222); их пишущие формы — по-прежнему отказ
+// Фильтры, которые пишут только в stdout, не делают чтение агентов записью;
+// их пишущие формы по-прежнему отклоняются.
 func TestModelGuardAgentFilters(t *testing.T) {
 	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	cases := []struct {

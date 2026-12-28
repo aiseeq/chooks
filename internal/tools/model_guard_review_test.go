@@ -9,10 +9,8 @@ import (
 	"github.com/aiseeq/chooks/internal/core"
 )
 
-// TestModelGuardReviewCases — команды ревью правки model-guard-holes (02.12,
-// /home/aisee/agent-data/chooks/model-guard-holes/review1.md, review2.md,
-// review3.md, review4-run/mine.txt и review5-run/v5*.txt: пробы ревьюеров,
-// ложные отказы и расхождения корпуса живых команд). Ожидание каждой — по
+// TestModelGuardReviewCases — команды ревью правки: пробы ревьюеров, ложные
+// отказы и расхождения корпуса живых команд. Ожидание каждой — по
 // пробе bash 5.3.9 с подставным claude: refuse — claude запускается с
 // неодобренной моделью или чужим HOME, allow — с opus и своим HOME или не
 // запускается. any — отказ по другой причине (слово из подстановки может

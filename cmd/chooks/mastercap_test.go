@@ -89,12 +89,12 @@ func capConfig() *core.Config {
 // суб-агента и владельца по CLAUDE_PID запроса (хук идёт в демоне, предки
 // worker — не процесс Claude)
 func TestMasterCapDenied(t *testing.T) {
-	w := newFakeWorker(t, "echo 'предел 4 занят: 1221-2200-x, fighter a1' >&2; exit 5")
-	got := runCapHook(t, w.dir, agentCall("fighter"), capConfig())
-	if got.code != exitBlocked || !strings.Contains(got.stderr, "предел 4 занят: 1221-2200-x, fighter a1") {
+	w := newFakeWorker(t, "echo 'предел 4 занят: 1111-1111-x, shop-worker a1' >&2; exit 5")
+	got := runCapHook(t, w.dir, agentCall("shop-worker"), capConfig())
+	if got.code != exitBlocked || !strings.Contains(got.stderr, "предел 4 занят: 1111-1111-x, shop-worker a1") {
 		t.Fatalf("code %d stderr %q", got.code, got.stderr)
 	}
-	want := []string{"cap-check", "--tool-use-id", "toolu_cap1", "--agent-type", "fighter", "--claude-pid", "4242"}
+	want := []string{"cap-check", "--tool-use-id", "toolu_cap1", "--agent-type", "shop-worker", "--claude-pid", "4242"}
 	if args := w.called(t); strings.Join(args, " ") != strings.Join(want, " ") {
 		t.Fatalf("worker args %q, want %q", args, want)
 	}
@@ -125,7 +125,7 @@ func TestMasterCapFailureLetsThrough(t *testing.T) {
 			if script != "" {
 				path = newFakeWorker(t, script).dir
 			}
-			got := runCapHook(t, path, agentCall("fighter"), capConfig())
+			got := runCapHook(t, path, agentCall("shop-worker"), capConfig())
 			if got.code != exitAllowed || !strings.Contains(got.stdout, "Предел бойцов и суб-агентов мастера не проверен") {
 				t.Fatalf("got %+v", got)
 			}
@@ -142,7 +142,7 @@ func TestMasterCapBudget(t *testing.T) {
 	dispatch := func(t *testing.T, w fakeWorker) (int, string) {
 		t.Helper()
 		home := t.TempDir()
-		data, err := json.Marshal(agentCall("fighter"))
+		data, err := json.Marshal(agentCall("shop-worker"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -203,10 +203,10 @@ func TestMasterCapNotAsked(t *testing.T) {
 	}
 	off := capConfig()
 	off.Tools[masterCapTool] = core.ToolConfig{Enabled: false}
-	if got := runCapHook(t, w.dir, agentCall("fighter"), off); got.code != exitAllowed {
+	if got := runCapHook(t, w.dir, agentCall("shop-worker"), off); got.code != exitAllowed {
 		t.Fatalf("off %+v", got)
 	}
-	denied := agentCall("fighter")
+	denied := agentCall("shop-worker")
 	denied["tool_input"].(map[string]any)["model"] = "haiku"
 	if got := runCapHook(t, w.dir, denied, capConfig()); got.code != exitBlocked {
 		t.Fatalf("model_guard не отказал: %+v", got)
@@ -217,7 +217,7 @@ func TestMasterCapNotAsked(t *testing.T) {
 }
 
 // Отказ в прямом создании задачи Jira называет команду-замену в том, что
-// видит агент: stderr хука (jira-create-through-check-1222)
+// видит агент: stderr хука.
 func TestJiraCreateRefusalNamesCommand(t *testing.T) {
 	input := map[string]any{"session_id": "jc-test", "tool_name": "Bash", "tool_use_id": "toolu_jc1",
 		"tool_input": map[string]any{"command": `curl -s -d @b.json "$JIRA_BASE_URL/rest/api/3/issue"`}}

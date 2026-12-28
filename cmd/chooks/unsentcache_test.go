@@ -282,7 +282,7 @@ func TestReddySentKey(t *testing.T) {
 }
 
 // Прогрев: ключ сменился — один запуск, Stop с тем же ключом берёт готовое;
-// ключ прежний — без запуска (тикет time-norm-job-chooks-unsent-check-1214)
+// ключ прежний — без запуска
 func TestSentCachePrewarm(t *testing.T) {
 	var c sentCache
 	var calls atomic.Int32

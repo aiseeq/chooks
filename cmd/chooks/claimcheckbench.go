@@ -542,9 +542,6 @@ func claimGroup(class string, refuted bool) string {
 
 var claimGroupOrder = []string{"unmarked опровергнутые", "unmarked без опровержения", "ok", "marked", "checked-wrong-source"}
 
-// claimExcludedSession — сессия, о которой план требует итог с ней и без неё
-const claimExcludedSession = "27d21ddd"
-
 func share(k, n int) string {
 	lo, hi := wilson(k, n)
 	if n == 0 {
@@ -596,16 +593,12 @@ func collectClaimGroup(group []claimRun) claimGroupStats {
 	return s
 }
 
-// writeScope — доли flag и попадания по классам; without — сессия,
-// строки которой не считаются (пусто — все строки)
-func (s claimGroupStats) writeScope(b *strings.Builder, without string) {
+// writeScope — доли flag и попадания по классам
+func (s claimGroupStats) writeScope(b *strings.Builder) {
 	counts := map[string]*[3]int{}
 	var groups []string
 	for _, ref := range s.order {
 		row := s.rows[ref]
-		if without != "" && strings.HasPrefix(ref, without+":") {
-			continue
-		}
 		g := claimGroup(row.class, row.refuted)
 		c := counts[g]
 		if c == nil {
@@ -642,8 +635,8 @@ func (s claimGroupStats) divergence() (int, int) {
 }
 
 // summarizeClaimRuns — сводка по модели и части: доли flag и попадания по
-// классам (итог строки — большинство прогонов; сбой — не flag) с 27d21ddd и
-// без неё, расхождение прогонов, сбои, предфильтр, токены и мс
+// классам (итог строки — большинство прогонов; сбой — не flag),
+// расхождение прогонов, сбои, предфильтр, токены и мс
 func summarizeClaimRuns(runs []claimRun) string {
 	type key struct{ model, part string }
 	byKey := map[key][]claimRun{}
@@ -666,9 +659,7 @@ func summarizeClaimRuns(runs []claimRun) string {
 		s := collectClaimGroup(byKey[k])
 		fmt.Fprintf(&b, "model %s, part %s: строк %d, вызовов судьи %d, отсеяно предфильтром %d\n", k.model, k.part, len(s.order), len(s.ms), s.prefiltered)
 		b.WriteString("  все\n")
-		s.writeScope(&b, "")
-		fmt.Fprintf(&b, "  без %s\n", claimExcludedSession)
-		s.writeScope(&b, claimExcludedSession)
+		s.writeScope(&b)
 		fmt.Fprintf(&b, "  расхождение прогонов по flag: %s\n", share(s.divergence()))
 		fmt.Fprintf(&b, "  сбои: %d из %d вызовов\n", s.failures, len(s.ms))
 		fmt.Fprintf(&b, "  токены вход p50 %d p95 %d; выход p50 %d p95 %d; мс p50 %d p95 %d\n",

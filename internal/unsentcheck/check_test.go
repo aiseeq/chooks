@@ -11,7 +11,7 @@ import (
 	"github.com/aiseeq/chooks/internal/tailscan"
 )
 
-// Ответы сухого прогона work-admin 29.10 (hits.txt), остановленные бы им
+// Ответы сухого прогона, которые хук остановил бы
 func TestClaim_DryRunStops(t *testing.T) {
 	stops := []string{
 		// 26.10, админ ~/work, четырежды
@@ -27,11 +27,11 @@ func TestClaim_DryRunStops(t *testing.T) {
 		"Текст для Вани не ушло",
 		// 06.11, заголовок списка в кавычках (сухой прогон 11.11)
 		"«Ещё не отправлено»: только эти 2 текста.",
-		// первое лицо (ревизия хуков 11.11, тикет hooks-review-1111)
+		// первое лицо
 		"Ответ Маше пока не отправил.",
 		"Черновик Оле я ещё не отправила, жду твоего «да».",
-		// 08.12 work-admin (tl 67559100:751, :974): обратный порядок слов,
-		// между отрицанием и существительным другие слова
+		// Обратный порядок слов и другие слова между отрицанием и существительным
+		// тоже должны распознаваться.
 		"Не отправлен только текст Марии про логин Яны.",
 		"не отправлен пока ответ",
 		"Не отправлено сообщение Марии про логин.",
@@ -44,8 +44,8 @@ func TestClaim_DryRunStops(t *testing.T) {
 	}
 }
 
-// Устаревшие «не отправлено» work-admin 10.11 без reddy history в ходе
-// (пользователь 10.11 12:17: «"Ещё ждёт твоей отправки черновик" - правда?»)
+// Устаревшие формы «не отправлено» без reddy history в ходе не проходят
+// проверку истории.
 func TestClaim_WaitForms(t *testing.T) {
 	stops := []string{
 		"Черновик Алине про DNS-запись выше всё ещё ждёт отправки.",
@@ -69,11 +69,11 @@ func TestClaim_FalseStops(t *testing.T) {
 		t.Errorf("описание механизма принято за статус: %q", got)
 	}
 	for _, answer := range []string{"Я дважды написал «ждёт отправки», ни разу не открыв чат.", "Хук не узнаёт фразы «ты не отправлял».",
-		// 11.11 work-admin и chooks-master: форма в середине цитаты
+		// Форма в середине цитаты
 		"Риск он назвал сам: «ждёт отправки» сработает и на системную очередь, например «письмо ждёт отправки по расписанию».",
 		`Пример: "письмо в Gmail ждёт отправки по расписанию".`,
 		"Цитата «слово «черновик» ждёт отправки» вложена.", "Список не отправленных черновиков пуст.", "Счёт ещё не отправлен провайдеру.", "Ответ Ане отправлен в 10:05.",
-		// ревизия хуков 11.11 (тикет hooks-review-1111): технический вывод и
+		// технический вывод и
 		// фраза в коде — не текст человеку
 		"Сообщение об ошибке не ушло в stderr.", "Текст коммита не отправлен в origin.",
 		"Код graft оно не покрывает, поэтому задание graft-master я не отправил.",
@@ -116,7 +116,7 @@ const (
 func TestChatCall(t *testing.T) {
 	calls := []string{
 		// Формы из транскриптов за 7 дней (независимая проверка 29.10)
-		"R=/home/u/work/reddy/bin/reddy; $R history 2783119 --since '2026-10-29'",
+		"R=/home/u/work/reddy/bin/reddy; $R history 11111111 --since '2026-10-29'",
 		`R="/home/u/work/reddy/bin/reddy" && "${R}" history Оля`,
 		"which reddy && timeout 60 reddy history Оля",
 		"for c in 1 2; do reddy history $c; done",
@@ -168,8 +168,8 @@ func TestChatCallOffline(t *testing.T) {
 		"reddy history Оля --offline=false --offline --since 1d",
 		"reddy history Оля --offline=мусор --since 1d",
 		"bash -c 'reddy history Оля --offline'",
-		// Порядок флагов случая c80db480:2729
-		"reddy history 1851664 --since 1d --json --offline",
+		// Порядок флагов не влияет на распознавание вызова.
+		"reddy history 22222222 --since 1d --json --offline",
 		"reddy history Оля --since=1d --offline",
 		"reddy history --offline --since 1d -- Оля",
 	} {
@@ -229,7 +229,7 @@ func TestRun_CompletedTurnBeforeTaskNotification(t *testing.T) {
 	const duration = `{"type":"system","subtype":"turn_duration","timestamp":"2026-11-17T13:07:39Z","durationMs":1000}`
 	const midTurnNotice = `{"type":"attachment","timestamp":"2026-11-17T13:31:41Z","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"<task-notification>completed</task-notification>"}}`
 	const queue = `{"type":"queue-operation","operation":"dequeue","timestamp":"2026-11-17T13:31:41Z"}`
-	const answer = "**Ещё не отправлено** (чат проверил в 14:07): ответ Екатерине."
+	const answer = "**Ещё не отправлено** (чат проверил в 14:07): ответ Анне."
 	for _, tc := range []struct {
 		name  string
 		lines []string
@@ -254,9 +254,9 @@ func TestRun_ChatReopenedAfterTaskNotification(t *testing.T) {
 	for _, tc := range []struct {
 		name, command, answer string
 	}{
-		{"563ef580:2841", `D='текст'; printf '%s' "$D" | chooks style -; /home/aisee/work/reddy/bin/reddy history 2783119 --since 2026-11-17T13:20 --json | jq -r '.messages[]'`, "**Ещё не отправлено** (чат проверил в 13:27): Марии."},
-		{"563ef580:3127", `D='текст'; printf '%s' "$D" | chooks style -; /home/aisee/work/reddy/bin/reddy history 2783119 --since 2026-11-17T14:00 --json | jq -r '.messages[]'`, "**Ещё не отправлено** (чат проверил в 14:07): Екатерине."},
-		{"6ee9fbf1:668", `DRAFT='текст'; printf '%s' "$DRAFT" | chooks style -; /home/aisee/work/reddy/bin/reddy history 3019008 --since 2026-11-18T11:30 --json | jq -r '.messages[]'`, "**Ещё не отправлено:** только ответ Мойсиевичу выше."},
+		{"11111111:2841", `D='текст'; printf '%s' "$D" | chooks style -; /home/u/work/reddy/bin/reddy history 11111111 --since 2026-11-17T13:20 --json | jq -r '.messages[]'`, "**Ещё не отправлено** (чат проверил в 13:27): Маше."},
+		{"11111111:3127", `D='текст'; printf '%s' "$D" | chooks style -; /home/u/work/reddy/bin/reddy history 11111111 --since 2026-11-17T14:00 --json | jq -r '.messages[]'`, "**Ещё не отправлено** (чат проверил в 14:07): Анне."},
+		{"22222222:668", `DRAFT='текст'; printf '%s' "$DRAFT" | chooks style -; /home/u/work/reddy/bin/reddy history 33333333 --since 2026-11-18T11:30 --json | jq -r '.messages[]'`, "**Ещё не отправлено:** только ответ Олегу выше."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			command, err := json.Marshal(tc.command)
@@ -279,13 +279,13 @@ func TestRun_HistoryCallVariantsInTurn(t *testing.T) {
 		command string
 		block   bool
 	}{
-		{"путь reddy через переменную", `R=/home/aisee/work/reddy/bin/reddy; $R history 2783119 --since review --json`, false},
-		{"путь через переменную в цикле", `R=/home/aisee/work/reddy/bin/reddy; for id in 2783119 1851664; do $R history $id --since review --json; done`, false},
-		{"путь reddy в цикле", `for id in 2783119 1851664; do /home/aisee/work/reddy/bin/reddy history $id; done`, false},
-		{"только кэш (c80db480:2770)", `R=/home/aisee/work/reddy/bin/reddy; $R history 1851664 --since review --json --offline`, true},
-		{"кэш и обычный вызов", `R=/home/aisee/work/reddy/bin/reddy; $R history 2783119 --since review --json; $R history 2783119 --since review --offline`, false},
-		{"offline=false", `reddy history 2783119 --since review --offline=false`, false},
-		{"без history", `R=/home/aisee/work/reddy/bin/reddy; $R unread`, true},
+		{"путь reddy через переменную", `R=/home/u/work/reddy/bin/reddy; $R history 11111111 --since review --json`, false},
+		{"путь через переменную в цикле", `R=/home/u/work/reddy/bin/reddy; for id in 11111111 22222222; do $R history $id --since review --json; done`, false},
+		{"путь reddy в цикле", `for id in 11111111 22222222; do /home/u/work/reddy/bin/reddy history $id; done`, false},
+		{"только кэш", `R=/home/u/work/reddy/bin/reddy; $R history 22222222 --since review --json --offline`, true},
+		{"кэш и обычный вызов", `R=/home/u/work/reddy/bin/reddy; $R history 11111111 --since review --json; $R history 11111111 --since review --offline`, false},
+		{"offline=false", `reddy history 11111111 --since review --offline=false`, false},
+		{"без history", `R=/home/u/work/reddy/bin/reddy; $R unread`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			command, err := json.Marshal(tc.command)

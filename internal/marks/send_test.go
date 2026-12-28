@@ -20,8 +20,8 @@ func sendHook(t *testing.T, sent time.Time) claimcheck.Hook {
 		LateMarks: Late, Now: func() time.Time { return sent }}
 }
 
-// Случаи тикета send-marks-ahead-1217: два письма одной сессии 16.12 с метками
-// впереди часов отправки (ef426810:2376 и ef426810:2542) прошли без проверки
+// Два письма одной сессии с метками позже времени отправки прошли без
+// проверки.
 func TestSendLateMarkLettersDenied(t *testing.T) {
 	loc, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {
@@ -33,10 +33,10 @@ func TestSendLateMarkLettersDenied(t *testing.T) {
 		mark string
 	}{
 		{time.Date(2026, 12, 16, 11, 5, 11, 0, loc),
-			"test-add-1216: факты на 11:12 CET (тестовая база, код — master).\n\n1. Повторно проверить добавление на тесте.",
+			"shop-111: факты на 11:12 CET (тестовая база, код — shop-master).\n\n1. Повторно проверить добавление на тесте.",
 			"«на 11:12 CET»"},
 		{time.Date(2026, 12, 16, 11, 6, 21, 0, loc),
-			"test-add-1216, дополнение на 11:20 CET. В прошлом сообщении метка «11:12» неверна.",
+			"shop-111, дополнение на 11:20 CET. В прошлом сообщении метка «11:12» неверна.",
 			"«на 11:20 CET»"},
 	}
 	for _, c := range cases {

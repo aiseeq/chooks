@@ -43,8 +43,8 @@ const backgroundRunes = 40
 
 // contextShades — оттенки голубого от светлого к густому по четвертям
 // заполнения. Полнота контекста — количество, а не оценка, поэтому без
-// светофора (пользователь 26.10: «пустой контекст это не обязательно
-// "хорошо", а полный - не обязательно "плохо" же»)
+// светофора: пустой контекст не обязательно хорош, а полный не обязательно
+// плох
 var contextShades = []string{"\033[38;5;153m", "\033[38;5;111m", "\033[38;5;69m", "\033[38;5;33m"}
 
 // barSegments — клеток в полосе доли; клетка — 10%
@@ -102,7 +102,7 @@ type ContextUsage struct {
 }
 
 // contextUsed — заполнение контекста в процентах порога автосжатия: 100% —
-// сейчас сожмётся (пользователь 25.10: «полоску контекста отрегулировать»).
+// сейчас сожмётся.
 // Порога нет (сжатие выключено) или нет токенов во входе — доля всего окна
 func contextUsed(input Input, threshold int) float64 {
 	usage := input.ContextWindow.CurrentUsage
@@ -159,7 +159,6 @@ func Render(ctx context.Context, stdin io.Reader, logger core.Logger) (string, e
 	}
 	if store != nil && len(store.Accounts) > 1 && owner != "" {
 		// Учёток несколько: полоса подписана учёткой, чья неделя, без «нед»
-		// (пользователь 22.10: достаточно «<учётка> ▓▓▓▓▓▓▓▓▓░ 96%»)
 		bar.label = store.ShortName(owner)
 	}
 	if store != nil && len(store.Accounts) > 0 {
@@ -243,8 +242,7 @@ func currentWeeklyLimit(ctx context.Context, input *Input, store *accounts.Store
 
 // build собирает строку статуса и заголовок окна. Сбой чтения состояния
 // сессии строку не срывает: она рисуется по тому, что удалось прочитать, а
-// сбой уходит в лог. Ветки и worktree в строке нет (пользователь 24.10 о
-// строке всех агентов: «Хочу видеть только вот это»)
+// сбой уходит в лог. Ветки и worktree в строке нет.
 func buildForRuntime(ctx context.Context, runtimeDir string, home *string, input Input, ctxUsed float64, bar weekBar, now time.Time, visible func() (bool, error), logger core.Logger) (string, string) {
 	dir := sessionDir(input)
 	state, recorded, err := core.LookupSessionStateIn(runtimeDir, input.SessionID)
@@ -418,10 +416,9 @@ func reloadState(runtimeDir, sessionID string, logger core.Logger) core.SessionS
 // синяя — работает, в том числе своими агентами после хода, сине-серая — ход
 // кончился и ждёт внешнего: shell, монитор, будильник (что именно — в
 // «фон:»), янтарная — ждёт ответа человека, тёмно-зелёная — новое, что
-// он ещё не видел, светло-зелёная, как ✅, — просмотрена (пользователь 26.10:
-// «давай сделаем зелёным в режиме "зелёная галочка"»), красная — ход оборван
+// он ещё не видел, светло-зелёная, как ✅, — просмотрена, красная — ход оборван
 // ошибкой API. Заполнение контекста видно по полосе ctx, плашка его не
-// повторяет (пользователь 26.10: убрать красный с плашки)
+// повторяет.
 func projectBadgeForHome(dir, home string, state core.SessionState) string {
 	badge := badgeBlue
 	switch state {
@@ -494,8 +491,8 @@ type weekBar struct {
 // weeklyBar рисует долю недельного лимита активной учётки. Полоса — от
 // ёмкости учётки (полная — учётка кончилась), число — в % недели подписки за
 // $100, без цены плана — % своей недели с пометкой. Цвет — прогноз: пула
-// учёток, если он есть, иначе недели на сброс. Значка нет — пользователю
-// цвета достаточно (22.10: «мне цвета достаточно в целом»)
+// учёток, если он есть, иначе недели на сброс. Значка нет:
+// цвета достаточно
 func weeklyBar(bar weekBar, week weeklyUsage, now time.Time) string {
 	p := weeklyPace(week, now)
 	if bar.pool != nil {

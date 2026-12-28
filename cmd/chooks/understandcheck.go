@@ -23,9 +23,7 @@ import (
 // включает проверку строка хука в settings.json
 const understandCheckTool = "understand_check"
 
-// Судья проверки понимания — opus/high: пользователь 22.11 (tl
-// 27d21ddd:21210) «Ни одну из моделей нельзя использовать менее чем на
-// high». Сухой прогон 02.11 на 182 случаях (тикет understand-check-dryrun):
+// Судья проверки понимания использует opus/high. Сухой прогон прошёл на 182 случаях:
 // high — 66 верных поправок, 44 ложных, 1 пропуск; medium — 63, 35 и 4
 const (
 	understandModel  = "opus"
@@ -108,8 +106,7 @@ func runChecks(ctx context.Context, input, claimInput *core.ToolInput, understan
 		}
 	case input.ToolName == publishFilesTool:
 		// Срабатывает, когда matcher understand-check в settings включает
-		// инструмент публикации страниц (дифф — лиду, тикет
-		// outbound-claim-check-1221)
+		// инструмент публикации страниц.
 		var call struct {
 			Files []tools.PageFile `json:"files"`
 		}

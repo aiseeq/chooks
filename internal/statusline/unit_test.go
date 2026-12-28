@@ -42,7 +42,7 @@ func writeRatesFile(t *testing.T, rates string) {
 }
 
 // Полоса недели — от ёмкости учётки, число — в % недели подписки за $100;
-// цены плана нет — % своей недели с пометкой (пользователь 12.11)
+// цены плана нет — % своей недели с пометкой
 func TestWeeklyBarPlanUnit(t *testing.T) {
 	resets := time.Now().Add(6 * 24 * time.Hour)
 	tests := []struct {

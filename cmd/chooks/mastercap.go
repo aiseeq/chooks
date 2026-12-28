@@ -17,10 +17,7 @@ import (
 )
 
 // masterCapTool — ключ в config.yaml; без ключа включено. Общий предел
-// бойцов и суб-агентов мастера: слово пользователя 20.12 11:15 CET (tl
-// 0feabd7d:16347) «следует ограничить число бойцов/тредов 4-мя по дефолту»;
-// счёт и брони ведёт worker (тикет master-cap-agent-hook, llmark
-// master-cap-joint-count-1221)
+// бойцов и суб-агентов мастера, по умолчанию 4; счёт и брони ведёт worker
 const masterCapTool = "master_cap"
 
 // masterCapBudget — свой срок worker cap-check: --timeout хука (5 с) остаётся

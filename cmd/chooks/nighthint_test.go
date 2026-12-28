@@ -267,8 +267,7 @@ func writeSkillState(t *testing.T, skills ...string) {
 // пока в записи skill-reload нет autonomous-work; после вызова — нет.
 // Записи нет — скилл не вызван: первый ход новой сессии записи ещё не имеет
 // (её создаёт user-prompt-submit параллельно). При выключенном skill_reload и
-// при сбое чтения существующей записи — раз за ночь
-// (тикет night-hint-after-clear-first-turn)
+// при сбое чтения существующей записи — раз за ночь.
 func TestRunNightHintUntilSkillCalled(t *testing.T) {
 	t.Setenv("CLAUDE_PID", "")
 	night := time.Date(2026, 11, 17, 5, 6, 0, 0, time.Local)
@@ -302,9 +301,8 @@ func TestRunNightHintUntilSkillCalled(t *testing.T) {
 		}
 	})
 
-	// sc2go вызывает night-work вместо autonomous-work (описание
-	// autonomous-work: «в sc2go - `night-work`»): он засчитывается наравне
-	// (тикет night-hint-night-work-budget). Имя — литералом, как в sc2go
+	// sc2go вызывает night-work вместо autonomous-work; night-work
+	// засчитывается наравне с autonomous-work. Имя проверяется как литерал.
 	t.Run("night-work called", func(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", t.TempDir())
 		config := core.DefaultConfig()
@@ -426,7 +424,7 @@ const nightHintTimeout = 3 * time.Second
 // Ожидание записи skill-reload кончается к сроку хука: сумма ожиданий
 // UserPromptSubmit (запись night-hint дважды, logind, запись skill-reload) не
 // выходит за таймаут хука; срок прошёл — запись не читается, подсказка раз за
-// ночь, причина в лог (тикет night-hint-night-work-budget)
+// ночь, причина в логе.
 func TestRunNightHintSkillWaitWithinDeadline(t *testing.T) {
 	t.Setenv("CLAUDE_PID", "")
 	night := time.Date(2026, 11, 17, 5, 6, 0, 0, time.Local)

@@ -164,7 +164,7 @@ func TestStartRefuses(t *testing.T) {
 		"закрытый репозиторий": {set: func(_ *testing.T, w *world) { w.answer = `{"full_name":"aiseeq/graft","private":true}` },
 			want: "не публичный"},
 		"нет поля private": {set: func(_ *testing.T, w *world) { w.answer = `{"full_name":"aiseeq/graft"}` }, want: "не публичный"},
-		"переименован": {set: func(_ *testing.T, w *world) { w.answer = `{"full_name":"aiseeq/new","private":false}` },
+		"переименован": {set: func(_ *testing.T, w *world) { w.answer = `{"full_name":"uq/new","private":false}` },
 			want: "переименован"},
 		"GitHub не знает": {set: func(_ *testing.T, w *world) { w.status = http.StatusNotFound }, want: "404"},
 		"GitHub не отвечает": {set: func(_ *testing.T, w *world) { w.APIBase = "http://127.0.0.1:1" },

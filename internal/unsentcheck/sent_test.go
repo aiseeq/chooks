@@ -127,8 +127,8 @@ func TestChatCallSent(t *testing.T) {
 		{"reddy sent --since 1d --json", false, true},
 		{"reddy sent --since 1d --json", true, true},
 		{"reddy sent --offline --json", true, false},
-		{"reddy history 2783119 --since review", false, true},
-		{"reddy history 2783119 --since review", true, false},
+		{"reddy history 11111111 --since review", false, true},
+		{"reddy history 11111111 --since review", true, false},
 	} {
 		if got := chatCall(tc.command, tc.sentOnly); got != tc.want {
 			t.Errorf("chatCall(%q, sentOnly=%v) = %v, ждали %v", tc.command, tc.sentOnly, got, tc.want)

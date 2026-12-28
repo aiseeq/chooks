@@ -81,7 +81,7 @@ func TestMeasureShellPrefix(t *testing.T) {
 		{"nohup grep -rn CLAUDE_CODE_SHELL_PREFIX=timeout docs/ &", true},
 		{"timeout 10 grep -rn CLAUDE_CODE_SHELL_PREFIX=timeout docs/", true},
 		{"timeout 10 echo CLAUDE_CODE_SHELL_PREFIX=timeout", true},
-		{"sudo -u aisee " + bad + " bash launch.sh", false},
+		{"sudo -u u " + bad + " bash launch.sh", false},
 		// присваивание только в тексте: кавычки, сообщение коммита, here-doc, текст промпта
 		{`echo "env ` + bad + ` bash launch.sh"`, true},
 		{`git commit -m "fix: отказ на env CLAUDE_CODE_SHELL_PREFIX=timeout"`, true},

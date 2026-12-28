@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Пропуски kill_guard из тикета kill-guard-gaps-3: pkill и killall
+// Пропуски kill_guard: pkill и killall
 // (фильтры без шаблона, регистр, -e, шаблон, который Go не разбирает,
 // повтор сигнала), средства кроме kill (loginctl, systemctl, fuser,
 // os.kill в python, tmux), имя kill из ${X:-kill} и позиционных
@@ -14,11 +14,11 @@ import (
 func TestKillGuardGaps3Blocks(t *testing.T) {
 	for _, command := range []string{
 		// фильтр без шаблона: --env и -F значения берут, шаблона нет
-		`pkill --env HOME=/home/aisee`,
-		`pkill --env=HOME=/home/aisee`,
+		`pkill --env HOME=/home/u`,
+		`pkill --env=HOME=/home/u`,
 		`pkill -F /tmp/pids`,
 		`pkill --cgroup user.slice`,
-		`pkill -fu aisee`,
+		`pkill -fu u`,
 		// -p называет PID: предок, systemd --user, init
 		`pkill -p 2100`,
 		`pkill --pid 1500`,
@@ -56,11 +56,11 @@ func TestKillGuardGaps3Blocks(t *testing.T) {
 		`killall -g opencode`,
 		`killall --process-group sleep`,
 		// loginctl: процессы сеанса или пользователя целиком
-		`loginctl terminate-user aisee`,
+		`loginctl terminate-user u`,
 		`loginctl terminate-session 3`,
-		`loginctl kill-user aisee`,
+		`loginctl kill-user u`,
 		`loginctl kill-session c2`,
-		`sudo loginctl --no-ask-password terminate-user aisee`,
+		`sudo loginctl --no-ask-password terminate-user u`,
 		`loginctl -H host terminate-seat seat0`,
 		// systemctl: юнит предка или графической оболочки, цель, шаблон,
 		// переменная, выход менеджера
@@ -123,7 +123,7 @@ func TestKillGuardGaps3Blocks(t *testing.T) {
 		`${X-/bin/kill} -9 -1`,
 		`${X-kill} -9 -1`,
 		`nice ${K:=kill} -9 -1`,
-		`timeout 5 ${X:-pkill} -u aisee`,
+		`timeout 5 ${X:-pkill} -u u`,
 		// имя kill из позиционных параметров
 		`f() { "$@"; }; f kill -9 -1`,
 		`bash -c '"$@"' _ kill -9 -1`,
@@ -250,7 +250,7 @@ func TestKillGuardGaps3Allows(t *testing.T) {
 		`killall -i CLAUDE`,
 		`killall -e opencode`,
 		`killall -s 9 opencode`,
-		`killall -s0 -u aisee`,
+		`killall -s0 -u u`,
 		`pkill --signal 0 --signal=0 konsole`,
 		`pkill -0 -0 konsole`,
 		`pkill -fi '[f]ARM-reflect'`,
@@ -293,7 +293,7 @@ func TestKillGuardGaps3Allows(t *testing.T) {
 		// скрипт ssh исполнится на другой машине
 		`ssh host 'sudo systemctl reboot'`,
 		`ssh host systemctl --user stop app.slice`,
-		`ssh host loginctl terminate-user aisee`,
+		`ssh host loginctl terminate-user u`,
 		"python3 - <<'E'\nimport os\nos.kill(455274, 15)\nE",
 		`tmux kill-session -t scratch`,
 		`tmux kill-session -tscratch`,
@@ -327,7 +327,7 @@ func TestKillGuardGaps3Reasons(t *testing.T) {
 		{`fuser -vk "$F"`, "вычисляется"},
 		{`python3 -c 'import os; os.kill(os.getppid(), 9)'`, "вычисляется"},
 		{`python3 -c 'import os; os.killpg(os.getpid(), 9)'`, "os.killpg"},
-		{`loginctl terminate-user aisee`, "loginctl terminate-user"},
+		{`loginctl terminate-user u`, "loginctl terminate-user"},
 		{`kill -s $S 455274`, "сигнал вычисляется"},
 		{`pkill 'claud\e'`, "шаблон не разбирается"},
 		{`systemctl --user stop agents.slice`, "claude (PID 2100)"},

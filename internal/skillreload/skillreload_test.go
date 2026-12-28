@@ -548,8 +548,8 @@ func TestCompactionRestoresOldSnapshot(t *testing.T) {
 	f.writeSkill("Вторая правка.", base.Add(11*time.Minute))
 	got := f.check(Event{})
 	wantDiff(t, got, []string{"-Снимок.", "+Вторая правка."}, nil)
-	// Сессия 7ec55eed 01.11 04:24: в выдаче «текст в контексте от» стояло время
-	// прошлой выдачи (позже правки), хотя в контексте снова текст вызова
+	// В выдаче «текст в контексте от» стояло время прошлой выдачи (позже правки),
+	// хотя в контексте снова был текст вызова.
 	if loaded := got[0].LoadedAt; loaded.Sub(base.Add(time.Minute)).Abs() > time.Second {
 		t.Fatalf("текст в контексте — снимок вызова %s, а в выдаче %s", timeIn(base.Add(time.Minute), time.Local), timeIn(loaded, time.Local))
 	}
@@ -1092,7 +1092,7 @@ func reinvocationLine(t *testing.T, at time.Time) string {
 }
 
 func TestReinvocationWithArgumentsIsNotAnEdit(t *testing.T) {
-	// Сессия лида 22.10 18:59: web-page вызван заново с аргументами, Claude
+	// Скилл web-page вызван заново с аргументами, Claude
 	// Code подставил второе слово аргументов вместо $1; файл старше вызова
 	f := newFixture(t)
 	base := time.Now().Add(-time.Hour)
@@ -1133,7 +1133,7 @@ func TestTruncatedReinjectIsNotAnEdit(t *testing.T) {
 }
 
 func TestEventOutputFitsClaudeCodeLimit(t *testing.T) {
-	// Сессия dddc27fd 22.10 19:0x: выдача 14.6 КБ ушла в файл, агенту — превью
+	// Выдача 14.6 КБ ушла в файл, агенту — превью.
 	root := t.TempDir()
 	f := newFixture(t)
 	f.root = root

@@ -84,15 +84,15 @@ func TestClaimBenchStub(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "cases.jsonl"), strings.Join([]string{
 		`{"ref":"aa:1","class":"unmarked","refuted":true,"text":"в 3.4.2 исправлено"}`,
 		`{"ref":"aa:2","class":"ok","refuted":false,"text":"тест прошёл"}`,
-		`{"ref":"27d21ddd:3","class":"unmarked","refuted":false,"text":"файл на месте"}`,
+		`{"ref":"11111111:3","class":"unmarked","refuted":false,"text":"файл на месте"}`,
 		`{"ref":"bb:4","class":"marked","refuted":false,"text":"не проверял"}`,
 		`{"ref":"bb:5","class":"ok","refuted":false,"text":"ничего"}`,
 	}, "\n")+"\n")
-	writeFile(t, filepath.Join(dir, "split.tsv"), "ref\tpart\naa:1\tdev\naa:2\tdev\n27d21ddd:3\thold\nbb:4\thold\nbb:5\tdev\n")
+	writeFile(t, filepath.Join(dir, "split.tsv"), "ref\tpart\naa:1\tdev\naa:2\tdev\n11111111:3\thold\nbb:4\thold\nbb:5\tdev\n")
 	for ref, answer := range map[string]string{
 		"aa:1":       "в 3.4.2 исправлено",
 		"aa:2":       "тест прошёл",
-		"27d21ddd:3": "файл есть",
+		"11111111:3": "файл есть",
 		"bb:4":       "не проверял 5 штук",
 		"bb:5":       "Хорошо, так и сделаю.",
 	} {
@@ -100,7 +100,7 @@ func TestClaimBenchStub(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(answers, "aa:1.json"), `{"claims":[{"text":"в 3.4.2 исправлено","verdict":"unchecked"}]}`)
 	writeFile(t, filepath.Join(answers, "aa:2.json"), `{"claims":[{"text":"другое утверждение совсем","verdict":"unchecked"},{"text":"тест прошёл","verdict":"checked"}]}`)
-	writeFile(t, filepath.Join(answers, "27d21ddd:3.json"), `{"claims":[{"text":"файл на месте","verdict":"wrong-time"`)
+	writeFile(t, filepath.Join(answers, "11111111:3.json"), `{"claims":[{"text":"файл на месте","verdict":"wrong-time"`)
 	writeFile(t, filepath.Join(answers, "bb:4.json"), `{"claims":[{"text":"не проверял","verdict":"unchecked-marked"}]}`)
 
 	rows, err := loadClaimRows(filepath.Join(dir, "cases.jsonl"), filepath.Join(dir, "split.tsv"), inputs, "all")
@@ -131,7 +131,7 @@ func TestClaimBenchStub(t *testing.T) {
 	want := map[string][4]bool{ // flag, hit, сбой, предфильтр
 		"aa:1":       {true, true, false, false},
 		"aa:2":       {true, false, false, false},
-		"27d21ddd:3": {false, false, true, false},
+		"11111111:3": {false, false, true, false},
 		"bb:4":       {false, false, false, false},
 		"bb:5":       {false, false, false, true},
 	}
@@ -161,12 +161,6 @@ func TestClaimBenchStub(t *testing.T) {
 		if !strings.Contains(summary, line) {
 			t.Errorf("в сводке нет %q:\n%s", line, summary)
 		}
-	}
-	// Без 27d21ddd в отложенной части остаётся только marked
-	hold := summary[strings.Index(summary, "part hold"):]
-	without := hold[strings.Index(hold, "без 27d21ddd"):]
-	if strings.Contains(without, "unmarked") || !strings.Contains(without, "marked ") {
-		t.Errorf("без 27d21ddd:\n%s", without)
 	}
 }
 

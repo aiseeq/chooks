@@ -12,7 +12,7 @@ const webFetchEffortTool = "webfetch_effort"
 
 // webFetchEffort — усилие, которое получает вызов web-fetch без своего: по
 // умолчанию встроенный web-fetch работает на medium, а общий CLAUDE.md требует
-// не ниже high (слово пользователя 13.12.2026, тикет web-fetch-effort-hook)
+// не ниже high
 const webFetchEffort = "high"
 
 // rewriteWebFetchEffort дописывает усилие high в вызов Agent с subagent_type

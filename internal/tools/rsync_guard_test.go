@@ -52,7 +52,7 @@ func TestRsyncGuardProbes(t *testing.T) {
 		{`rsync -a --delete src/ /x/ --copy-as "$U"`, false},
 		{`rsync -a --delete src/ /x/ --max-alloc "$M"`, false},
 		{`rsync -a --delete $S/ /tmp/x/`, false},
-		// Ошибка разбора — пропуск (тикет shellcmd-parse-error-pass)
+		// Ошибка разбора — пропуск
 		{"rsync -a --delete src/ $R/\nif then", false},
 	}
 	for _, probe := range probes {

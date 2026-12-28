@@ -58,7 +58,7 @@ func (t *RsyncGuardTool) ValidateTool(_ context.Context, input *core.ToolInput) 
 	calls, err := shellcmd.Calls(input.Command)
 	if err != nil {
 		// Пропуск, хотя bash выполняет строки до строки с ошибкой: таких команд
-		// с rsync не встречалось (тикет shellcmd-parse-error-pass)
+		// с rsync не встречалось
 		t.Logger().Warn("rsync_guard: shellcmd не разобрал команду, пропуск", "error", err)
 		return valid, nil
 	}

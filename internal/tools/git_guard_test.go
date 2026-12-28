@@ -188,7 +188,7 @@ func TestGitGuard(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			input := &core.ToolInput{ToolName: "Bash", Command: tc.command, CWD: shared, AgentID: "a1", AgentType: "fighter", TranscriptPath: transcript}
+			input := &core.ToolInput{ToolName: "Bash", Command: tc.command, CWD: shared, AgentID: "a1", AgentType: "shop-worker", TranscriptPath: transcript}
 			got, err := tool.ValidateTool(gitGuardTestContext(t), input)
 			if err != nil {
 				t.Fatal(err)
@@ -321,7 +321,7 @@ func TestGitGuardLinkedWorktree(t *testing.T) {
 			if (err != nil) != tc.broken || wt.root != tc.root {
 				t.Errorf("linkedWorktree = %+v, %v; want root %q, broken=%v", wt, err, tc.root, tc.broken)
 			}
-			got, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{ToolName: "Bash", Command: "git -C " + tc.dir + " reset --hard", CWD: shared, AgentID: "a1", AgentType: "fighter", TranscriptPath: transcript})
+			got, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{ToolName: "Bash", Command: "git -C " + tc.dir + " reset --hard", CWD: shared, AgentID: "a1", AgentType: "shop-worker", TranscriptPath: transcript})
 			if err != nil || got.IsValid != (tc.root != "") {
 				t.Errorf("reset --hard: valid=%v err=%v", got != nil && got.IsValid, err)
 			}
@@ -553,7 +553,7 @@ func TestGitGuardTildeDirectoryDecision(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{
 				ToolName: "Bash", Command: tc.command, CWD: shared,
-				AgentID: "a1", AgentType: "fighter", TranscriptPath: transcript,
+				AgentID: "a1", AgentType: "shop-worker", TranscriptPath: transcript,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -574,9 +574,9 @@ func gitGuardTestContext(t *testing.T) context.Context {
 	return hookctx.WithRequest(context.Background(), request)
 }
 
-// Команда с ошибкой разбора пропускается (решение по тикету
-// shellcmd-parse-error-pass), хотя bash выполнит строки до строки с ошибкой;
-// без ошибки та же строка — отказ. Незакрытый heredoc верхнего уровня — не
+// Команда с ошибкой разбора пропускается, хотя bash выполнит строки до строки
+// с ошибкой. Без ошибки та же строка — отказ.
+// Незакрытый heredoc верхнего уровня — не
 // ошибка разбора: bash его выполняет
 func TestGitGuardParseErrorPasses(t *testing.T) {
 	shared, _ := gitGuardTree(t)

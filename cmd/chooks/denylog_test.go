@@ -154,7 +154,7 @@ func TestDeniedCommand(t *testing.T) {
 	}
 }
 
-// Строки пробы из тикета akit secretmask-command-context (и формы из выпуска v1.37.0):
+// Строки пробы на сокрытие паролей (и формы из выпуска):
 // значение hunter2pass не должно дойти до журнала ни в Bash, ни в tool_input другого инструмента
 var commandsWithPassword = []string{
 	`curl -H 'Authorization: Bearer hunter2pass' https://x`,

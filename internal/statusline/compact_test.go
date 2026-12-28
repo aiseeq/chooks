@@ -96,7 +96,7 @@ func TestContextUsed(t *testing.T) {
 	}
 }
 
-// Кадр demu-master 25.10: Claude Code пишет «3% until auto-compact», а полоса
+// Живой кадр: Claude Code пишет «3% until auto-compact», а полоса
 // показывала 26% зелёным. Теперь она меряет до порога сжатия: 97% красным
 func TestRenderContextBarUntilCompaction(t *testing.T) {
 	isolateRender(t)

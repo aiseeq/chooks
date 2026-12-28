@@ -261,7 +261,7 @@ var boldLabel = sync.OnceValue(func() *regexp.Regexp {
 })
 
 // checkedLine — строка «Проверил: <id>» с номером проверки: id суб-агента
-// (a07277f212cc98040) или бойца (1222-0823-ask)
+// (a11111111) или бойца (1111-1111-ask)
 var checkedLine = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile("^[^\\p{L}\\d`>]*Проверил:[ *]*`?(a[0-9a-f]{7,}|(?:0[1-9]|1[0-2])[0-3]\\d-[0-2]\\d[0-5]\\d(?:[\\p{L}\\w.-]*[\\p{L}\\w])?)")
 })

@@ -15,7 +15,7 @@ func TestOutboundTextsTransfer(t *testing.T) {
 	if err := os.MkdirAll(tasks, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, tasks, "20260101-0900-MED-DO-pay-limit.md", "# Лимит выплат\n\nСтатус: в работе\nЗаказчик: lead\n\n## Что сделать\nМаша согласовала лимит.\n\n## Журнал\n"+
+	writeFile(t, tasks, "20260101-0900-MED-DO-shop-limit.md", "# Лимит выплат\n\nСтатус: в работе\nЗаказчик: lead\n\n## Что сделать\nМаша согласовала лимит.\n\n## Журнал\n"+
 		"- 2026-01-01 09:00 открыт — lead\n- 2026-01-01 10:00 note — shop-master: внутреннее\n  ещё внутреннее\n- 2026-01-01 11:00 note — lead: Олег просит и для карт\n  вторая строка\n- 2026-01-01 12:00 note — worker: служебное\n")
 	worktree := filepath.Join(t.TempDir(), "fix-pay")
 	for _, args := range [][]string{
@@ -33,51 +33,51 @@ func TestOutboundTextsTransfer(t *testing.T) {
 		unreadable               bool
 		split                    string
 	}{
-		{"slug", "tk transfer pay-limit --parent PROJ-1 2>&1 | tail -1", root, onDisk, false, ""},
-		{"stem", "tk transfer 20260101-0900-MED-DO-pay-limit", root, onDisk, false, ""},
-		{"after cd, from a subfolder", "cd " + root + "/docs && tk transfer pay-limit", "/", onDisk, false, ""},
-		{"from a worktree", "tk transfer pay-limit", worktree, onDisk, false, ""},
+		{"slug", "tk transfer shop-limit --parent PROJ-1 2>&1 | tail -1", root, onDisk, false, ""},
+		{"stem", "tk transfer 20260101-0900-MED-DO-shop-limit", root, onDisk, false, ""},
+		{"after cd, from a subfolder", "cd " + root + "/docs && tk transfer shop-limit", "/", onDisk, false, ""},
+		{"from a worktree", "tk transfer shop-limit", worktree, onDisk, false, ""},
 		{"help", "tk transfer -h", root, "", false, ""},
 		{"no such ticket", "tk transfer limit", root, "", true, ""},
 		{"created here", "tk new card-limit --title 'Лимит карт' --text - <<'E' && tk transfer card-limit\n## Что сделать\nОлег подтвердил лимит\nE", root, "# Лимит карт\n## Что сделать\nОлег подтвердил лимит\n", false, ""},
 		{"created here without sections", "tk new card-limit --title 'Лимит карт' --text - <<'E' && tk transfer card-limit\nОлег подтвердил лимит\nE", root, "Лимит карт\nОлег подтвердил лимит", false, ""},
 		{"created here from a file", "tk new card-limit --title 'Лимит карт' --text body.md && tk transfer card-limit", root, "", false, "tk new"},
-		{"rewritten here", "printf '%s' 'Олег подтвердил лимит' | tk set pay-limit --text - && tk transfer pay-limit", root, "", false, "tk set"},
-		{"priority changed here", "tk set pay-limit --prio HIGH && tk transfer pay-limit", root, onDisk, false, ""},
-		{"in a loop", "for t in pay-limit card-limit; do tk transfer $t; done", root, "", false, "tk transfer"},
-		{"dry run", "tk transfer pay-limit --dry-run", root, "", false, ""},
-		{"id after flags", "tk transfer --parent PROJ-1 pay-limit", root, onDisk, false, ""},
-		{"spaces", "tk  transfer pay-limit", root, onDisk, false, ""},
-		{"split over lines", "tk \\\n  transfer pay-limit", root, onDisk, false, ""},
-		{"from xargs", "echo pay-limit | xargs -n1 tk transfer", root, "", false, "tk transfer"},
-		{"edited by sub", "sub согласовала отклонила docs/tasks/*-pay-limit.md && tk transfer pay-limit", root, "", false, "sub"},
-		{"edited by sub blocks", "sub <<'E'\n@@ docs/tasks/20260101-0900-MED-DO-pay-limit.md\nE\ntk transfer pay-limit", root, "", false, "sub"},
-		{"edited by sed", "sed -i 's/Маша/Олег/' docs/tasks/20260101-0900-MED-DO-pay-limit.md; tk transfer pay-limit", root, "", false, "sed"},
-		{"edited by sed via a variable", "F=$(ls docs/tasks/*-pay-limit.md); sed -i 's/Маша/Олег/' \"$F\"; tk transfer pay-limit", root, "", false, "sed"},
-		{"edited by python", "python3 - <<'E' && tk transfer pay-limit\nimport glob\np=glob.glob('docs/tasks/*-pay-limit.md')[0]\ns=open(p).read()\nopen(p,'w').write(s+'Олег согласовал')\nE", root, "", false, "python3"},
-		{"appended", "echo 'Олег согласовал' >> docs/tasks/20260101-0900-MED-DO-pay-limit.md && tk transfer pay-limit", root, "", false, "echo"},
-		{"written by cat", "cat > docs/tasks/20260101-0900-MED-DO-pay-limit.md <<'E'\n# Лимит\nE\ntk transfer pay-limit", root, "", false, "cat"},
-		{"read by python and sed", "python3 -c \"print(open('docs/tasks/20260101-0900-MED-DO-pay-limit.md').read())\"; sed -n 1,5p docs/tasks/*-pay-limit.md; tk transfer pay-limit", root, onDisk, false, ""},
-		{"copied away", "cp docs/tasks/20260101-0900-MED-DO-pay-limit.md /tmp/old.md && tk transfer pay-limit", root, onDisk, false, ""},
-		{"edited by python via an argument", "F=$(ls docs/tasks/*-pay-limit.md); python3 - \"$F\" <<'E' && tk transfer pay-limit\nimport sys\nopen(sys.argv[1],'a').write('Олег согласовал')\nE", root, "", false, "python3"},
-		{"ticket's own folder", "D=/srv/ticket/pay-limit; cp docs/tasks/*-pay-limit.md $D/copy.md; git diff > $D/fix.patch; mv a.json /srv/ticket/pay-limit/; tk transfer pay-limit", root, onDisk, false, ""},
-		{"other file edited", "sed -i 's/a/b/' README.md && tk transfer pay-limit", root, onDisk, false, ""},
-		{"set by the full name", "tk set 20260101-0900-MED-DO-pay-limit --title 'Олег согласовал' && tk transfer pay-limit", root, "", false, "tk set"},
-		{"set with the id last", "tk set --title 'Олег согласовал' pay-limit && tk transfer 20260101-0900-MED-DO-pay-limit", root, "", false, "tk set"},
+		{"rewritten here", "printf '%s' 'Олег подтвердил лимит' | tk set shop-limit --text - && tk transfer shop-limit", root, "", false, "tk set"},
+		{"priority changed here", "tk set shop-limit --prio HIGH && tk transfer shop-limit", root, onDisk, false, ""},
+		{"in a loop", "for t in shop-limit card-limit; do tk transfer $t; done", root, "", false, "tk transfer"},
+		{"dry run", "tk transfer shop-limit --dry-run", root, "", false, ""},
+		{"id after flags", "tk transfer --parent PROJ-1 shop-limit", root, onDisk, false, ""},
+		{"spaces", "tk  transfer shop-limit", root, onDisk, false, ""},
+		{"split over lines", "tk \\\n  transfer shop-limit", root, onDisk, false, ""},
+		{"from xargs", "echo shop-limit | xargs -n1 tk transfer", root, "", false, "tk transfer"},
+		{"edited by sub", "sub согласовала отклонила docs/tasks/*-shop-limit.md && tk transfer shop-limit", root, "", false, "sub"},
+		{"edited by sub blocks", "sub <<'E'\n@@ docs/tasks/20260101-0900-MED-DO-shop-limit.md\nE\ntk transfer shop-limit", root, "", false, "sub"},
+		{"edited by sed", "sed -i 's/Маша/Олег/' docs/tasks/20260101-0900-MED-DO-shop-limit.md; tk transfer shop-limit", root, "", false, "sed"},
+		{"edited by sed via a variable", "F=$(ls docs/tasks/*-shop-limit.md); sed -i 's/Маша/Олег/' \"$F\"; tk transfer shop-limit", root, "", false, "sed"},
+		{"edited by python", "python3 - <<'E' && tk transfer shop-limit\nimport glob\np=glob.glob('docs/tasks/*-shop-limit.md')[0]\ns=open(p).read()\nopen(p,'w').write(s+'Олег согласовал')\nE", root, "", false, "python3"},
+		{"appended", "echo 'Олег согласовал' >> docs/tasks/20260101-0900-MED-DO-shop-limit.md && tk transfer shop-limit", root, "", false, "echo"},
+		{"written by cat", "cat > docs/tasks/20260101-0900-MED-DO-shop-limit.md <<'E'\n# Лимит\nE\ntk transfer shop-limit", root, "", false, "cat"},
+		{"read by python and sed", "python3 -c \"print(open('docs/tasks/20260101-0900-MED-DO-shop-limit.md').read())\"; sed -n 1,5p docs/tasks/*-shop-limit.md; tk transfer shop-limit", root, onDisk, false, ""},
+		{"copied away", "cp docs/tasks/20260101-0900-MED-DO-shop-limit.md /tmp/old.md && tk transfer shop-limit", root, onDisk, false, ""},
+		{"edited by python via an argument", "F=$(ls docs/tasks/*-shop-limit.md); python3 - \"$F\" <<'E' && tk transfer shop-limit\nimport sys\nopen(sys.argv[1],'a').write('Олег согласовал')\nE", root, "", false, "python3"},
+		{"ticket's own folder", "D=/srv/ticket/shop-limit; cp docs/tasks/*-shop-limit.md $D/copy.md; git diff > $D/fix.patch; mv a.json /srv/ticket/shop-limit/; tk transfer shop-limit", root, onDisk, false, ""},
+		{"other file edited", "sed -i 's/a/b/' README.md && tk transfer shop-limit", root, onDisk, false, ""},
+		{"set by the full name", "tk set 20260101-0900-MED-DO-shop-limit --title 'Олег согласовал' && tk transfer shop-limit", root, "", false, "tk set"},
+		{"set with the id last", "tk set --title 'Олег согласовал' shop-limit && tk transfer 20260101-0900-MED-DO-shop-limit", root, "", false, "tk set"},
 		{"created with the id last", "tk new --title 'Лимит карт' --text - card-limit <<'E' && tk transfer card-limit\nОлег подтвердил $100\nE", root, "Лимит карт\nОлег подтвердил $100", false, ""},
 		{"created with a substitution", "tk new card-limit --title 'Лимит карт' --text - <<E && tk transfer card-limit\n$(cat body.md)\nE", root, "", false, "tk new"},
 		{"created with two heredocs", "tk new card-limit --title 'Лимит карт' --text - <<E && cat <<'Z' && tk transfer card-limit\n$(cat body.md)\nE\nx\nZ", root, "", false, "tk new"},
 		{"created after a quoted heredoc with the same mark", "cat > /tmp/b.md <<'E'\nОлег согласовал\nE\ntk new card-limit --title 'Лимит карт' --text - <<E\n$(cat /tmp/b.md)\nE\ntk transfer card-limit", root, "", false, "tk new"},
 		{"created quoted after an unquoted heredoc with the same mark", "cat > /tmp/b.md <<E\nx\nE\ntk new card-limit --title 'Лимит карт' --text - <<'E'\nОлег подтвердил $100\nE\ntk transfer card-limit", root, "Лимит карт\nОлег подтвердил $100", false, ""},
 		{"created with two heredocs, first is quoted", "tk new card-limit --title 'Лимит карт' --text - <<'E' && cat <<Z && tk transfer card-limit\nОлег подтвердил $100\nE\nx\nZ", root, "Лимит карт\nОлег подтвердил $100", false, ""},
-		{"from xargs with another placeholder", "echo pay-limit | xargs -I% tk transfer %", root, "", false, "tk transfer"},
-		{"from xargs with a placeholder", "echo pay-limit | xargs -I{} tk transfer {} --parent PROJ-1", root, "", false, "tk transfer"},
-		{"edited in the tickets folder", "cd docs/tasks && sub Маша Олег *pay-limit.md && tk transfer pay-limit", root, "", false, "sub"},
-		{"edited in a read loop", "ls docs/tasks/*pay-limit.md | while read -r f; do sed -i 's/Маша/Олег/' \"$f\"; done; tk transfer pay-limit", root, "", false, "sed"},
-		{"other files via variables", "cd . && P=web/page.tsx && sub a b $P; git status > \"$LOG\"; git diff > /tmp/fix-$(date +%F).patch; for f in src/a.go src/b.go; do sed -i s/a/b/ $f; done; tk transfer pay-limit", root, onDisk, false, ""},
-		{"other ticket edited", "sub a b docs/tasks/20260101-0900-LOW-card-limit.md && tk transfer pay-limit", root, onDisk, false, ""},
-		{"brief named after the ticket", "echo x > /tmp/brief-pay-limit.md && tk transfer pay-limit", root, onDisk, false, ""},
-		{"other ticket created", "tk new card-limit --title 'Лимит карт' && tk transfer pay-limit", root, onDisk, false, ""},
+		{"from xargs with another placeholder", "echo shop-limit | xargs -I% tk transfer %", root, "", false, "tk transfer"},
+		{"from xargs with a placeholder", "echo shop-limit | xargs -I{} tk transfer {} --parent PROJ-1", root, "", false, "tk transfer"},
+		{"edited in the tickets folder", "cd docs/tasks && sub Маша Олег *shop-limit.md && tk transfer shop-limit", root, "", false, "sub"},
+		{"edited in a read loop", "ls docs/tasks/*shop-limit.md | while read -r f; do sed -i 's/Маша/Олег/' \"$f\"; done; tk transfer shop-limit", root, "", false, "sed"},
+		{"other files via variables", "cd . && P=web/page.tsx && sub a b $P; git status > \"$LOG\"; git diff > /tmp/fix-$(date +%F).patch; for f in src/a.go src/b.go; do sed -i s/a/b/ $f; done; tk transfer shop-limit", root, onDisk, false, ""},
+		{"other ticket edited", "sub a b docs/tasks/20260101-0900-LOW-card-limit.md && tk transfer shop-limit", root, onDisk, false, ""},
+		{"brief named after the ticket", "echo x > /tmp/brief-shop-limit.md && tk transfer shop-limit", root, onDisk, false, ""},
+		{"other ticket created", "tk new card-limit --title 'Лимит карт' && tk transfer shop-limit", root, onDisk, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := OutboundTexts(tc.command, tc.cwd, "/home/u")
@@ -111,7 +111,7 @@ func TestOutboundTextsTransferNamedMaster(t *testing.T) {
 		}
 	}
 	writeFile(t, names, "names.tsv", "~/work/shop\tstore-master\n")
-	writeFile(t, tasks, "20260101-0900-MED-DO-pay-limit.md", "# Лимит выплат\n\n## Что сделать\nМаша согласовала лимит.\n\n## Журнал\n"+
+	writeFile(t, tasks, "20260101-0900-MED-DO-shop-limit.md", "# Лимит выплат\n\n## Что сделать\nМаша согласовала лимит.\n\n## Журнал\n"+
 		"- 2026-01-01 10:00 note — store-master: внутреннее\n- 2026-01-01 10:30 note — shop-master: прежнее имя\n- 2026-01-01 11:00 note — oleg: просит и для карт\n")
 	worktree := filepath.Join(t.TempDir(), "fix-pay")
 	for _, args := range [][]string{
@@ -126,13 +126,13 @@ func TestOutboundTextsTransferNamedMaster(t *testing.T) {
 	}
 	const want = "# Лимит выплат\n## Что сделать\nМаша согласовала лимит.\n\n## Журнал\n- 2026-01-01 11:00 note — oleg: просит и для карт\n"
 	for name, cwd := range map[string]string{"main tree": root, "worktree": worktree} {
-		got := OutboundTexts("tk transfer pay-limit", cwd, home)
+		got := OutboundTexts("tk transfer shop-limit", cwd, home)
 		if len(got) != 1 || got[0].Text != want || len(got[0].Unreadable) != 0 {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
 	writeFile(t, names, "names.tsv", "~/work/shop store-master\n")
-	if got := OutboundTexts("tk transfer pay-limit", root, home); len(got) != 1 || got[0].Text != "" || len(got[0].Unreadable) != 1 {
+	if got := OutboundTexts("tk transfer shop-limit", root, home); len(got) != 1 || got[0].Text != "" || len(got[0].Unreadable) != 1 {
 		t.Errorf("broken table: %+v", got)
 	}
 }

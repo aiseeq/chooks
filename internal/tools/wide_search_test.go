@@ -37,7 +37,7 @@ func TestReplaceOption(t *testing.T) {
 	}
 }
 
-// Подсказка на рекурсивный обход большого дерева (тикет wide-search-hint)
+// Подсказка на рекурсивный обход большого дерева
 func TestWideSearch(t *testing.T) {
 	const home = "/home/u"
 	cases := []struct {
@@ -68,7 +68,7 @@ func TestWideSearch(t *testing.T) {
 		{"путь с хвостовым /", "rg x ~/git/", "/tmp", true},
 		{"grep -rl по ~/sc2/demu", "grep -rl --include=*.md x /home/u/sc2/demu", "/tmp", true},
 		{"find по ~/sc2", "find ~/sc2 -name x", "/tmp", true},
-		{"grep -r в узком подкаталоге demu", "grep -r x ~/sc2/demu/master/fighters/arch-tick", "/tmp", false},
+		{"grep -r в узком подкаталоге demu", "grep -r x ~/sc2/demu/master/shop-workers/arch-tick", "/tmp", false},
 		{"grep -r внутри репо", "grep -r x .", "/home/u/git/chooks", false},
 		{"git grep", "git grep x", home, false},
 		{"rg в worktree", "rg x", "/home/u/.cache/worktrees/chooks/a", false},
@@ -101,21 +101,21 @@ func TestWideSearch(t *testing.T) {
 		{"все scratchpad", "du -sh /home/u/.cache/claude-tmp/claude-1000", "/tmp", true},
 		{"транскрипты", "grep -r x ~/.claude/projects", "/tmp", true},
 		// Папка транскриптов одного проекта (wide-search-project-transcripts): случай 03.12 03:50
-		{"grep -rlE по проекту транскриптов", "grep -rlE 'codex-verify-sami-1202' /home/u/.claude/projects/-home-u-git-dream --include=*.jsonl -s", "/tmp", true},
-		{"rg по проекту транскриптов", "rg -l x ~/.claude/projects/-home-u-git-dream/", "/tmp", true},
-		{"find по проекту транскриптов", "find ~/.claude/projects/-home-u-git-dream -name '*.jsonl' -newermt 2026-12-01", "/tmp", true},
+		{"grep -rlE по проекту транскриптов", "grep -rlE 'shop-verify-111' /home/u/.claude/projects/-home-u-git-shop-master --include=*.jsonl -s", "/tmp", true},
+		{"rg по проекту транскриптов", "rg -l x ~/.claude/projects/-home-u-git-shop-master/", "/tmp", true},
+		{"find по проекту транскриптов", "find ~/.claude/projects/-home-u-git-shop-master -name '*.jsonl' -newermt 2026-12-01", "/tmp", true},
 		{"grep -r . из проекта транскриптов", "grep -r x .", "/home/u/.claude/projects/-home-u", true},
-		{"глоб всех сессий проекта", "rg x ~/.claude/projects/-home-u-git-dream/*.jsonl", "/tmp", true},
-		{"мелкий find по проекту транскриптов", "find ~/.claude/projects/-home-u-git-dream -maxdepth 1 -name '*.jsonl'", "/tmp", false},
-		{"один файл сессии", "rg x ~/.claude/projects/-home-u-git-dream/c80db480-71ce.jsonl", "/tmp", false},
-		{"глоб всех сессий от cwd", "rg x *.jsonl", "/home/u/.claude/projects/-home-u-git-dream", true},
-		{"глоб класса от начала имени", "rg x ~/.claude/projects/-home-u-git-dream/[a-f]*.jsonl", "/tmp", true},
-		{"глоб одной сессии через ?", "rg x ~/.claude/projects/-home-u-git-dream/c80db48?.jsonl", "/tmp", false},
-		{"глоб всех сессий и имени внутри", "rg x ~/.claude/projects/-home-u-git-dream/*/agent-a*", "/tmp", true},
-		{"глоб одной сессии", "rg x ~/.claude/projects/-home-u-git-dream/c80db480*.jsonl", "/tmp", false},
-		{"глоб одной сессии от cwd", "rg x c80db480*.jsonl", "/home/u/.claude/projects/-home-u-git-dream", false},
-		{"subagents одной сессии", "grep -rl x ~/.claude/projects/-home-u-git-dream/c80db480-71ce/subagents", "/tmp", false},
-		{"память проекта", "grep -r x ~/.claude/projects/-home-u-git-dream/memory", "/tmp", false},
+		{"глоб всех сессий проекта", "rg x ~/.claude/projects/-home-u-git-shop-master/*.jsonl", "/tmp", true},
+		{"мелкий find по проекту транскриптов", "find ~/.claude/projects/-home-u-git-shop-master -maxdepth 1 -name '*.jsonl'", "/tmp", false},
+		{"один файл сессии", "rg x ~/.claude/projects/-home-u-git-shop-master/11111111-71ce.jsonl", "/tmp", false},
+		{"глоб всех сессий от cwd", "rg x *.jsonl", "/home/u/.claude/projects/-home-u-git-shop-master", true},
+		{"глоб класса от начала имени", "rg x ~/.claude/projects/-home-u-git-shop-master/[a-f]*.jsonl", "/tmp", true},
+		{"глоб одной сессии через ?", "rg x ~/.claude/projects/-home-u-git-shop-master/c80db48?.jsonl", "/tmp", false},
+		{"глоб всех сессий и имени внутри", "rg x ~/.claude/projects/-home-u-git-shop-master/*/agent-a*", "/tmp", true},
+		{"глоб одной сессии", "rg x ~/.claude/projects/-home-u-git-shop-master/11111111*.jsonl", "/tmp", false},
+		{"глоб одной сессии от cwd", "rg x 11111111*.jsonl", "/home/u/.claude/projects/-home-u-git-shop-master", false},
+		{"subagents одной сессии", "grep -rl x ~/.claude/projects/-home-u-git-shop-master/11111111-71ce/subagents", "/tmp", false},
+		{"память проекта", "grep -r x ~/.claude/projects/-home-u-git-shop-master/memory", "/tmp", false},
 		{"файл в корне транскриптов", "rg x ~/.claude/projects/subcount.tsv", "/tmp", false},
 		{"глоб проектов по началу имени", "grep -rl x ~/.claude/projects/-home-u-git-dr*", "/tmp", true},
 		{"прогоны Сна", "grep -rln x /home/u/.claude/improve/runs", "/tmp", true},
@@ -168,7 +168,7 @@ func TestWideSearch(t *testing.T) {
 }
 
 func TestWideSearchXargsFileArguments(t *testing.T) {
-	const home = "/home/aisee"
+	const home = "/home/u"
 	cases := []struct {
 		name, command string
 		wide          bool
@@ -196,12 +196,12 @@ func TestWideSearchXargsFileArguments(t *testing.T) {
 		},
 		{
 			name:    "rg with explicit wide path",
-			command: "rg foo /home/aisee",
+			command: "rg foo /home/u",
 			wide:    true,
 		},
 		{
 			name:    "xargs rg with explicit wide path",
-			command: "xargs rg foo /home/aisee",
+			command: "xargs rg foo /home/u",
 			wide:    true,
 		},
 		{

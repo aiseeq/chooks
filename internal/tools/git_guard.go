@@ -29,9 +29,8 @@ const gitGuardHint = "суб-агенту такие git-команды запр
 // GitGuardTool отказывает суб-агентам Claude (не основной сессии) в
 // git-командах, которые стирают незакоммиченную работу или меняют
 // запушенное: reset --hard, restore, checkout пути, clean, stash,
-// force-push, удаление ветки. Основная сессия делает их по «да»
-// пользователя (пользователь 12.11: «пускай то, что требует моего разрешения
-// делает только мастер», выбор 4а — запрет кодом всем суб-агентам).
+// force-push, удаление ветки. Основная сессия делает их по «да»;
+// суб-агентам такие команды запрещены кодом.
 // В своём linked worktree суб-агенту можно всё, что меняет только это
 // дерево; общее для всех worktree репо (ветки, ссылки, remote) — нельзя,
 // кроме push --force-with-lease своей ветки (git.md: после graft worktree
@@ -69,8 +68,7 @@ func (t *GitGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput) 
 	if calls == nil {
 		if err != nil {
 			// Отказ разбора — пропуск: bash выполняет строки до строки с ошибкой, но
-			// разрушающих git в таких командах не встречалось (тикет
-			// shellcmd-parse-error-pass); случаи видны в логе
+			// разрушающих git в таких командах не встречалось; случаи видны в логе.
 			t.Logger().Warn("git_guard: shellcmd не разобрал команду", "error", err)
 		}
 		return &core.ValidationResult{IsValid: true}, nil

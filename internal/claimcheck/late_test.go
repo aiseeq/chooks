@@ -33,7 +33,7 @@ func timeMarked(entries []Entry) int {
 
 // Письмо с меткой позже отправки при промпте v9: отказ без судьи, строка
 // журнала с меткой; повтор того же текста проходит (retry_same), другой
-// текст с меткой снова получает отказ (тикет send-marks-ahead-1217)
+// текст с меткой снова получает отказ
 func TestSendLateMarkDeniesWithoutJudge(t *testing.T) {
 	judge := &stubJudge{answer: answerOf(okClaim)}
 	h := lateHook(t, judge)

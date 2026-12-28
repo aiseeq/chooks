@@ -252,7 +252,6 @@ func judgeUnderstandCase(ctx context.Context, judge pickedJudge, c understandche
 }
 
 // sessionPrefix — первые 8 знаков id сессии из имени транскрипта, как у tl
-// (ссылки вида tl 49856745:5774)
 func sessionPrefix(path string) string {
 	base := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	if len(base) > 8 {

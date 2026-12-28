@@ -117,7 +117,7 @@ func TestModelGuardDeclarationPrefixAssigns(t *testing.T) {
 }
 
 // Модель префиксом перед специальной встроенной (export, readonly, `:`): в posix
-// присваивание остаётся в оболочке и доходит до claude (тикет model-guard-posix-env-model)
+// присваивание остаётся в оболочке и доходит до claude
 func TestModelGuardEnvModelSpecialBuiltinPrefix(t *testing.T) {
 	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	runClientOptionCases(t, tool, []clientOptionCase{

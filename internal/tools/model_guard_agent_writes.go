@@ -603,7 +603,7 @@ const anyCommand = ""
 
 // renamedCommands — имена, за которыми вызов ставит другую программу:
 // hash -p /usr/bin/tee head, enable -f lib.so head, alias head=tee. Программа
-// с таким именем больше не читатель (model-guard-hash-shadow-1222). Функции
+// с таким именем больше не читатель. Функции
 // раскрыты до этого разбора
 func renamedCommands(call *syntax.CallExpr) []string {
 	args := call.Args

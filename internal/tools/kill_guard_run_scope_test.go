@@ -26,7 +26,7 @@ func TestKillGuardSystemdRunScopeSignal(t *testing.T) {
 		// широкая цель — отказ, как у прямого kill
 		//nolint:signal-implicit-target // строка — случай теста kill_guard для validateKill: файл её не запускает
 		`systemd-run --user --scope kill -9 -1`,
-		`systemd-run --user --scope pkill -u aisee`,
+		`systemd-run --user --scope pkill -u u`,
 	} {
 		if validateKill(t, command).IsValid {
 			t.Errorf("должно блокироваться: %s", command)

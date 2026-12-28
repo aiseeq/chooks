@@ -36,9 +36,9 @@ func (j *outboundJudge) Ask(_ context.Context, _ string, body string) (string, q
 // записи комментария id out1
 func outboundTranscript(t *testing.T, command string) string {
 	return fixture(t,
-		ev("user", "2026-01-01T00:00:00Z", "отпиши в PROJ-2628, что дальше"),
-		ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "tool_use", "id": "c1", "name": "Bash", "input": map[string]any{"command": "curl -s $J/rest/api/3/issue/PROJ-2628"}}}),
-		map[string]any{"type": "user", "timestamp": "2026-01-01T00:00:02Z", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "c1", "content": `{"key":"PROJ-2628","fields":{"status":{"name":"In Progress"}}}`}}}},
+		ev("user", "2026-01-01T00:00:00Z", "отпиши в SHOP-111, что дальше"),
+		ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "tool_use", "id": "c1", "name": "Bash", "input": map[string]any{"command": "curl -s $J/rest/api/3/issue/SHOP-111"}}}),
+		map[string]any{"type": "user", "timestamp": "2026-01-01T00:00:02Z", "message": map[string]any{"content": []any{map[string]any{"type": "tool_result", "tool_use_id": "c1", "content": `{"key":"SHOP-111","fields":{"status":{"name":"In Progress"}}}`}}}},
 		map[string]any{"type": "user", "timestamp": "2026-01-01T00:00:02Z", "origin": map[string]any{"kind": "task-notification"}, "message": map[string]any{"content": "<task-notification><result>Олегу 16.12 пришли две премии</result></task-notification>"}},
 		ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "tool_use", "id": "out1", "name": "Bash", "input": map[string]any{"command": command}}}),
 	)
@@ -51,16 +51,16 @@ func outboundTranscript(t *testing.T, command string) string {
 func TestOutboundDeniesUnsourcedClaim(t *testing.T) {
 	judge := &outboundJudge{reply: func(answer string) string {
 		if strings.Contains(answer, "https://") {
-			return `{"final":"PROJ-2628 ждёт ответа Олега","sourced":false,"marked":true,"evidence":"ссылка в тексте"}`
+			return `{"final":"SHOP-111 ждёт ответа Олега","sourced":false,"marked":true,"evidence":"ссылка в тексте"}`
 		}
-		return `{"final":"PROJ-2628 ждёт ответа Олега","sourced":false,"marked":false,"evidence":"переписка с Олегом"}`
+		return `{"final":"SHOP-111 ждёт ответа Олега","sourced":false,"marked":false,"evidence":"переписка с Олегом"}`
 	}}
 	h := testHook(t, judge)
 	h.Prompt = PromptOutbound
-	bare := "PROJ-2628 ждёт ответа Олега"
-	path := outboundTranscript(t, "curl -X POST $J/rest/api/3/issue/PROJ-2628/comment -d @/tmp/c.json")
+	bare := "SHOP-111 ждёт ответа Олега"
+	path := outboundTranscript(t, "curl -X POST $J/rest/api/3/issue/SHOP-111/comment -d @/tmp/c.json")
 	got := h.Outbound(context.Background(), OutboundEvent{SessionID: "s1", TranscriptPath: path, ToolUseID: "out1", Channel: "jira", Text: bare})
-	if !got.Block || got.Result != OutcomeDeny || !strings.Contains(got.Reason, "«PROJ-2628 ждёт ответа Олега»") || !strings.Contains(got.Reason, "jira") {
+	if !got.Block || got.Result != OutcomeDeny || !strings.Contains(got.Reason, "«SHOP-111 ждёт ответа Олега»") || !strings.Contains(got.Reason, "jira") {
 		t.Fatalf("bare: %+v", got)
 	}
 	var in map[string]any
@@ -70,7 +70,7 @@ func TestOutboundDeniesUnsourcedClaim(t *testing.T) {
 	if in["event"] != EventOutbound || in["answer"] != bare || in["channel"] != "jira" || in["turnTools"] == nil {
 		t.Fatalf("judge input: %s", judge.body)
 	}
-	if !strings.Contains(judge.body, "rest/api/3/issue/PROJ-2628") {
+	if !strings.Contains(judge.body, "rest/api/3/issue/SHOP-111") {
 		t.Fatalf("judge does not see the turn's calls: %s", judge.body)
 	}
 	// Итог суб-агента этого хода судья видит: агент на него опирается
@@ -131,15 +131,15 @@ func TestOutboundLateMarkWithoutJudge(t *testing.T) {
 // Источник в предложении с утверждением снимает отказ; ссылка на саму
 // задачу и источник соседнего предложения — нет
 func TestSourceBeside(t *testing.T) {
-	const claim = "PROJ-2628 ждёт ответа Олега"
+	const claim = "SHOP-111 ждёт ответа Олега"
 	for _, tc := range []struct {
 		text string
 		want bool
 	}{
 		{claim, false},
 		{claim + ", вопрос задан здесь: https://reddy.example/chat/17/4411", true},
-		{claim + " (https://j.example/browse/PROJ-2628?focusedCommentId=51234).", true},
-		{claim + " (https://j.example/browse/PROJ-2628).", false},
+		{claim + " (https://j.example/browse/SHOP-111?focusedCommentId=51234).", true},
+		{claim + " (https://j.example/browse/SHOP-111).", false},
 		{claim + ", Reddy, чат с Олегом, #4411", true},
 		{"По словам Маши, " + claim + ".", true},
 		{claim + ", не проверено", true},
@@ -174,22 +174,22 @@ func TestOutboundJudgesCallMissingFromTranscript(t *testing.T) {
 	realStart := time.Now()
 	synctest.Test(t, func(t *testing.T) {
 		judge := &outboundJudge{reply: func(string) string {
-			return `{"final":"PROJ-2628 ждёт ответа Олега","sourced":false,"marked":false,"evidence":"переписка с Олегом"}`
+			return `{"final":"SHOP-111 ждёт ответа Олега","sourced":false,"marked":false,"evidence":"переписка с Олегом"}`
 		}}
 		h := testHook(t, judge)
 		h.Prompt = PromptOutbound
 		h.Budget = time.Minute // ожидание урезается до трети бюджета
-		path := outboundTranscript(t, "curl -X POST $J/rest/api/3/issue/PROJ-2628/comment -d @/tmp/c.json")
+		path := outboundTranscript(t, "curl -X POST $J/rest/api/3/issue/SHOP-111/comment -d @/tmp/c.json")
 		started := time.Now()
 		got := h.Outbound(context.Background(), OutboundEvent{SessionID: "s1", TranscriptPath: path, ToolUseID: "not-written-yet", ToolName: "Bash",
-			ToolInput: json.RawMessage(`{"command":"curl -X POST $J/rest/api/3/issue/PROJ-2628/transitions -d @/tmp/t.json"}`), Channel: "jira", Text: "PROJ-2628 ждёт ответа Олега"})
+			ToolInput: json.RawMessage(`{"command":"curl -X POST $J/rest/api/3/issue/SHOP-111/transitions -d @/tmp/t.json"}`), Channel: "jira", Text: "SHOP-111 ждёт ответа Олега"})
 		if !got.Block || got.Result != OutcomeDeny {
 			t.Fatalf("got %+v", got)
 		}
 		if spent := time.Since(started); spent > outboundWait+3*time.Second {
 			t.Errorf("hook waited %s", spent)
 		}
-		for _, want := range []string{"отпиши в PROJ-2628", "rest/api/3/issue/PROJ-2628", "In Progress", "пришли две премии", "PROJ-2628/transitions"} {
+		for _, want := range []string{"отпиши в SHOP-111", "rest/api/3/issue/SHOP-111", "In Progress", "пришли две премии", "SHOP-111/transitions"} {
 			if !strings.Contains(judge.body, want) {
 				t.Errorf("judge does not see %q: %s", want, judge.body)
 			}
@@ -218,7 +218,7 @@ func TestOutboundLongTranscriptWithoutAgentText(t *testing.T) {
 				ev("assistant", "2026-01-01T00:00:02Z", []any{map[string]any{"type": "text", "text": "готово"}}),
 				map[string]any{"type": "system", "subtype": "turn_duration", "timestamp": "2026-01-01T00:00:02Z"})
 		}
-		events = append(events, ev("user", "2026-01-01T00:00:03Z", "отпиши в PROJ-2628"), use("out1", "curl -X POST"))
+		events = append(events, ev("user", "2026-01-01T00:00:03Z", "отпиши в SHOP-111"), use("out1", "curl -X POST"))
 		path := fixture(t, events...)
 		for _, id := range []string{"out1", "not-written-yet"} {
 			judge := &outboundJudge{reply: func(string) string { return `{"final":"","sourced":false,"marked":false,"evidence":""}` }}

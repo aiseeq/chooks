@@ -536,8 +536,8 @@ func testLogger(t *testing.T) core.Logger {
 
 // Правка sub OLD NEW FILE перед отправкой файла: проверяется текст файла
 // после правки. Тире только в OLD — пропуск (ложный отказ 03.12,
-// afbee126:7314); тире в NEW, в нетронутой части файла или при правке,
-// которая не сработает (другое число совпадений, --dry-run), — отказ
+// Тире в NEW, в нетронутой части файла или при правке, которая не сработает
+// (другое число совпадений, --dry-run) — отказ.
 func TestJiraStyleSubEdit(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
@@ -616,7 +616,7 @@ func TestJiraStyleBodyVarFile(t *testing.T) {
 		{"jq по чистому файлу", `body=$(jq -Rs '{body:.}' clean.md)` + send, true},
 		{"cat файла с тире", `body=$(cat dash.json)` + send, false},
 		{"${body}", `body=$(jq -Rs '{body:.}' dash.md) && curl -s -X PUT -d "${body}" "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`, false},
-		{"правка sub перед сборкой (afbee126:7314)", `sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.md && body=$(jq -Rs '{body:.}' edit.md)` + send, true},
+		{"правка sub перед сборкой", `sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.md && body=$(jq -Rs '{body:.}' edit.md)` + send, true},
 		{"правка sub в мёртвой ветке", `false && sub 'Пересмотр — отдельным' 'Пересмотр отдельным' edit.md; body=$(jq -Rs '{body:.}' edit.md)` + send, false},
 		// присваивание после && akit не раскрывает (Unknown): вызовы — по месту
 		{"cd && body=", `cd . && body=$(jq -Rs '{body:.}' dash.md)` + send, false},

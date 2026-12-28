@@ -93,8 +93,7 @@ func TestHookTimer_SlowOverHalfTimeout(t *testing.T) {
 }
 
 // Завершённый медленный запуск сбрасывает подстадию до строки о медленном
-// хуке: без длительностей подстадий не видно, где ушло время (тикет
-// hook-skills-stage-slow-1205)
+// хуке: без длительностей подстадий не видно, где ушло время.
 func TestHookTimer_SlowNamesSubstageDurations(t *testing.T) {
 	timer, clock, logger := newTestTimer(t, "user-prompt-submit", upsSettings)
 	timer.stage("skills")

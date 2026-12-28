@@ -11,15 +11,15 @@ import (
 	"github.com/aiseeq/chooks/internal/core"
 )
 
-// Пропуски kill_guard из тикета kill-guard-gaps-4: pkill --inverse, алиасы
+// Пропуски kill_guard: pkill --inverse, алиасы
 // юнитов, сокет службы сессии, сеанс logind, {…} в юните, сокращения tmux
-// kill-*, стоп plasmashell; тесты на выживших мутантов kill-guard-gaps-3
+// kill-*, стоп plasmashell; тесты на выживших мутантов
 func TestKillGuardGaps4Blocks(t *testing.T) {
 	for _, command := range []string{
 		// pkill --inverse: всем, кроме совпавших
 		`pkill --inverse zzzz`,
 		`pkill --inverse -x my_worker`,
-		`pkill -9 --inverse -u aisee zzzz`,
+		`pkill -9 --inverse -u u zzzz`,
 		`pkill --inverse -f '^/usr/bin/sleep'`,
 		// алиас защищённого юнита
 		`sudo systemctl restart display-manager`,
@@ -54,9 +54,9 @@ func TestKillGuardGaps4Blocks(t *testing.T) {
 		`systemctl --user restart plasma-kwin_wayland`,
 		`systemctl --user restart session.slice`,
 		`systemctl --user restart plasma-plasmashell agents.slice`,
-		// мутанты kill-guard-gaps-3: -s у loginctl берёт значение
-		`loginctl -s 9 kill-user aisee`,
-		`loginctl --signal 9 terminate-user aisee`,
+		// -s у loginctl берёт значение
+		`loginctl -s 9 kill-user u`,
+		`loginctl --signal 9 terminate-user u`,
 		// слова за kill в позиционных параметрах: сигнал из переменной
 		// сигнал в кавычках, но цель опасна, или раскрытие вне кавычек
 		`kill -s "$SIG" -1`,
@@ -195,7 +195,7 @@ func TestKillGuardGaps4Reasons(t *testing.T) {
 	if want := []string{protectedProcessHint, toolHints()["tmux"]}; !slices.Equal(mixed[len(mixed)-2:], want) {
 		t.Errorf("kill и tmux: ждали подсказки %q по разу, получили %q", want, mixed)
 	}
-	if plain := validateKill(t, `loginctl terminate-user aisee`).Suggestions; !slices.Contains(plain, killGuardHint) {
+	if plain := validateKill(t, `loginctl terminate-user u`).Suggestions; !slices.Contains(plain, killGuardHint) {
 		t.Errorf("loginctl: ждали обычную подсказку, получили %q", plain)
 	}
 }

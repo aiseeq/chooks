@@ -245,10 +245,10 @@ func TestOutboundInputKeepsEvidenceBesideOwnText(t *testing.T) {
 func TestExcerptKeepsTicketOwner(t *testing.T) {
 	// Строка описания называет то же имя вместе с остальными словами ответа,
 	// и ради них одних шапка в выдержку не попадает
-	output := "# Настройка\n\nСтатус: открыт\nЗаказчик: projecta-master\n\n## Что сделать\n\n" +
-		"Порог вывода и выкатка, тикет q-limit: сверяет projecta-master.\n\n" + strings.Repeat("Порог вывода проверяют до выкатки.\n", 60)
-	got := excerptWithWords(output, answerWords("Спрашивает: projecta-master, тикет q-limit: порог вывода, выкатка"), 600)
-	if !strings.Contains(got, "Заказчик: projecta-master") || len([]rune(got)) > 600 {
+	output := "# Настройка\n\nСтатус: открыт\nЗаказчик: shop-master\n\n## Что сделать\n\n" +
+		"Порог вывода и выкатка, тикет shop-111: сверяет shop-master.\n\n" + strings.Repeat("Порог вывода проверяют до выкатки.\n", 60)
+	got := excerptWithWords(output, answerWords("Спрашивает: shop-master, тикет shop-111: порог вывода, выкатка"), 600)
+	if !strings.Contains(got, "Заказчик: shop-master") || len([]rune(got)) > 600 {
 		t.Fatalf("%d runes: %s", len([]rune(got)), got)
 	}
 	if got := excerptWithWords(output, answerWords("порог вывода"), 600); strings.Contains(got, "Заказчик") {

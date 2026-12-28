@@ -58,7 +58,7 @@ func TestModelGuard(t *testing.T) {
 		{"here-doc через пробел", "Bash", "", "cat << \"EOF\" 2>&1\nclaude --model sonnet\nEOF", false},
 		{"команда после here-doc", "Bash", "", "cat <<EOF\nx\nEOF\nclaude --model sonnet", true},
 		{"ls", "Bash", "", "ls", false},
-		// Monitor исполняет command оболочкой (тикет kill-guard-gaps)
+		// Monitor исполняет command оболочкой
 		{"Monitor sonnet", "Monitor", "", "claude --model sonnet", true},
 		{"if claude", "Bash", "", "if claude -p --model sonnet x; then echo; fi", true},
 		// Ревизия хуков 11.11 п.3: модель без --model
@@ -101,7 +101,7 @@ func TestModelGuard(t *testing.T) {
 		{"settings путь из переменной", "Bash", "", `S=/tmp/p; claude -p hi --settings $S/a.json`, false},
 		{"settings json с подстановкой", "Bash", "", `claude -p hi --settings "{\"model\":\"$M\"}"`, true},
 		{"agents json", "Bash", "", `claude -p hi --agents '{"r":{"description":"d","prompt":"p","model":"haiku"}}'`, true},
-		// присваивания по разбору mvdan/sh и вызовам shellcmd (тикет kill-guard-shellcmd)
+		// присваивания по разбору mvdan/sh и вызовам shellcmd
 		{"переменная перед обёрткой", "Bash", "", "ANTHROPIC_MODEL=sonnet timeout 5 claude -p hi", true},
 		{"переменная перед оболочкой", "Bash", "", "ANTHROPIC_MODEL=sonnet bash -c 'claude -p hi'", true},
 		{"переменная в ssh", "Bash", "", "ssh pc 'ANTHROPIC_MODEL=sonnet claude -p hi'", true},
@@ -161,10 +161,10 @@ func TestModelGuard(t *testing.T) {
 		{"--model у другой программы", "Bash", "", "python3 bench.py --model sonnet", false},
 		// присваивание после опций sudo (akit v1.76.2, shellcmd-sudo-assign)
 		{"sudo с присваиванием", "Bash", "", "sudo X=1 claude --model sonnet -p hi", true},
-		{"sudo -u с присваиванием", "Bash", "", "sudo -u aisee X=1 claude --model sonnet -p hi", true},
+		{"sudo -u с присваиванием", "Bash", "", "sudo -u u X=1 claude --model sonnet -p hi", true},
 		{"переменная модели после sudo", "Bash", "", "sudo ANTHROPIC_MODEL=sonnet claude -p hi", true},
 		{"переменная одобренной после sudo", "Bash", "", "sudo ANTHROPIC_MODEL=opus claude -p hi", false},
-		// присваивание за промежуточной обёрткой и за sudo -- (тикет kill-guard-gaps-3)
+		// присваивание за промежуточной обёрткой и за sudo --
 		{"переменная модели за timeout и sudo", "Bash", "", "timeout 5 sudo ANTHROPIC_MODEL=sonnet claude -p hi", true},
 		{"переменная одобренной за timeout и sudo", "Bash", "", "timeout 5 sudo ANTHROPIC_MODEL=opus claude -p hi", false},
 		{"переменная модели за nice env", "Bash", "", "nice -n 5 env ANTHROPIC_MODEL=sonnet claude -p hi", true},
@@ -174,7 +174,7 @@ func TestModelGuard(t *testing.T) {
 		{"--model за sudo -- X=1", "Bash", "", "sudo -- X=1 claude --model sonnet -p hi", true},
 		{"--model за sudo -- X=1 и путём к claude", "Bash", "", "sudo -- X=1 /usr/local/bin/claude --model sonnet -p hi", true},
 		{"--model одобренной за sudo -- X=1", "Bash", "", "sudo -- X=1 claude --model opus -p hi", false},
-		{"переменная модели за timeout и sudo --", "Bash", "", "timeout 5 sudo -u aisee -- ANTHROPIC_MODEL=sonnet claude -p hi", true},
+		{"переменная модели за timeout и sudo --", "Bash", "", "timeout 5 sudo -u u -- ANTHROPIC_MODEL=sonnet claude -p hi", true},
 		{"оболочка за sudo --", "Bash", "", "sudo -- ANTHROPIC_MODEL=sonnet bash -c 'claude -p hi'", true},
 		{"переменная модели за nice и sudo --", "Bash", "", "nice sudo -- ANTHROPIC_MODEL=sonnet claude -p hi", true},
 		{"переменная модели за sudo -- перед timeout", "Bash", "", "sudo -- ANTHROPIC_MODEL=sonnet timeout 5 claude -p hi", true},
@@ -234,7 +234,7 @@ func TestModelGuardShellPrefix(t *testing.T) {
 		{"absolute executable", "CLAUDE_CODE_SHELL_PREFIX=" + executable + " claude --model opus", true, ""},
 		{"unset", `claude --model opus`, true, ""},
 		// скрипт fish из нелитерального ввода akit не разбирает: без имени
-		// префикса в команде это не отказ о префиксе (tl 34ec935c:51701)
+		// префикса в команде это не отказ о префиксе
 		{"calls error without prefix name", `cat f | fish; sudo ls`, true, ""},
 		{"calls error with prefix name", `export CLAUDE_CODE_SHELL_PREFIX; cat f | fish; sudo ls`, false, "CLAUDE_CODE_SHELL_PREFIX"},
 	}
@@ -298,7 +298,7 @@ func TestSystemdRunOptionArity(t *testing.T) {
 }
 
 func TestModelGuardApprovedListErrors(t *testing.T) {
-	for _, tc := range []struct{ name, contents, want string }{{"missing", "\x00", "не найден"}, {"empty", "# models\n", "пуст"}, {"bad line", "opus claude-opus-9-1 extra\n", "approved:1: "}, {"id на слэш", "x waibee/\n", "строка 1: id без имени модели"}, {"id только вариант", "x [1m]\n", "строка 1: id без имени модели"}, {"id на слэш с вариантом", "x waibee/[1m]\n", "строка 1: id без имени модели"}} {
+	for _, tc := range []struct{ name, contents, want string }{{"missing", "\x00", "не найден"}, {"empty", "# models\n", "пуст"}, {"bad line", "opus claude-opus-9-1 extra\n", "approved:1: "}, {"id на слэш", "x gateway/\n", "строка 1: id без имени модели"}, {"id только вариант", "x [1m]\n", "строка 1: id без имени модели"}, {"id на слэш с вариантом", "x gateway/[1m]\n", "строка 1: id без имени модели"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool := modelGuardForTest(t, tc.contents)
 			got, err := tool.ValidateTool(gitGuardTestContext(t), &core.ToolInput{ToolName: "Bash", Command: "claude --model sonnet"})
@@ -316,22 +316,22 @@ func TestModelGuardApprovedListErrors(t *testing.T) {
 func TestModelGuardApprovedIDWithSlash(t *testing.T) {
 	approved := []models.Model{
 		{Name: "opus", ID: "claude-opus-9-1"},
-		{Name: "deepseek", ID: "waibee/deepseek/deepseek-v4.1-flash-1017"},
+		{Name: "deepseek", ID: "gateway/deepseek/deepseek-v4.1-flash-1017"},
 	}
 	cases := []struct {
 		candidate string
 		want      bool
 	}{
-		{"waibee/deepseek/deepseek-v4.1-flash-1017", true},
-		{"WAIBEE/deepseek/DeepSeek-v4.1-flash-1017", true},
+		{"gateway/deepseek/deepseek-v4.1-flash-1017", true},
+		{"GATEWAY/deepseek/DeepSeek-v4.1-flash-1017", true},
 		{"deepseek-v4.1-flash-1017", true},
 		{"deepseek", true},
 		{"anthropic/claude-opus-9-1", true},
-		{"waibee/deepseek/deepseek-v4.1-flash-1017[1m]", true},
+		{"gateway/deepseek/deepseek-v4.1-flash-1017[1m]", true},
 		{"openai/opus", true},
-		{"waibee/openai/gpt-x", false},
-		{"waibee/deepseek/deepseek-v4", false},
-		{"waibee", false},
+		{"gateway/openai/gpt-x", false},
+		{"gateway/deepseek/deepseek-v4", false},
+		{"gateway", false},
 		{"", false},
 		{"any/", false},
 		// Шлюз назван в строке списка: тот же конец id под другим префиксом - другой маршрут.
@@ -449,7 +449,7 @@ func TestModelGuardApprovedModels(t *testing.T) {
 		name, tool, raw, command string
 		reject                   bool
 	}{
-		{"Agent fable", "Agent", `{"model":"fable","subagent_type":"fighter"}`, "", true},
+		{"Agent fable", "Agent", `{"model":"fable","subagent_type":"shop-worker"}`, "", true},
 		{"Agent id fable", "Agent", `{"model":"claude-fable-5-2"}`, "", true},
 		{"Agent fable [1m]", "Agent", `{"model":"claude-fable-5-2[1m]"}`, "", true},
 		{"Agent opus", "Agent", `{"model":"opus"}`, "", false},
@@ -810,7 +810,7 @@ func TestModelGuardRoundThree(t *testing.T) {
 		{"read settings source", "Bash", `jq .model ~/.claude/settings.json; claude --version`, false},
 		{"copy settings to backup", "Bash", `cp ~/.claude/settings.json /tmp/bak.json && claude -p hi`, false},
 		{"prompt mentions install and settings", "Bash", `claude -p "install deps, see settings.json"`, false},
-		{"prompt mentions agent with tee elsewhere", "Bash", `claude -p "посмотри ~/.claude/agents/fighter.md" 2>&1 | tee /tmp/log`, false},
+		{"prompt mentions agent with tee elsewhere", "Bash", `claude -p "посмотри ~/.claude/agents/shop-worker.md" 2>&1 | tee /tmp/log`, false},
 		{"unknown copy into settings target", "Bash", `cp /not/readable/source ` + filepath.Join(cwd, ".claude/settings.local.json") + ` && claude -p hi`, true},
 	}
 	for _, tc := range cases {

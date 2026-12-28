@@ -13,7 +13,7 @@ func TestKillGuardWrappedQuotedNameBlocks(t *testing.T) {
 		`sudo "$HOME/bin/kill" -9 -1`,
 		`sudo nice $HOME/bin/"kill" -9 -1`,
 		`sudo "${HOME}/bin/pkill" claude`,
-		`nice "$HOME/bin/pkill" -u aisee`,
+		`nice "$HOME/bin/pkill" -u u`,
 		`nice "$HOME/bin/k"illall claude`,
 	} {
 		if validateKill(t, command).IsValid {

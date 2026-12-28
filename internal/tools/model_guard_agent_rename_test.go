@@ -7,7 +7,7 @@ import (
 )
 
 // Команда, которая ставит за именем читателя другую программу, снимает с него
-// доверие; функции и alias с литеральным именем отклоняет и прежняя проверка (model-guard-hash-shadow-1222)
+// доверие; функции и alias с литеральным именем отклоняет прежняя проверка.
 func TestModelGuardRenamedReaders(t *testing.T) {
 	tool := modelGuardForTest(t, "opus claude-opus-9-1\n")
 	cases := []struct {

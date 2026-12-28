@@ -28,7 +28,7 @@ func validateKillRequest(t *testing.T, tool *KillGuardTool, command string, env 
 func TestKillGuardTestDBusIsNotSessionBus(t *testing.T) {
 	tool := newKillGuard(t)
 	addFakeProc(t, tool, "3600", "1500", "dbus-daemon", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/acc2-bus.service")
-	if err := os.WriteFile(tool.procRoot+"/3600/cmdline", []byte("/usr/bin/dbus-daemon\x00--nofork\x00--config-file=/usr/share/dbus-1/session.conf\x00--address=unix:path=/home/aisee/.cache/claude-tmp/acc-ppd2/bus\x00"), 0600); err != nil {
+	if err := os.WriteFile(tool.procRoot+"/3600/cmdline", []byte("/usr/bin/dbus-daemon\x00--nofork\x00--config-file=/usr/share/dbus-1/session.conf\x00--address=unix:path=/home/u/.cache/claude-tmp/acc-ppd2/bus\x00"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	tool.resolvePath = func(path string) (string, error) { return path, nil }
@@ -111,7 +111,7 @@ func TestKillGuardReviewDBusAddressCases(t *testing.T) {
 		targetSymlink        bool
 		pathError            bool
 	}{
-		{name: "ticket external bus", requestAddress: "unix:path=" + runtimeBus, argv: []string{"--nofork", "--config-file=/usr/share/dbus-1/session.conf", "--address=unix:path=/home/aisee/.cache/claude-tmp/acc-ppd2/bus"}},
+		{name: "ticket external bus", requestAddress: "unix:path=" + runtimeBus, argv: []string{"--nofork", "--config-file=/usr/share/dbus-1/session.conf", "--address=unix:path=/home/u/.cache/claude-tmp/acc-ppd2/bus"}},
 		{name: "other external socket", requestAddress: "unix:path=" + runtimeBus, argv: []string{"--address=unix:path=/tmp/test-bus"}},
 		{name: "double slash", requestAddress: "unix:path=" + runtimeBus, argv: []string{"--address=unix:path=/run//user/1000/bus"}, deny: true},
 		{name: "runtime other uid isolated", requestAddress: "unix:path=/tmp/unrelated", argv: []string{"--address=unix:path=/run/user/9999/bus"}, deny: true},

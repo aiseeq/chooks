@@ -67,9 +67,8 @@ func TestCheckerBudgetInRequestLocation(t *testing.T) {
 }
 
 // Claude Code отдаёт субагенту CLAUDE.md из кеша родителя: текст в контексте
-// старше файла, хотя попал туда позже его правки (тикет
-// inventory-instruction-time-1128, субагенты 13d1062b 28.11 02:56). Правка
-// верна, подпись «изменён после того, как попал» — нет
+// старше файла, хотя попал туда позже его правки. Правка верна, подпись
+// «изменён после того, как попал» — нет.
 func TestStaleCopyNoticeSaysCopyIsOlder(t *testing.T) {
 	base := time.Date(2026, 11, 27, 20, 27, 0, 0, time.UTC)
 	f := newFixture(t)

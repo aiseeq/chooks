@@ -16,6 +16,10 @@ const (
 	// отправит людям сам: до проверки свежим агентом и после неё
 	draftMark    = "ЧЕРНОВИК, НА ПРОВЕРКЕ"
 	verifiedMark = "ТЕКСТ ПРОВЕРЕН"
+	// cleanMark и droppedMark — итог проверки без текста: он прошёл как есть или
+	// отправлять его не надо
+	cleanMark   = "ПРОВЕРЕНО БЕЗ ПРАВОК"
+	droppedMark = "ЧЕРНОВИК СНЯТ"
 	// draftEnd — необязательная строка после текста
 	draftEnd = "КОНЕЦ ЧЕРНОВИКА"
 	// draftDecor — оформление строки с пометкой: рамка, жирный шрифт,
@@ -31,23 +35,45 @@ type Draft struct {
 	Text string
 	// Pending — есть пометка draftMark, Verified — есть verifiedMark
 	Pending, Verified bool
+	// Checked — в ответе есть строка «Проверил: <id>», итог свежего агента. Чем
+	// проверка кончилась, она не говорит: это говорят Marks
+	Checked bool
+	// Marks — пометки ответа по порядку
+	Marks []Mark
 }
 
+// Mark — пометка о тексте для людей
+type Mark struct {
+	// Kind — вид пометки, одно из значений markKinds
+	Kind string `json:"kind"`
+	// To — адресат из строки «ПОМЕТКА: <адресат>»; пусто — не назван
+	To string `json:"to"`
+	// Checked — под пометкой есть «Проверил: <id>»; одна такая строка годится на
+	// все пометки одного вида подряд над ней
+	Checked bool `json:"checked"`
+}
+
+var markKinds = map[string]string{draftMark: "draft", verifiedMark: "fixed", cleanMark: "clean", droppedMark: "dropped"}
+
 // FindDraft ищет текст для людей под пометкой draftMark или verifiedMark (вид
-// строки с пометкой — afterText). Пометок бывает несколько, у каждой свой текст
+// строки с пометкой — afterText) и итоги проверки без текста. Пометок бывает
+// несколько, у каждой свой текст
 func FindDraft(answer string) Draft {
 	var found Draft
 	var texts []string
 	var part *draftPart
 	finish := func() {
-		if part == nil {
+		if part == nil || part.mark == cleanMark || part.mark == droppedMark {
 			return
 		}
-		if text := part.text(); text != "" {
-			texts = append(texts, text)
-			found.Pending = found.Pending || part.mark == draftMark
-			found.Verified = found.Verified || part.mark == verifiedMark
+		text := part.text()
+		if text == "" {
+			found.Marks = found.Marks[:len(found.Marks)-1]
+			return
 		}
+		texts = append(texts, text)
+		found.Pending = found.Pending || part.mark == draftMark
+		found.Verified = found.Verified || part.mark == verifiedMark
 	}
 	for line, inCode := range draftLines(answer) {
 		if !inCode {
@@ -55,7 +81,14 @@ func FindDraft(answer string) Draft {
 				finish()
 				part = &draftPart{mark: mark}
 				part.add(rest, false)
+				found.Marks = append(found.Marks, Mark{Kind: markKinds[mark], To: addressee(line, mark, rest)})
 				continue
+			}
+			if checkedLine().MatchString(line) {
+				found.Checked = true
+				for i := len(found.Marks) - 1; i >= 0 && found.Marks[i].Kind == found.Marks[len(found.Marks)-1].Kind; i-- {
+					found.Marks[i].Checked = true
+				}
 			}
 		}
 		if part != nil {
@@ -65,6 +98,15 @@ func FindDraft(answer string) Draft {
 	finish()
 	found.Text = strings.Join(texts, "\n")
 	return found
+}
+
+// addressee — адресат после двоеточия в строке с пометкой; rest — её остаток
+func addressee(line, mark, rest string) string {
+	_, after, _ := strings.Cut(line, mark)
+	if !strings.HasPrefix(strings.TrimLeft(after, " *_"), ":") {
+		return ""
+	}
+	return rest
 }
 
 // draftPart — строки ответа от пометки до следующей пометки
@@ -149,7 +191,7 @@ func quotedLine(line string, quoted bool) (text string, inCode, open bool) {
 // afterMark — остаток строки после пометки и сама пометка; пусто — пометки в
 // строке нет или она только упомянута
 func afterMark(line string) (rest, mark string) {
-	for _, mark := range []string{draftMark, verifiedMark} {
+	for _, mark := range []string{draftMark, verifiedMark, cleanMark, droppedMark} {
 		if rest, ok := afterText(line, mark); ok {
 			return rest, mark
 		}
@@ -205,14 +247,3 @@ var boldLabel = sync.OnceValue(func() *regexp.Regexp {
 var checkedLine = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile("^[^\\p{L}\\d`>]*Проверил:[ *]*`?(?:a[0-9a-f]{7,}|(?:0[1-9]|1[0-2])[0-3]\\d-[0-2]\\d[0-5]\\d)")
 })
-
-// HasCheckedLine — в ответе есть итог проверки свежим агентом. Чем она
-// кончилась, строка не говорит: с ней же пишут и «не отправляй»
-func HasCheckedLine(answer string) bool {
-	for line, inCode := range draftLines(answer) {
-		if !inCode && checkedLine().MatchString(line) {
-			return true
-		}
-	}
-	return false
-}

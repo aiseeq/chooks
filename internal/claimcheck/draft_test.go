@@ -3,6 +3,7 @@ package claimcheck
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -128,7 +129,7 @@ func TestDraftReasonSourceBeside(t *testing.T) {
 	}
 }
 
-func TestHasCheckedLine(t *testing.T) {
+func TestDraftChecked(t *testing.T) {
 	for answer, want := range map[string]bool{
 		"Текст проверен.\n\nПроверил: `a07277f212cc98040`":     true,
 		"Готово.\n**Проверил:** нет\nПроверил: a6ff00216c546c": true,
@@ -145,8 +146,40 @@ func TestHasCheckedLine(t *testing.T) {
 		"> Проверил: a07277f212cc98040":                        false,
 		"```\nПроверил: a07277f212cc98040\n```":                false,
 	} {
-		if got := HasCheckedLine(answer); got != want {
-			t.Errorf("HasCheckedLine(%q) = %v, want %v", answer, got, want)
+		if got := FindDraft(answer).Checked; got != want {
+			t.Errorf("FindDraft(%q).Checked = %v, want %v", answer, got, want)
 		}
+	}
+}
+
+// Пометки ответа: вид, адресат и есть ли под ней «Проверил: <id>»
+func TestDraftMarks(t *testing.T) {
+	const id = "Проверил: `a07277f212cc98040`"
+	for _, tc := range []struct {
+		name, answer string
+		want         []Mark
+		text         string
+	}{
+		{"два черновика", "**ЧЕРНОВИК, НА ПРОВЕРКЕ: Маша**\n`Релиз завтра.`\n**ЧЕРНОВИК, НА ПРОВЕРКЕ: Олег**\n`Тест готов.`",
+			[]Mark{{"draft", "Маша", false}, {"draft", "Олег", false}}, "Релиз завтра.\nТест готов."},
+		{"без правок, у каждого свой номер", "**ПРОВЕРЕНО БЕЗ ПРАВОК: Маша**\n" + id + "\n\n**ПРОВЕРЕНО БЕЗ ПРАВОК: Олег**\n" + id,
+			[]Mark{{"clean", "Маша", true}, {"clean", "Олег", true}}, ""},
+		{"один номер на обоих", "ПРОВЕРЕНО БЕЗ ПРАВОК: Маша\nПРОВЕРЕНО БЕЗ ПРАВОК: Олег\n" + id + " (оба)",
+			[]Mark{{"clean", "Маша", true}, {"clean", "Олег", true}}, ""},
+		{"номер под другим итогом", "ПРОВЕРЕНО БЕЗ ПРАВОК: Маша\n\nЧЕРНОВИК СНЯТ: Олег\n" + id,
+			[]Mark{{"clean", "Маша", false}, {"dropped", "Олег", true}}, ""},
+		{"номер выше пометки", id + "\nПРОВЕРЕНО БЕЗ ПРАВОК: Маша", []Mark{{"clean", "Маша", false}}, ""},
+		{"итог кончает текст", "**ТЕКСТ ПРОВЕРЕН: Маша**\nРелиз завтра.\n**ЧЕРНОВИК СНЯТ: Олег**\nСрок уже прошёл.",
+			[]Mark{{"fixed", "Маша", false}, {"dropped", "Олег", false}}, "Маша\nРелиз завтра."},
+		{"адресат не назван", "**Маше, ЧЕРНОВИК, НА ПРОВЕРКЕ.** Прежний не отправляй.\n`Релиз завтра.`", []Mark{{"draft", "", false}}, "Релиз завтра."},
+		{"пометка без текста", "**ЧЕРНОВИК, НА ПРОВЕРКЕ**", nil, ""},
+		{"рассказ", "Напишу «ПРОВЕРЕНО БЕЗ ПРАВОК: Маша», когда проверю.", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FindDraft(tc.answer)
+			if !slices.Equal(got.Marks, tc.want) || got.Text != tc.text {
+				t.Errorf("marks %+v, text %q; want %+v, %q", got.Marks, got.Text, tc.want, tc.text)
+			}
+		})
 	}
 }

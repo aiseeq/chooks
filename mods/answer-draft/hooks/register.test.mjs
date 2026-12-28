@@ -1,11 +1,25 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { keyOf, redOf, register, withMark } from './register.js'
+import { frameOf, keyOf, redOf, register, resolve, withMark } from './register.js'
 
 const DRAFT = 'ЧЕРНОВИК, НА ПРОВЕРКЕ: '
 const READY = 'ТЕКСТ ПРОВЕРЕН: '
+const CLEAN = 'ПРОВЕРЕНО БЕЗ ПРАВОК: '
+const DROPPED = 'ЧЕРНОВИК СНЯТ: '
 const CHECKED = ' Проверил: a07277f2'
+
+// Ответ chooks answer-marks; адресата тесты пишут в угловых скобках: DRAFT + '<Маша> текст'
+function answerMarks(answer) {
+  const kinds = { [DRAFT]: 'draft', [READY]: 'fixed', [CLEAN]: 'clean', [DROPPED]: 'dropped' }
+  const parts = answer.split(/(ЧЕРНОВИК, НА ПРОВЕРКЕ: |ТЕКСТ ПРОВЕРЕН: |ПРОВЕРЕНО БЕЗ ПРАВОК: |ЧЕРНОВИК СНЯТ: )/)
+  const marks = []
+  for (let i = 1; i < parts.length; i += 2) {
+    marks.push({ kind: kinds[parts[i]], to: parts[i + 1].match(/^<(.*?)>/)?.[1] ?? '', checked: parts[i + 1].includes(CHECKED) })
+  }
+  const has = (kind) => marks.some((m) => m.kind === kind)
+  return { draft: has('draft'), verified: has('fixed'), checked: answer.includes(CHECKED), marks }
+}
 
 function session({ verdict = { kind: 'passed' }, marksFail = false } = {}) {
   const hooks = {}
@@ -41,8 +55,7 @@ function session({ verdict = { kind: 'passed' }, marksFail = false } = {}) {
       calls.push(argv)
       if (argv[1] === 'answer-marks') {
         if (marksFail) throw new Error('marks')
-        const has = (mark) => argv[3].includes(mark)
-        return { exitCode: 0, stdout: JSON.stringify({ draft: has(DRAFT), verified: has(READY), checked: has(CHECKED) }) }
+        return { exitCode: 0, stdout: JSON.stringify(answerMarks(argv[3])) }
       }
       const wait = slow
       slow = undefined
@@ -77,6 +90,7 @@ function session({ verdict = { kind: 'passed' }, marksFail = false } = {}) {
 }
 
 const GREEN = /=== ПРОВЕРЕНО ===/
+const REPLACED = /\n=== ВОЗВРАЩЁН, ИТОГ НИЖЕ ===/
 const FULL = READY + 'текст' + CHECKED
 
 test('зелёная — только в конце своего хода', async () => {
@@ -163,34 +177,36 @@ test('цвет: зелёная одна, красные — непроверен
   }
 })
 
-test('сбой записи отсылки к итогу: повтор, затем следующий итог', async () => {
+test('сбой записи итога на черновике: повтор, затем следующий ответ с пометкой', async () => {
   for (const left of [1, 2]) {
     const s = session()
     await s.step(DRAFT)
     await s.draw('a', DRAFT)
     await s.complete()
     s.failSet.left = left
-    await s.step('Готово.' + CHECKED)
+    await s.step(CLEAN + CHECKED)
     s.failSet.left = 0
     if (left === 2) {
       assert.match(await s.draw('a', DRAFT), FRAME)
-      await s.step('Ещё раз.' + CHECKED)
+      await s.step(DRAFT + 'другой')
     }
-    assert.match(await s.draw('a', DRAFT), /ИТОГ НИЖЕ/)
+    assert.match(await s.draw('a', DRAFT), GREEN)
   }
 })
 
 test('девятый черновик не вытесняет первый, пометка неизвестного вида не рисуется', async () => {
   const s = session()
+  const text = (i) => `${DRAFT}<Имя ${i}> текст`
   for (let i = 0; i < 9; i++) {
-    await s.step(DRAFT + i)
-    await s.draw('m' + i, DRAFT + i)
+    await s.step(text(i))
+    await s.draw('m' + i, text(i))
     await s.complete()
   }
-  await s.step('Готово.' + CHECKED)
-  assert.match(await s.draw('m0', DRAFT + 0), /ИТОГ НИЖЕ/)
-  s.state.set(keyOf(DRAFT + 0), [{ step: DRAFT + 0 + ':0', kind: 'nofact', at: '', note: '' }])
-  assert.equal(await s.draw('m0', DRAFT + 0), DRAFT + 0)
+  await s.step(CLEAN + '<Имя 0>' + CHECKED)
+  assert.match(await s.draw('m0', text(0)), GREEN)
+  assert.match(await s.draw('m8', text(8)), FRAME)
+  s.state.set(keyOf(text(0)), [{ step: text(0) + ':0', kind: 'nofact', at: '', note: '' }])
+  assert.equal(await s.draw('m0', text(0)), text(0))
 })
 
 const FRAME = /^=== ЧЕРНОВИК === НА ПРОВЕРКЕ .*\n[^]*\n=== ЧЕРНОВИК/
@@ -232,42 +248,168 @@ test('непроверенный факт: рамка красная и назы
     await s.step('Смотрю.', { turnId: 't', toolUses: [{}] })
     assert.match(await s.draw('a', DRAFT + 'текст'), /\n=== НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН.*«Пётр согласовал»/)
     // Итог агента красную пометку не стирает, в том числе в том же событии
-    await s.step('Готово.' + CHECKED, { turnId: 't' })
+    await s.step(CLEAN + CHECKED, { turnId: 't' })
     assert.match(await s.draw('a', DRAFT + 'текст'), /НЕ ОТПРАВЛЯЙ/)
   }
   const s = session({ verdict: { kind: 'returned', note: 'факт' } })
   await s.step(DRAFT + 'текст', { turnId: 't' })
   await s.draw('a', DRAFT + 'текст')
-  await s.step('Готово.' + CHECKED, { turnId: 't' })
+  await s.step(CLEAN + CHECKED, { turnId: 't' })
   assert.match(await s.draw('a', DRAFT + 'текст'), /НЕ ОТПРАВЛЯЙ/)
 })
 
-test('итог агента: прежние черновики отсылают к нему, новый текст зеленеет после claim-stop', async () => {
+test('исправлен: прежняя рамка красная, у нового текста зелёная после claim-stop', async () => {
   const s = session()
-  const ready = READY + 'текст' + CHECKED
-  await s.step(DRAFT + 'один')
-  await s.draw('a', DRAFT + 'один')
-  await s.complete()
-  await s.step(DRAFT + 'два')
-  await s.draw('b', DRAFT + 'два')
-  await s.complete()
+  const [masha, oleg] = [DRAFT + '<Маша> один', DRAFT + '<Олег> два']
+  const ready = READY + '<Маша> исправлено' + CHECKED
+  for (const text of [masha, oleg]) {
+    await s.step(text)
+    await s.draw(text, text)
+    await s.complete()
+  }
   await s.step(ready)
   assert.match(await s.draw('c', ready), /^=== ТЕКСТ ПРОВЕРЕН === СВЕРЯЮ ФАКТЫ/)
-  for (const [id, text] of [['a', 'один'], ['b', 'два']]) assert.match(await s.draw(id, DRAFT + text), /\n=== ПРОВЕРКА ЗАКОНЧЕНА, ИТОГ НИЖЕ ===/)
+  assert.match(await s.draw(masha, masha), REPLACED)
+  assert.equal(s.color(), 'red')
+  // Чужой итог второго адресата не трогает
+  assert.match(await s.draw(oleg, oleg), FRAME)
   await s.complete()
-  assert.match(await s.draw('c', ready), /\n=== ПРОВЕРЕНО ===/)
-  assert.deepEqual(s.state.get('waiting'), [])
+  assert.match(await s.draw('c', ready), GREEN)
+  assert.equal(s.state.get('waiting').length, 1)
 })
 
-test('итог без нового текста не зеленит черновик: с той же строкой пишут и «не отправляй»', async () => {
+test('голая «Проверил: <id>» рамку не меняет, а поздний итог меняет', async () => {
   const s = session()
-  await s.step(DRAFT + 'текст')
-  await s.draw('a', DRAFT + 'текст')
+  const text = DRAFT + '<Маша> текст'
+  await s.step(text)
+  await s.draw('a', text)
   await s.complete()
   await s.step('Не отправляй.' + CHECKED)
   await s.complete()
-  assert.match(await s.draw('a', DRAFT + 'текст'), /ПРОВЕРКА ЗАКОНЧЕНА, ИТОГ НИЖЕ/)
+  assert.match(await s.draw('a', text), FRAME)
   assert.equal(await s.draw('b', 'Не отправляй.' + CHECKED), 'Не отправляй.' + CHECKED)
+  // Пометка без номера проверки — тоже не итог
+  await s.step(CLEAN + '<Маша>')
+  assert.match(await s.draw('a', text), FRAME)
+  await s.step(CLEAN + '<Маша>' + CHECKED)
+  assert.match(await s.draw('a', text), GREEN)
+})
+
+test('без правок: черновик зеленеет на месте, текст не повторён', async () => {
+  const s = session()
+  const text = DRAFT + '<Маша> текст'
+  const result = CLEAN + '<маша>' + CHECKED
+  await s.step(text)
+  await s.draw('a', text)
+  await s.complete()
+  await s.step(result)
+  assert.match(await s.draw('a', text), /^ЧЕРНОВИК, НА ПРОВЕРКЕ: <Маша> текст\n=== ПРОВЕРЕНО === \d\d:\d\d ===$/)
+  assert.equal(s.color(), 'green')
+  await s.complete()
+  assert.equal(await s.draw('b', result), result)
+  assert.deepEqual(s.state.get('waiting'), [])
+})
+
+test('два черновика в одном ответе: зелёная, когда без правок прошли оба', async () => {
+  const both = DRAFT + '<Маша> один ' + DRAFT + '<Олег> два'
+  const cases = [
+    [[CLEAN + '<Маша>' + CHECKED], FRAME],
+    [[CLEAN + '<Маша>' + CHECKED, CLEAN + '<Олег>' + CHECKED], GREEN],
+    [[CLEAN + '<Маша>' + CHECKED + ' ' + CLEAN + '<Олег>' + CHECKED], GREEN],
+    [[CLEAN + '<Маша>' + CHECKED, READY + '<Олег> новый' + CHECKED], REPLACED],
+    [[CLEAN + '<Пётр>' + CHECKED], FRAME],
+    [[CLEAN + CHECKED], FRAME],
+  ]
+  for (const [answers, want] of cases) {
+    const s = session()
+    await s.step(both)
+    await s.draw('a', both)
+    await s.complete()
+    for (const answer of answers) {
+      await s.step(answer)
+      await s.complete()
+    }
+    assert.match(await s.draw('a', both), want, answers.join())
+  }
+})
+
+test('две версии одному адресату: зеленеет только последняя', async () => {
+  const s = session()
+  const [first, second] = [DRAFT + '<Маша> один', DRAFT + '<Маша> два']
+  for (const text of [first, second]) {
+    await s.step(text)
+    await s.draw(text, text)
+    await s.complete()
+  }
+  assert.match(await s.draw(first, first), /ЕСТЬ НОВАЯ ВЕРСИЯ/)
+  assert.equal(s.color(), 'yellow')
+  await s.step(CLEAN + '<Маша>' + CHECKED)
+  assert.match(await s.draw(first, first), /ЕСТЬ НОВАЯ ВЕРСИЯ/)
+  assert.match(await s.draw(second, second), GREEN)
+})
+
+test('адресат не назван у черновика или у итога: годится, пока ждёт один черновик', async () => {
+  for (const [text, result] of [[DRAFT + 'текст', CLEAN + '<Маша>'], [DRAFT + '<Маша> текст', CLEAN]]) {
+    const s = session()
+    await s.step(text)
+    await s.draw('a', text)
+    await s.complete()
+    await s.step(result + CHECKED)
+    assert.match(await s.draw('a', text), GREEN)
+  }
+})
+
+test('снятый черновик красный и не ждёт, второй зеленеет', async () => {
+  const s = session()
+  const [masha, oleg] = [DRAFT + '<Маша> один', DRAFT + '<Олег> два']
+  for (const text of [masha, oleg]) {
+    await s.step(text)
+    await s.draw(text, text)
+    await s.complete()
+  }
+  await s.step(DROPPED + '<Маша>' + CHECKED)
+  assert.match(await s.draw(masha, masha), REPLACED)
+  assert.equal(s.state.get('waiting').length, 1)
+  await s.step(CLEAN + '<Олег>' + CHECKED)
+  assert.match(await s.draw(masha, masha), REPLACED)
+  assert.match(await s.draw(oleg, oleg), GREEN)
+})
+
+test('сверка фактов не прошла: «без правок» зелёной рамки не даёт', async () => {
+  const text = DRAFT + '<Маша> текст'
+  const cases = [
+    [{ kind: 'failed' }, false, /ИТОГ СВЕРКИ ФАКТОВ НЕ ПОЛУЧЕН/, 'yellow'],
+    [new Error('timeout'), false, /ИТОГ СВЕРКИ ФАКТОВ НЕ ПОЛУЧЕН/, 'yellow'],
+    [{ kind: 'passed' }, true, /НЕ ПРОВЕРЕНО, ХОД ПРЕРВАН/, 'yellow'],
+    [{ kind: 'unchecked', note: 'факт' }, false, /НЕ ОТПРАВЛЯЙ.*«факт»/, 'red'],
+  ]
+  for (const [verdict, isAborted, want, color] of cases) {
+    const s = session({ verdict })
+    await s.step(text)
+    await s.draw('a', text)
+    await s.complete({ isAborted })
+    await s.step(CLEAN + '<Маша>' + CHECKED)
+    assert.match(await s.draw('a', text), want)
+    assert.equal(s.color(), color)
+  }
+  // Исход прочитан со второго раза, в том же событии, что и итог агента
+  const late = session({ verdict: new Error('timeout') })
+  await late.step(text)
+  await late.draw('a', text)
+  await late.complete()
+  late.verdict({ kind: 'nofact' })
+  await late.step(CLEAN + '<Маша>' + CHECKED)
+  assert.match(await late.draw('a', text), GREEN)
+})
+
+test('ожидающие, записанные прежней версией мода, получают итог', async () => {
+  const s = session()
+  await s.step(DRAFT)
+  await s.draw('a', DRAFT)
+  await s.complete()
+  s.state.set('waiting', s.state.get('waiting').map(({ id, step }) => ({ id, step })))
+  await s.step(CLEAN + '<Маша>' + CHECKED)
+  assert.match(await s.draw('a', DRAFT), GREEN)
 })
 
 test('«текст проверен» без номера, с непроверенным фактом и рядом с черновиком зелёным не бывает', async () => {
@@ -288,13 +430,13 @@ test('«текст проверен» без номера, с непровере
 
 test('итог в одном ответе с новым черновиком закрывает только прежний', async () => {
   const s = session()
-  const next = DRAFT + 'два' + CHECKED
-  await s.step(DRAFT + 'один')
-  await s.draw('a', DRAFT + 'один')
+  const next = CLEAN + '<Маша>' + CHECKED + ' ' + DRAFT + '<Маша> два'
+  await s.step(DRAFT + '<Маша> один')
+  await s.draw('a', DRAFT + '<Маша> один')
   await s.complete()
   await s.step(next)
   await s.complete()
-  assert.match(await s.draw('a', DRAFT + 'один'), /ИТОГ НИЖЕ/)
+  assert.match(await s.draw('a', DRAFT + '<Маша> один'), GREEN)
   assert.match(await s.draw('b', next), FRAME)
   assert.equal(s.state.get('waiting').length, 1)
 })
@@ -324,14 +466,14 @@ test('исход спрашивается у своей сессии с конц
   assert.equal(s.state.get('open'), null)
 })
 
-test('прерванный ход не выглядит проверкой, но итог агента его закрывает', async () => {
+test('прерванный ход не выглядит проверкой, но исправленный текст его закрывает', async () => {
   const s = session()
   await s.step(DRAFT)
   await s.draw('a', DRAFT)
   await s.complete({ isAborted: true })
   assert.match(await s.draw('a', DRAFT), /ХОД ПРЕРВАН/)
-  await s.step('Готово.' + CHECKED)
-  assert.match(await s.draw('a', DRAFT), /ИТОГ НИЖЕ/)
+  await s.step(READY + 'новый' + CHECKED)
+  assert.match(await s.draw('a', DRAFT), REPLACED)
 })
 
 test('сбой записи итога повторяется, после двух пометку сменит следующее событие', async () => {
@@ -408,4 +550,17 @@ test('keyOf, redOf, withMark', () => {
   for (let step = 1; step <= 20; step++) marks = withMark(marks, { step, kind: 'checking' })
   assert.deepEqual([marks.length, marks[0].step], [8, 13])
   assert.equal(withMark(marks, { step: 20, kind: 'returned' }).length, 8)
+})
+
+test('resolve, frameOf: спорный итог не достаётся никому', () => {
+  const two = [{ drafts: [{ to: '' }] }, { drafts: [{ to: 'Маша' }] }]
+  resolve(two, [{ kind: 'clean', to: '' }])
+  assert.deepEqual(two.flatMap((w) => w.drafts).map((d) => d.result), [undefined, undefined])
+  resolve(two, [{ kind: 'clean', to: 'Маша.' }, { kind: 'fixed', to: '' }])
+  assert.deepEqual(two.flatMap((w) => w.drafts).map((d) => d.result), ['fixed', 'clean'])
+  const one = [{ drafts: [{ to: '' }] }]
+  resolve(one, [{ kind: 'clean', to: 'Маша' }, { kind: 'clean', to: 'Олег' }])
+  assert.equal(one[0].drafts[0].result, undefined)
+  assert.equal(frameOf([{ result: 'clean' }, { result: 'stale' }], { kind: 'checking', facts: true }), 'stale')
+  assert.equal(frameOf([{ result: 'fixed' }], { kind: 'returned' }), undefined)
 })

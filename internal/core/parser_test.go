@@ -81,9 +81,9 @@ func TestParseToolInput_PreservesSessionFields(t *testing.T) {
 // Вход Stop снят с Claude Code 2.1.284: фоновая команда и будильник CronCreate
 func TestParseToolInput_StopBackgroundWork(t *testing.T) {
 	input, err := ParseToolInput([]byte(`{
-		"session_id":"b302985e","hook_event_name":"Stop","stop_hook_active":false,
+		"session_id":"11111111","hook_event_name":"Stop","stop_hook_active":false,
 		"background_tasks":[{"id":"bl8voolia","type":"shell","status":"running","description":"sleep 40","command":"sleep 40"}],
-		"session_crons":[{"id":"2282851f","schedule":"4 17 29 9 *","recurring":false,"prompt":"say ping"}]
+		"session_crons":[{"id":"22222222","schedule":"4 17 29 9 *","recurring":false,"prompt":"say ping"}]
 	}`))
 	if err != nil {
 		t.Fatalf("разбор не удался: %v", err)

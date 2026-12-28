@@ -15,7 +15,7 @@ func TestModelGuardAgentSedReads(t *testing.T) {
 		command string
 		valid   bool
 	}{
-		// команда из тикета model-guard-read-agents
+		// чтение файла агента рядом с вызовом claude
 		{`sed -n 28,40p agents/codex.toml; ssh pc '~/.local/bin/claude --version'`, true},
 		{`sed -n '1,5p' "agents/a.toml" /tmp/x; claude -p hi`, true},
 		{`/usr/bin/sed -n 1p .claude/agents/x.md | head -5; claude -p hi`, true},

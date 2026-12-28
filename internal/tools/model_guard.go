@@ -1829,7 +1829,7 @@ var writtenAgentTarget = sync.OnceValue(func() *regexp.Regexp { return regexp.Mu
 // из них, что пишут sed -i, cp, mv, install и tee: их содержимое не видно
 func protectedWriteTargetSet(command string) (targets, copied []string) {
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
-	//nolint:silent-error-handling // запись не проверяется: решение 27.11, см. model-guard-word-values-rest
+	//nolint:silent-error-handling // неразобранный скрипт не проверяется: цели записи в нём не видны
 	if err != nil {
 		return nil, nil
 	}

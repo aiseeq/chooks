@@ -11,8 +11,7 @@ import (
 
 // SelectTab делает вкладку этого процесса текущей в её окне Konsole: окно
 // по клику поднимает KWin, а вкладку в нём выбирает только сама Konsole
-// (Window.setCurrentSession): окно поднимается, но вкладку в нём выбирает
-// только сама Konsole. Адрес вкладки — из окружения, его фоновый процесс
+// (Window.setCurrentSession). Адрес вкладки — из окружения, его фоновый процесс
 // уведомления наследует от хука. Не Konsole — выбирать нечего, без ошибки.
 func SelectTab(conn *dbus.Conn) error {
 	service, session, ok := konsoleSession()

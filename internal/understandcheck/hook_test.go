@@ -89,7 +89,7 @@ func TestReadTurn_PeerMidTurnKeepsUserTurn(t *testing.T) {
 	path := writeTranscript(t,
 		agentLine(1, "Передать мастерам?", "end_turn"),
 		humanLine(2, "а у них тикеты не копятся?"),
-		peerLine(3, "glint-master", "готово"),
+		peerLine(3, "shop-master", "готово"),
 		agentLine(4, "Пишу.", "tool_use"),
 	)
 	turn, err := ReadTurn(path, understandTestRequest(t))
@@ -209,7 +209,7 @@ func (f hookFixture) journal(t *testing.T) []Entry {
 func TestHook_FixDeniesOnceThenRepeatPasses(t *testing.T) {
 	f := newHookFixture(t, fixAnswer)
 	ctx := understandTestContext(t)
-	first := f.hook.Run(ctx, f.send("glint-master", "По каждому: закрыть или вернуть"))
+	first := f.hook.Run(ctx, f.send("shop-master", "По каждому: закрыть или вернуть"))
 	if !first.Deny || first.Verdict != VerdictFix {
 		t.Fatalf("fix must deny: %+v", first)
 	}
@@ -218,15 +218,15 @@ func TestHook_FixDeniesOnceThenRepeatPasses(t *testing.T) {
 			t.Errorf("reason lacks %q:\n%s", want, first.Reason)
 		}
 	}
-	if !strings.Contains(f.judge.inputs[0], "Передать мастерам?") || !strings.Contains(f.judge.inputs[0], "Кому: glint-master") {
+	if !strings.Contains(f.judge.inputs[0], "Передать мастерам?") || !strings.Contains(f.judge.inputs[0], "Кому: shop-master") {
 		t.Errorf("judge input lacks prev or action:\n%s", f.judge.inputs[0])
 	}
-	repeat := f.hook.Run(ctx, f.send("glint-master", "По каждому: закрыть или вернуть"))
+	repeat := f.hook.Run(ctx, f.send("shop-master", "По каждому: закрыть или вернуть"))
 	if repeat.Deny || repeat.Verdict != VerdictOverride {
 		t.Fatalf("identical repeat must pass as override: %+v", repeat)
 	}
 	// Сценарий 4: тот же текст другому адресату — то же решение, без судьи
-	other := f.hook.Run(ctx, f.send("graft-master", "По каждому: закрыть или вернуть"))
+	other := f.hook.Run(ctx, f.send("billing-master", "По каждому: закрыть или вернуть"))
 	if other.Deny || other.Verdict != VerdictOverride {
 		t.Fatalf("same text to another recipient must pass as override: %+v", other)
 	}
@@ -246,7 +246,7 @@ func TestHook_FixDeniesOnceThenRepeatPasses(t *testing.T) {
 func TestHook_NewReplyJudgesRepeatAgain(t *testing.T) {
 	f := newHookFixture(t, fixAnswer)
 	ctx := understandTestContext(t)
-	call := f.send("glint-master", "Запретить X")
+	call := f.send("shop-master", "Запретить X")
 	if !f.hook.Run(ctx, call).Deny {
 		t.Fatal("first call must be denied")
 	}
@@ -256,7 +256,7 @@ func TestHook_NewReplyJudgesRepeatAgain(t *testing.T) {
 		agentLine(3, "Не отправил.", "end_turn"),
 		humanLine(4, "с X осторожнее"),
 	)
-	again := f.hook.Run(ctx, f.send("glint-master", "Запретить X"))
+	again := f.hook.Run(ctx, f.send("shop-master", "Запретить X"))
 	if !again.Deny || f.judge.calls != 2 {
 		t.Fatalf("same call after a new reply must be judged again: %+v, calls %d", again, f.judge.calls)
 	}

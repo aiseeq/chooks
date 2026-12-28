@@ -2,10 +2,9 @@ package tools
 
 import "testing"
 
-// Тикет chooks-systemd-run-scope-kill-false-positive: systemd-run --scope
+// systemd-run --scope
 // делает exec в своём процессе — kill остаётся потомком агента, ядро
-// (agent-signal-guard) его сигналы сверяет (журнал 18.11 09:28:35: deny,
-// ppid — bash агента). Цель проверяется, как у прямого вызова
+// (agent-signal-guard) его сигналы сверяет. Цель проверяется, как у прямого вызова
 func TestKillGuardSystemdRunScopeSignal(t *testing.T) {
 	for _, command := range []string{
 		`systemd-run --user --scope --slice=agents.slice kill 12345`,

@@ -587,7 +587,7 @@ func isTranscriptsDir(dir, home string) bool {
 	return home != "" && filepath.Dir(dir) == filepath.Join(home, transcriptsRoot) && strings.HasPrefix(filepath.Base(dir), "-")
 }
 
-// namedGlob — глоб с началом имени (c80db480*.jsonl) вместо всех файлов
+// namedGlob — глоб с началом имени (11111111*.jsonl) вместо всех файлов
 // каталога (*.jsonl): одна сессия, а не весь проект
 func namedGlob(text string) bool {
 	i := strings.IndexAny(text, "*?[")

@@ -159,7 +159,7 @@ func TestModelGuard(t *testing.T) {
 		{"переменная в bash -c с неразобранным fish", "Bash", "", `bash -c 'ANTHROPIC_MODEL=sonnet claude -p hi; fish -c "a; and b"'`, true},
 		// --model у программы не из modelClients — не модель агента
 		{"--model у другой программы", "Bash", "", "python3 bench.py --model sonnet", false},
-		// присваивание после опций sudo (akit v1.76.2, shellcmd-sudo-assign)
+		// присваивание после опций sudo (akit v1.76.2)
 		{"sudo с присваиванием", "Bash", "", "sudo X=1 claude --model sonnet -p hi", true},
 		{"sudo -u с присваиванием", "Bash", "", "sudo -u u X=1 claude --model sonnet -p hi", true},
 		{"переменная модели после sudo", "Bash", "", "sudo ANTHROPIC_MODEL=sonnet claude -p hi", true},

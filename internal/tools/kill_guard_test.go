@@ -256,7 +256,7 @@ func TestKillGuardBlocks(t *testing.T) {
 		`echo kill 1 | xargs -n 1 -I % sh -c '%'`,
 		`echo kill 1 | xargs -i bash -c {}`,
 		// Те же признаки на shellcmd без своего лексера: скрипт с подстановкой у
-		// watch, trap, su -c и sh -c, ввод в скрипт за обёрткой и имя из
+		// watch, trap, su -c и
 		// у sh -c, который shellcmd разобрал ($X раскроется до запуска
 		// оболочки), ввод в скрипт за обёрткой, имя из
 		// переменной перед kill
@@ -286,20 +286,20 @@ func TestKillGuardBlocks(t *testing.T) {
 		`env --split-string="$X"; kill 455274`,
 		`env -iS"$X"; kill 455274`,
 		// файл скрипта — дескриптор ввода, ввод из <&N и coproc-оболочка:
-		// ScriptInput akit v1.72.2 (shellcmd-script-input-fd-coproc)
+		// ScriptInput akit v1.72.2
 		`echo kill 1 | bash /dev/stdin`,
 		`exec 3< <(echo kill 1); bash <&3`,
 		`bash /dev/fd/3 3< <(echo kill 1)`,
 		`bash 3< <(echo kill 1) /dev/fd/3`,
 		`coproc bash; echo kill 1 >&${COPROC[1]}`,
 		// heredoc и here-string, прочитанные оболочкой как скрипт через путь
-		// дескриптора: вложенный скрипт akit v1.72.3 (shellcmd-heredoc-script-via-fd-path)
+		// дескриптора: вложенный скрипт akit v1.72.3
 		"bash /dev/stdin <<'E'\nkill 1\nE",
 		"bash /dev/fd/3 3<<'E'\nkill 1\nE",
 		"exec 3<<'E'\nkill 1\nE\nbash <&3",
 		`bash /dev/stdin <<< 'kill 1'`,
 		// source и . с путём дескриптора и /dev/fd/$fd после exec {fd}<:
-		// ScriptInput akit v1.72.3 (shellcmd-source-fd-path)
+		// ScriptInput akit v1.72.3
 		`exec 3< <(echo kill 1); source /dev/fd/3`,
 		`exec 3< <(echo kill 1); . /dev/fd/3`,
 		`exec 3< <(echo kill 1); source /proc/self/fd/3`,
@@ -312,17 +312,16 @@ func TestKillGuardBlocks(t *testing.T) {
 		`exec {fd}< <(echo kill 1); bash /proc/self/fd/$fd`,
 		`exec {fd}< <(echo kill 1); source /dev/fd/$fd`,
 		// комментарий с \ в конце: mvdan/sh продолжает его на следующую
-		// строку, bash — нет; kill после него видит shellcmd (akit
-		// shellcmd-comment-continuation)
+		// строку, bash — нет; kill после него видит shellcmd
 		"echo x #\\\nkill 1",
 		"true # a\\\nkill -9 1",
-		// продолжение комментария съедает fi/done/}: разбор akit падает
-		// (shellcmd-comment-parse-error), ошибка разбора — отказ
+		// продолжение комментария съедает fi/done/}: разбор akit падает,
+		// ошибка разбора — отказ
 		"if true; then zz #\\\nfi; kill 1",
 		"for i in 1; do zz #\\\ndone; kill 1",
 		// строка тела heredoc без кавычек кончается \ + CR LF: mvdan/sh
 		// склеивает её с ограничителем, а shellcmd находит вызовы после
-		// heredoc или даёт ошибку разбора (akit shellcmd-carriage-return-words)
+		// heredoc или даёт ошибку разбора
 		"cat <<E\nq \\\r\nE\nkill 1",
 		"cat <<E\r\nq \\\r\nE\r\nkill 1",
 		"cat <<E\nq \\\r\nE\r\nkill $P\r\n",
@@ -330,14 +329,14 @@ func TestKillGuardBlocks(t *testing.T) {
 		// ограничитель heredoc в кавычках не целиком (<<"E"x): mvdan/sh
 		// разбирает тело как некавыченное, \ + LF склеивает строку с
 		// ограничителем; shellcmd находит вызовы после heredoc или даёт
-		// ошибку разбора — отказ (akit v1.75.1, shellcmd-heredoc-partly-quoted-delimiter)
+		// ошибку разбора — отказ (akit v1.75.1)
 		"cat <<\"E\"x\nfoo \\\nEx\nkill -9 -1",
 		"cat <<'E'x\n$(\nEx\nkill 1500",
 		"cat <<E\"x\"\nfoo `\nEx\nkill 1500",
 		"cat <<-\"E\"x\n\tfoo \\\n\tEx\nkill 1500",
 		"cat <<\"\"\nfoo \\\n\nkill 1500",
-		// setsid — обёртка, и с сокращёнными длинными ключами (akit v1.76.1,
-		// shellcmd-setsid-ksh-fish); имя за setsid из подстановки — ошибка разбора
+		// setsid — обёртка, и с сокращёнными длинными ключами (akit v1.76.1);
+		// имя за setsid из подстановки — ошибка разбора
 		`setsid kill -9 1500`,
 		`setsid -f kill 1`,
 		`setsid --fo kill -9 1500`,
@@ -354,8 +353,8 @@ func TestKillGuardBlocks(t *testing.T) {
 		`mksh <<< 'kill 1500'`,
 		"ksh -s <<'E'\nkill 1\nE",
 		`ksh -c 'alias k=kill; k 1'`,
-		// присваивание после опций sudo снимается (akit v1.76.2,
-		// shellcmd-sudo-assign), и за ним — оболочки, ввод скрипта, ssh
+		// присваивание после опций sudo снимается (akit v1.76.2),
+		// и за ним — оболочки, ввод скрипта, ssh
 		`sudo X=1 kill -9 1500`,
 		`sudo -u root X=1 kill -9 1500`,
 		// за sudo -- присваивание снимается (akit v1.77.1): kill — вызов
@@ -480,8 +479,7 @@ func TestKillGuardAllows(t *testing.T) {
 		`kill -l`,
 		`pkill -f '[f]arm-reflect-longcat'`,
 		`pkill -x sleep`,
-		// якорь $ в литеральном шаблоне — не подстановка (ложные отказы
-		// Литеральный якорь $ не считается подстановкой.
+		// якорь $ в литеральном шаблоне — не подстановка
 		`pkill '^cat$'`,
 		`pkill ^cat$`,
 		`pkill -f 'sleep 30$'`,
@@ -509,7 +507,7 @@ func TestKillGuardAllows(t *testing.T) {
 		`kill -TERM 455274 &>/dev/null`,
 		`kill 455274 2> /tmp/kill.err`,
 		// тело here-doc для файла или утилиты — текст, не команды (ложный
-		// ложный отказ: комментарий «(kill -TERM, --resume)» в sub)
+		// отказ: комментарий «(kill -TERM, --resume)» в sub)
 		"sed -n 1,2p decide.go && sub <<'EOF'\ndecide.go\n// замер 27.10 (kill -TERM, --resume) и (kill -TERM, -p --resume /compact)\nEOF",
 		"cat > note.md <<-EOF\n\tkill $p\n\tEOF\nkill 455274",
 		"graft commit -m \"fix: сброс\n(kill -TERM, --resume) и kill $p\"",

@@ -535,7 +535,7 @@ func testLogger(t *testing.T) core.Logger {
 }
 
 // Правка sub OLD NEW FILE перед отправкой файла: проверяется текст файла
-// после правки. Тире только в OLD — пропуск (ложный отказ 03.12,
+// после правки. Тире только в OLD — пропуск.
 // Тире в NEW, в нетронутой части файла или при правке, которая не сработает
 // (другое число совпадений, --dry-run) — отказ.
 func TestJiraStyleSubEdit(t *testing.T) {
@@ -593,7 +593,6 @@ func TestJiraStyleSubEdit(t *testing.T) {
 
 // Тело в переменной, присвоенной подстановкой раньше отправки:
 // body=$(jq -Rs '{body:.}' f) && curl -d "$body" — файл f читается
-// (jira-style-body-var-file)
 func TestJiraStyleBodyVarFile(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
@@ -643,7 +642,7 @@ func TestJiraStyleBodyVarFile(t *testing.T) {
 }
 
 // Файл генератора по пути через переменную: $HOME раскрывается, нераскрытый
-// путь — отказ, а не молчаливый пропуск (jira-style-generator-var-path)
+// путь — отказ, а не молчаливый пропуск
 func TestJiraStyleGeneratorVarPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

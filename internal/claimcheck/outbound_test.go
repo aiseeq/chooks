@@ -137,10 +137,10 @@ func TestSourceBeside(t *testing.T) {
 		want bool
 	}{
 		{claim, false},
-		{claim + ", вопрос задан здесь: https://reddy.example/chat/17/4411", true},
+		{claim + ", вопрос задан здесь: https://chat.example/chat/17/4411", true},
 		{claim + " (https://j.example/browse/SHOP-111?focusedCommentId=51234).", true},
 		{claim + " (https://j.example/browse/SHOP-111).", false},
-		{claim + ", Reddy, чат с Олегом, #4411", true},
+		{claim + ", Telegram, чат с Олегом, #4411", true},
 		{"По словам Маши, " + claim + ".", true},
 		{claim + ", не проверено", true},
 		{claim + "\nhttps://chat.example/m/1", true},

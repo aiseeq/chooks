@@ -2,8 +2,8 @@ package tools
 
 import "testing"
 
-// Тикет kill-guard-wrapped-quoted-name: имя программы в кавычках за обёрткой
-// (nice, sudo, systemd-run) — kill, а не kill" (akit shellcmd-wrapped-quoted-name):
+// Имя программы в кавычках за обёрткой
+// (nice, sudo, systemd-run) — kill, а не kill":
 // широкая цель и kill под systemd-run — отказ
 func TestKillGuardWrappedQuotedNameBlocks(t *testing.T) {
 	for _, command := range []string{

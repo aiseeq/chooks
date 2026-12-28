@@ -7,7 +7,7 @@ const DRAFT = 'ЧЕРНОВИК, НА ПРОВЕРКЕ: '
 const READY = 'ТЕКСТ ПРОВЕРЕН: '
 const CLEAN = 'ПРОВЕРЕНО БЕЗ ПРАВОК: '
 const DROPPED = 'ЧЕРНОВИК СНЯТ: '
-const CHECKED = ' Проверил: a07277f2'
+const CHECKED = ' Проверил: a1234567'
 
 // Ответ chooks answer-marks; адресата тесты пишут в угловых скобках: DRAFT + '<Маша> текст'
 function answerMarks(answer) {

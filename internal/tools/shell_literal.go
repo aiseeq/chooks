@@ -48,7 +48,7 @@ type word struct {
 // исходным текстом, и этот текст разбирается в одно слово с подстановкой.
 // Значение литерала, которое само так выглядит ('$X'), тоже считается
 // вычисляемым: отказ, а не пропуск. Признака литерала по слову в shellcmd
-// нет (akit shellcmd-arg-literal-per-call)
+// нет
 func computedArg(arg string) bool {
 	if !strings.ContainsAny(arg, "$`") {
 		return false

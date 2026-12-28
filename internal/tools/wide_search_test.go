@@ -100,7 +100,7 @@ func TestWideSearch(t *testing.T) {
 		{"worker в .local/state", "du -sh /home/u/.local/state/worker", "/tmp", true},
 		{"все scratchpad", "du -sh /home/u/.cache/claude-tmp/claude-1000", "/tmp", true},
 		{"транскрипты", "grep -r x ~/.claude/projects", "/tmp", true},
-		// Папка транскриптов одного проекта (wide-search-project-transcripts): случай 03.12 03:50
+		// Папка транскриптов одного проекта
 		{"grep -rlE по проекту транскриптов", "grep -rlE 'shop-verify-111' /home/u/.claude/projects/-home-u-git-shop-master --include=*.jsonl -s", "/tmp", true},
 		{"rg по проекту транскриптов", "rg -l x ~/.claude/projects/-home-u-git-shop-master/", "/tmp", true},
 		{"find по проекту транскриптов", "find ~/.claude/projects/-home-u-git-shop-master -name '*.jsonl' -newermt 2026-12-01", "/tmp", true},
@@ -110,7 +110,7 @@ func TestWideSearch(t *testing.T) {
 		{"один файл сессии", "rg x ~/.claude/projects/-home-u-git-shop-master/11111111-71ce.jsonl", "/tmp", false},
 		{"глоб всех сессий от cwd", "rg x *.jsonl", "/home/u/.claude/projects/-home-u-git-shop-master", true},
 		{"глоб класса от начала имени", "rg x ~/.claude/projects/-home-u-git-shop-master/[a-f]*.jsonl", "/tmp", true},
-		{"глоб одной сессии через ?", "rg x ~/.claude/projects/-home-u-git-shop-master/c80db48?.jsonl", "/tmp", false},
+		{"глоб одной сессии через ?", "rg x ~/.claude/projects/-home-u-git-shop-master/1111111?.jsonl", "/tmp", false},
 		{"глоб всех сессий и имени внутри", "rg x ~/.claude/projects/-home-u-git-shop-master/*/agent-a*", "/tmp", true},
 		{"глоб одной сессии", "rg x ~/.claude/projects/-home-u-git-shop-master/11111111*.jsonl", "/tmp", false},
 		{"глоб одной сессии от cwd", "rg x 11111111*.jsonl", "/home/u/.claude/projects/-home-u-git-shop-master", false},

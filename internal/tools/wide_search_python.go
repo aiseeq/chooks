@@ -337,7 +337,7 @@ func wideGlob(pattern string, unit int, recursive bool) bool {
 }
 
 // namedPart — в части шаблона названо что-то кроме общего для всех
-// транскриптов: c80db480*.jsonl — да, *.jsonl, agent-*.jsonl, [a-f]* — нет
+// транскриптов: 11111111*.jsonl — да, *.jsonl, agent-*.jsonl, [a-f]* — нет
 func namedPart(part string) bool {
 	part = strings.TrimSuffix(globClass().ReplaceAllString(part, ""), ".jsonl")
 	for _, prefix := range []string{"agent-", "rollout-"} {

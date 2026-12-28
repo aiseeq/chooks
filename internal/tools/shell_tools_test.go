@@ -8,8 +8,8 @@ import (
 )
 
 // Проверки команд оболочки подписаны на Monitor: движок зовёт проверку только
-// для инструментов из SupportedTools, а Monitor исполняет command, как Bash
-// kill и claude --model в Monitor проходили
+// для инструментов из SupportedTools, а Monitor исполняет command, как Bash:
+// без подписки kill и claude --model в Monitor проходили
 func TestShellGuardsSupportMonitor(t *testing.T) {
 	config, logger := core.ToolConfig{Enabled: true}, testLogger(t)
 	kill, err := NewKillGuardTool(config, logger)

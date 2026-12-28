@@ -236,7 +236,7 @@ func testLogger(t *testing.T) core.Logger {
 // UUID в пути не рвётся на части (DNS-проба Сна 01.11 с TMPDIR в scratchpad)
 func TestDecodeProjectDir_DotsAndManyDashes(t *testing.T) {
 	root := t.TempDir()
-	dir := filepath.Join(root, ".cache", "0f7d5c09-e2d3-4f09-bf78-3b04ec6368d5", "scratchpad")
+	dir := filepath.Join(root, ".cache", "11111111-2222-4333-8444-555555555555", "scratchpad")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

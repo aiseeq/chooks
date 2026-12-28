@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Тикет kill-guard-foreign-agent-units, а: stop/kill/restart/freeze юнита
+// stop/kill/restart/freeze юнита
 // другого агента через systemctl — отказ. Своя сессия — agent-x-1.scope
 // (в нём claude), чужая — agent-y-2.scope
 func TestKillGuardForeignUnitsBlock(t *testing.T) {
@@ -138,7 +138,7 @@ func TestKillGuardForeignUnitTexts(t *testing.T) {
 	}
 }
 
-// Тикет kill-guard-systemd-run-hidden-cmd: команда под systemd-run, которую
+// Команда под systemd-run, которую
 // до запуска не видно (имя или скрипт sh -c из переменной или подстановки),
 // — отказ, как юнит из переменной
 func TestKillGuardSystemdRunHiddenBlocks(t *testing.T) {

@@ -1,7 +1,7 @@
 package modellaunch
 
-// Мера мастера (model-guard-detached-launch, круг 2): кто запустил claude по
-// cgroup, tty и цепочке родителей. Боец этот файл не правит.
+// Мера приёмки: кто запустил claude по
+// cgroup, tty и цепочке родителей.
 
 import (
 	"os"
@@ -66,7 +66,7 @@ func TestMeasureUserLaunches(t *testing.T) {
 		{"cl -p from Konsole", underUserShell(measureTree("fable", measureSlice+"agents.slice/agent-claude-90.scope", 34817, "bash"))},
 		{"cl -p from tty4", underLogin(measureTree("fable", measureSlice+"agents.slice/agent--90.scope", 1028, "bash"))},
 		// запуск с рабочего стола KDE: app-<id>@<uuid>.service без tty
-		{"desktop app service without tty", measureTree("fable", measureSlice+"app.slice/app-code@7585c116998f4cfb8fa921f2c6606755.service", 0, "code")},
+		{"desktop app service without tty", measureTree("fable", measureSlice+"app.slice/app-code@0123456789abcdef0123456789abcdef.service", 0, "code")},
 	} {
 		t.Run(tc.name, func(t *testing.T) { wantPass(t, tc.f) })
 	}

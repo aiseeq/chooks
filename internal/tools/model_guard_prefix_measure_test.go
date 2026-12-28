@@ -1,7 +1,7 @@
 package tools
 
-// Мера мастера (model-guard-detached-launch, круг 2): CLAUDE_CODE_SHELL_PREFIX
-// не путём к исполняемому файлу гасит все хуки (127). Боец этот файл не правит.
+// Мера приёмки: CLAUDE_CODE_SHELL_PREFIX
+// не путём к исполняемому файлу гасит все хуки (127).
 
 import (
 	"os"

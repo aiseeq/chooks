@@ -2,7 +2,7 @@ package tools
 
 import "testing"
 
-// Тикет chooks-set-property-not-signal: предел IO и CPU юнита бойца его
+// Предел IO и CPU юнита бойца его
 // замедляет, а не гасит — пропуск; остановка, сигнал и предел памяти или
 // задач — отказ, как было
 func TestKillGuardWorkerSetPropertyThrottle(t *testing.T) {

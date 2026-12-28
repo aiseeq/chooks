@@ -159,7 +159,21 @@ async function put($, { id, step }, mark, fresh) {
   fresh.set(id, marks)
 }
 
-// Ответ, чья остановка не кончилась: { id, step, since, then }, then —
+// Ожидающие итога; fresh — как у read
+async function readWaiting($, fresh) {
+  if (fresh.has('waiting')) return fresh.get('waiting')
+  const { value } = await $.state.get({ plugin: 'answer-draft', key: 'waiting' })
+  return value ?? []
+}
+
+async function putWaiting($, list, fresh) {
+  const waiting = list.slice(-WAITING_KEPT)
+  await twice(() => $.state.set({ plugin: 'answer-draft', key: 'waiting' }, waiting))
+  fresh.set('waiting', waiting)
+}
+
+// Ответ, чья остановка не кончилась: { id, step, since, then, ready }, ready —
+// тексты «ТЕКСТ ПРОВЕРЕН» в нём, then —
 // пометка, если claim-stop не нашёл непроверенного факта. Лежит в состоянии, а не
 // в переменной: перезагрузка мода его не теряет. Забывается только после записи
 // пометки, сорванную запись повторит следующее событие. Версия не даёт
@@ -179,6 +193,11 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     // Черновик ждёт свежего агента, а прошла ли сверка фактов, понадобится его итогу
     if (mark) await put($, open, mark, fresh)
     else await put($, open, { ...(await read($, open, fresh)).own, facts: isCompared }, fresh)
+    // Проверенный текст вернули: он, как черновик, ждёт, что факт подтвердят
+    if (mark?.kind === 'returned' && open.ready?.length) {
+      const waiting = await readWaiting($, fresh)
+      await putWaiting($, [...waiting.filter((w) => w.step !== open.step), { id: open.id, step: open.step, drafts: open.ready }], fresh)
+    }
     // Исход не прочитан: его спросит ещё раз следующий запрос
     const rest = isEnd && verdict === undefined && !isAborted ? open : null
     await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, rest, { ifVersion: version }))
@@ -206,8 +225,7 @@ async function mark($, answer, step, fresh) {
   const results = marks.filter((m) => m.kind !== 'draft' && m.checked)
   if (!draft && !verified && results.length === 0) return
   try {
-    const { value } = await $.state.get({ plugin: 'answer-draft', key: 'waiting' })
-    const prior = structuredClone(value ?? [])
+    const prior = structuredClone(await readWaiting($, fresh))
     // Записи прежнего мода составом черновиков не богаты
     for (const w of prior) w.drafts ??= [{ to: '' }]
     resolve(prior, results)
@@ -232,12 +250,13 @@ async function mark($, answer, step, fresh) {
       // Рамка у ответа одна: с новым черновиком рядом зелёной она не станет
       const isNumbered = checked && marks.every((m) => m.kind !== 'fixed' || m.checked)
       const then = draft ? undefined : isNumbered ? 'passed' : 'unnumbered'
+      const ready = draft ? [] : marks.filter((m) => m.kind === 'fixed').map(({ to }) => ({ to }))
       const since = await $.clock.now()
-      await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, { ...own, since, then }))
+      await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, { ...own, since, then, ready }))
       await put($, own, { kind: draft ? 'checking' : 'comparing' }, fresh)
-      if (draft) waiting = [...waiting, { ...own, drafts }].slice(-WAITING_KEPT)
+      if (draft) waiting = [...waiting, { ...own, drafts }]
     }
-    await twice(() => $.state.set({ plugin: 'answer-draft', key: 'waiting' }, waiting))
+    await putWaiting($, waiting, fresh)
   } catch (err) {
     // Рамка не важнее ответа: сбой записи ход не срывает
     $.ui.log('answer not marked: ' + err, { to: 'debug' })

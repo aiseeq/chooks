@@ -647,3 +647,49 @@ test('рамка — одна строка под текстом при любо
     assert.deepEqual([...new Set(s.wraps())], ['truncate-end'], kind)
   }
 })
+
+test('возвращённый «текст проверен» зеленеет на месте по итогу своему адресату', async () => {
+  const text = READY + '<Егор> текст' + CHECKED
+  const returned = async () => {
+    const s = session({ verdict: { kind: 'returned', note: 'факт' } })
+    await s.step(text, { turnId: 't' })
+    await s.draw('a', text)
+    return s
+  }
+  // Ответ на возврат в том же ходе и в следующем
+  for (const turnId of ['t', 'u']) {
+    const s = await returned()
+    if (turnId === 'u') await s.complete()
+    await s.step('Сверил с записью. ' + CLEAN + '<Егор>' + CHECKED, { turnId })
+    assert.match(await s.draw('a', text), GREEN)
+    assert.equal(s.color(), 'green')
+    assert.equal(s.state.get('waiting').length, 0)
+  }
+  for (const other of [CLEAN + '<Егор>', CLEAN + '<Роберт>' + CHECKED, 'Подтверждено.' + CHECKED]) {
+    const s = await returned()
+    await s.step(other, { turnId: 't' })
+    assert.match(await s.draw('a', text), /НЕ ОТПРАВЛЯЙ/, other)
+  }
+  // Факт не подтвердился и во втором ответе: агент о нём не знает
+  const s = session({ verdict: { kind: 'unchecked', note: 'факт' } })
+  await s.step(text, { turnId: 't' })
+  await s.draw('a', text)
+  await s.complete()
+  await s.step(CLEAN + '<Егор>' + CHECKED, { turnId: 'u' })
+  assert.match(await s.draw('a', text), /НЕ ОТПРАВЛЯЙ/)
+})
+
+test('возвращённый «текст проверен» не теряет ждущий черновик', async () => {
+  const s = session()
+  const draft = DRAFT + '<Маша> текст'
+  const ready = READY + '<Егор> текст' + CHECKED
+  await s.step(draft)
+  await s.draw('a', draft)
+  await s.complete()
+  s.verdict({ kind: 'returned', note: 'факт' })
+  await s.step(ready, { turnId: 't' })
+  await s.draw('b', ready)
+  await s.step(CLEAN + '<Маша>' + CHECKED + ' ' + CLEAN + '<Егор>' + CHECKED, { turnId: 't' })
+  assert.match(await s.draw('a', draft), GREEN)
+  assert.match(await s.draw('b', ready), GREEN)
+})

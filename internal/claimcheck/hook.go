@@ -332,22 +332,21 @@ func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, sta
 		return "", nil
 	}
 	event.Draft = doc.open
-	input, err := h.stopInput(ctx, event, found.Reviews)
+	input, err := h.stopInput(ctx, event)
 	if err != nil {
 		entry.Outcome = h.fail(*entry, started, FailInput, err).Result
 		return "", err
 	}
 	input.Channel = draftChannel
+	if input.Reviews, err = reviewReports(ctx, event.TranscriptPath, found.Reviews, answerWords(event.Draft)); err != nil {
+		// Без отчётов судья строже, но проверка идёт
+		h.warn("claim check reviews not read", "error", err)
+	}
 	if input.Confirmed, err = h.confirmedReplies(event.SessionID); err != nil {
 		// Без прошлых ответов судья строже, но проверка идёт
 		h.warn("claim check replies not read", "error", err)
 	}
 	_, judgeErr := h.verdict(ctx, entry, input, started)
-	if entry.openFinal() && !unsourced(*entry, event.Draft) {
-		// Источник в самом тексте, которого судья не учёл: и рамка, и память — как у
-		// подтверждённого
-		*entry.Sourced = true
-	}
 	if err := h.settleDraft(doc, found, *entry); err != nil {
 		h.warn("claim check draft state not written", "error", err)
 	}
@@ -894,9 +893,9 @@ func failReason(ctx context.Context, err error) string {
 
 // stopInput — вход судьи на последнем ответе. Транскрипт может отставать от
 // входа Stop: ждём, пока последний ответ в нём совпадёт с last_assistant_message
-func (h Hook) stopInput(ctx context.Context, event StopEvent, reviews []string) (*Input, error) {
+func (h Hook) stopInput(ctx context.Context, event StopEvent) (*Input, error) {
 	want := normalizeSpace(event.LastMessage)
-	return h.waitLine(ctx, event.TranscriptPath, Options{Answer: event.Draft, Reviews: reviews}, nil, true, func(r *row) bool {
+	return h.waitLine(ctx, event.TranscriptPath, Options{Answer: event.Draft}, nil, true, func(r *row) bool {
 		got := normalizeSpace(messageText(r.Blocks))
 		return got != "" && (strings.Contains(want, got) || strings.Contains(got, want))
 	})

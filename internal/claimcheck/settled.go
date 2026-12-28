@@ -129,6 +129,13 @@ func (h Hook) openDraft(session, text string, found Draft) document {
 		return h.newDocument(text, "")
 	}
 	doc := h.newDocument(text, "stop\n"+session+"\n"+strings.ToLower(strings.Join(strings.Fields(mark.To), " ")))
+	// Фраза помнится вместе со всем текстом до неё: «она согласована» после
+	// правки начала — уже о другом
+	before := ""
+	for i := range doc.phrases {
+		before = textKey(before + doc.phrases[i].key)
+		doc.phrases[i].key = before
+	}
 	if mark.Kind == markKinds[verifiedMark] {
 		h.hideSettled(&doc)
 	}

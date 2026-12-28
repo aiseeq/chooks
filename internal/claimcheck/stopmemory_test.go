@@ -159,27 +159,10 @@ func TestStopJudgeSeesReviewerReports(t *testing.T) {
 		t.Fatalf("reviews %+v", got)
 	}
 	// Номера, которого в сессии не было, судья не получит
-	s.before = s.before[1:2]
+	s.before = []any{notice("a99999999999", "2026-01-01T00:00:20Z", "Чужой отчёт."), notice(reviewID+"0", "2026-01-01T00:00:21Z", "Номер длиннее.")}
 	s.stop(readyTo, "Иван", callClaim, false)
 	if got := reports(); len(got) != 0 {
 		t.Fatalf("foreign reviews %+v", got)
-	}
-}
-
-func TestReportsOf(t *testing.T) {
-	for _, tc := range []struct {
-		tool, input, output string
-		want                bool
-	}{
-		{"Agent", `{}`, "Верно.\nagentId: " + reviewID, true},
-		{"Agent", `{}`, "Async agent launched successfully.\nagentId: " + reviewID, false},
-		{"Bash", `{"command":"worker wait ` + reviewID + `"}`, "ответ бойца", true},
-		{"Bash", `{"command":"grep ` + reviewID + ` log"}`, reviewID + " всё верно", false},
-		{"Read", `{}`, "agentId: " + reviewID, false},
-	} {
-		if got := reportsOf(&block{Name: tc.tool, Input: json.RawMessage(tc.input)}, reviewID, tc.output); got != tc.want {
-			t.Errorf("%s %s: %v", tc.tool, tc.input, got)
-		}
 	}
 }
 
@@ -193,16 +176,6 @@ func TestStopReturnAsksForGreenMark(t *testing.T) {
 			t.Errorf("%s: %+v", mark, got)
 		}
 	}
-}
-
-// Источник стоит в самом предложении: ответ не возвращён, и рамка не красная,
-// даже когда судья источник не засчитал
-func TestStopSourceBesideFrame(t *testing.T) {
-	s := newTalk(t, firstOf(callClaim))
-	if got := s.stop(readyTo, "Маша", callClaim+": https://example.com/calls/7#t12", false); got.Block {
-		t.Fatalf("%+v", got)
-	}
-	s.frame(MarkPassed)
 }
 
 // Время встречи в проверенном тексте верно: возврат просит ту же пометку, и
@@ -223,5 +196,57 @@ func TestStopLateInReadyTextAsksForGreenMark(t *testing.T) {
 				t.Errorf("%q: %+v", answer, got)
 			}
 		}
+	}
+}
+
+// Факт, который опирается на изменённое начало текста, судится снова
+func TestStopMemoryKeepsContext(t *testing.T) {
+	judge := firstOf()
+	s := newTalk(t, judge)
+	s.stop(pendingTo, "Маша", "Речь о форме А. Срок — среда. Она согласована.", false)
+	judge.reply = firstOf("Она согласована").reply
+	if got := s.stop(readyTo, "Маша", "Речь о форме Б. Срок — среда. Она согласована.", false); !got.Block {
+		t.Fatalf("claim about another form hidden: %+v", got)
+	}
+}
+
+// Источник рядом с первым утверждением не делает пропущенным второе: до него
+// судья не дошёл
+func TestStopSourcedClaimDoesNotSettleRest(t *testing.T) {
+	const text = "Олег подтвердил встречу: https://example.com/meeting/7. Пётр уже уволился."
+	s := newTalk(t, firstOf("Олег подтвердил встречу", "Пётр уже уволился"))
+	if got := s.stop(pendingTo, "Маша", text, false); got.Block {
+		t.Fatalf("%+v", got)
+	}
+	s.hook.Judge = firstOf("Пётр уже уволился")
+	if got := s.stop(readyTo, "Маша", text, false); !got.Block {
+		t.Fatalf("unjudged claim settled: %+v", got)
+	}
+}
+
+// Первый отчёт бывает за тысячи записей до ответа и до сжатия беседы, а после
+// него — много отчётов о правках: судья получает все
+func TestReviewReportsWholeSession(t *testing.T) {
+	notice := func(report string) any {
+		return map[string]any{"type": "attachment", "timestamp": "2026-01-01T00:00:10Z", "attachment": map[string]any{"type": "queued_command", "commandMode": "task-notification",
+			"prompt": "<task-notification>\n<task-id>" + reviewID + "</task-id>\n<result>" + report + "</result>\n</task-notification>"}}
+	}
+	events := []any{notice("Просьба верна, реплика 10:39:23."), map[string]any{"type": "system", "subtype": "compact_boundary"}}
+	for range 5000 {
+		events = append(events, ev("assistant", "2026-01-01T00:00:20Z", []any{map[string]any{"type": "text", "text": "работаю, " + reviewID}}))
+	}
+	for range 11 {
+		events = append(events, notice(strings.Repeat("Правка верна. ", 400)))
+	}
+	got, err := reviewReports(context.Background(), fixture(t, events...), []string{reviewID}, answerWords(callClaim))
+	if err != nil || len(got) != 12 || !strings.Contains(got[0].Report, "10:39:23") {
+		t.Fatalf("%d reports, err %v", len(got), err)
+	}
+	size := 0
+	for _, r := range got {
+		size += len([]rune(r.Report))
+	}
+	if size > reviewsLimit {
+		t.Fatalf("%d runes of reports, limit %d", size, reviewsLimit)
 	}
 }

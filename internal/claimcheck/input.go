@@ -185,8 +185,6 @@ type Options struct {
 	// Pending — вызов, записи о котором в транскрипте ещё нет: смещение
 	// указывает на конец беседы, известной хуку; только вместе с Answer
 	Pending *PendingCall
-	// Reviews — номера агентов, чьи отчёты нужны судье (Input.Reviews)
-	Reviews []string
 }
 
 // PendingCall — вызов из входа хука вместо записи транскрипта
@@ -673,9 +671,6 @@ func buildInputFromRows(ctx context.Context, rows []row, line int, options Optio
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if input.Reviews, err = reviewReports(ctx, rows[:min(line, len(rows))], options.Reviews, words); err != nil {
 		return nil, err
 	}
 	if options.CallsOnly {

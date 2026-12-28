@@ -73,7 +73,7 @@ var labelRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`
 
 // zoneOffsets — пояса, которые пишут в метках и выводит date
 var zoneOffsets = sync.OnceValue(func() map[string]int {
-	return map[string]int{"CET": 1, "CEST": 2, "UTC": 0, "GMT": 0, "Z": 0, "MSK": 3, "МСК": 3, "EET": 2, "EEST": 3, "КИПРУ": 2}
+	return map[string]int{"CET": 1, "CEST": 2, "UTC": 0, "GMT": 0, "Z": 0, "MSK": 3, "МСК": 3, "EET": 2, "EEST": 3}
 })
 
 // Marks — метки итогового сообщения, записанного в written; loc — местный
@@ -146,15 +146,14 @@ func lineMark(line string, m []int, written time.Time, loc *time.Location) (Mark
 	if hour > 23 || minute > 59 || second > 59 {
 		return Mark{}, false, nil
 	}
-	zoneName := strings.ToUpper(strings.TrimSpace(group(7)))
-	if strings.EqualFold(zoneName, "по Кипру") {
-		zoneName = "КИПРУ"
-	}
+	zoneName := strings.ToUpper(group(7))
 	zone := zoneLocation(zoneName, loc)
-	if zoneName == "КИПРУ" {
-		if nicosia, err := time.LoadLocation("Asia/Nicosia"); err == nil {
-			zone = nicosia
+	if strings.HasSuffix(zoneName, "КИПРУ") {
+		nicosia, err := time.LoadLocation("Asia/Nicosia")
+		if err != nil {
+			return Mark{}, false, err
 		}
+		zone = nicosia
 	}
 	var at time.Time
 	if group(2) != "" {

@@ -152,7 +152,9 @@ type Entry struct {
 	Usage   *questioncheck.Usage `json:"usage,omitempty"`
 	// Answer — начало второго ответа после блока (second_answer): его
 	// ошибки меряют отдельно, судья его судит, но не возвращает
-	Answer        string `json:"answer,omitempty"`
+	Answer string `json:"answer,omitempty"`
+	// Second — это второй ответ: факт, найденный в нём, агенту не назван
+	Second        bool   `json:"second,omitempty"`
 	Note          string `json:"note,omitempty"`
 	AfterFailures int    `json:"after_failures,omitempty"`
 	FailingSince  string `json:"failing_since,omitempty"`
@@ -249,7 +251,7 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	}
 	entry.Channel = draftChannel
 	if event.StopHookActive {
-		entry.Answer = questioncheck.Excerpt(event.Draft, answerExcerpt)
+		entry.Answer, entry.Second = questioncheck.Excerpt(event.Draft, answerExcerpt), true
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.Budget)
 	defer cancel()
@@ -385,7 +387,7 @@ func lateBesideReason(late []TimeMark, sent time.Time) string {
 
 // lateClock — время отправки в поясе первой метки и команда, которая его даёт
 func lateClock(late []TimeMark, sent time.Time) (clock, command string) {
-	text := strings.ToLower(late[0].Text)
+	text := strings.ToLower(strings.Join(strings.Fields(late[0].Text), " "))
 	switch {
 	case strings.Contains(text, "по кипру"):
 		if loc, err := time.LoadLocation("Asia/Nicosia"); err == nil {

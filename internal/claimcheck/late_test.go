@@ -198,3 +198,20 @@ func TestStopMarkOfLateAnswer(t *testing.T) {
 		}
 	}
 }
+
+// Второй ответ вернули из-за времени, а о непроверенном факте агенту не
+// сказано: рамка остаётся красной, итог агента её не зеленит
+func TestStopMarkOfLateSecondAnswer(t *testing.T) {
+	h := stopHook(t, firstOf("тест прошёл"))
+	h.LateMarks = lateAt("на 11:12")
+	event := stopEvent(t)
+	event.StopHookActive = true
+	event.LastMessage += "\n\n⏳ Прогон идёт, на 11:12"
+	if got := h.Stop(context.Background(), event); !got.Block || strings.Contains(got.Reason, "тест прошёл") {
+		t.Fatalf("%+v", got)
+	}
+	want := StopMark{Kind: MarkUnchecked, Note: "тест прошёл", Late: true}
+	if got, err := ReadStopMark(h.StateDir, "s1", time.Unix(0, 0)); err != nil || got != want {
+		t.Fatalf("frame %+v %v, want %+v", got, err, want)
+	}
+}

@@ -63,12 +63,12 @@ func ReadStopMark(stateDir, session string, since time.Time) (StopMark, error) {
 }
 
 func (e Entry) stopMark() StopMark {
-	if e.Outcome != OutcomeBlock || e.openFinal() {
+	if e.Outcome != OutcomeBlock || e.openFinal() && !e.Second {
 		return e.judgedMark()
 	}
-	// Вернули только из-за времени
+	// Вернули только из-за времени. Факт второго ответа в причину не входит
 	for _, m := range e.TimeMarks {
-		if m.InDraft {
+		if m.InDraft && !e.openFinal() {
 			return StopMark{Kind: MarkReturned, Note: "время «" + m.Text + "» позже отправки"}
 		}
 	}

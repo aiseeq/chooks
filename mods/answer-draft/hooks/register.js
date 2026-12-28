@@ -101,7 +101,9 @@ function isSame(a, b) {
 export function resolve(waiting, results) {
   const pending = () => waiting.flatMap((w) => w.drafts).filter((d) => d.result === undefined)
   const rest = results.filter((r) => {
-    const own = pending().findLast((d) => nameOf(r.to) && nameOf(d.to) === nameOf(r.to)) ?? pending().findLast((d) => isSame(d.to, r.to))
+    // Подошёл нескольким по имени без уточнения — чей он, не узнать
+    const alike = pending().filter((d) => isSame(d.to, r.to))
+    const own = alike.findLast((d) => nameOf(d.to) === nameOf(r.to)) ?? (alike.length === 1 ? alike[0] : undefined)
     if (own) own.result = r.kind
     return !own
   })
@@ -283,6 +285,7 @@ export function register(on) {
     const line = '=== ' + look.label + ' === ' + mark.at + ' ===' + (mark.note ? ' «' + mark.note + '»' : '')
     // Только под текстом: он уже нарисован, и строка над ним сдвинула бы его. Верх
     // длинного текста за экраном не перерисовывается, строка на границе вышла бы дважды
-    return Box({ flexDirection: 'column', children: [drawn, Text({ color: look.color, bold: checking, children: [line] })] })
+    // или пропала. По той же причине высота рамки постоянна: одна строка
+    return Box({ flexDirection: 'column', children: [drawn, Text({ color: look.color, bold: checking, wrap: 'truncate-end', children: [line] })] })
   })
 }

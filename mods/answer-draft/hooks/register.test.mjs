@@ -36,6 +36,7 @@ function session({ verdict = { kind: 'passed' }, marksFail = false, isOldChooks 
   let now = 1766587200000
   const failSet = { left: 0 }
   const colors = []
+  const wraps = []
   let turn
   const $ = {
     state: {
@@ -64,13 +65,14 @@ function session({ verdict = { kind: 'passed' }, marksFail = false, isOldChooks 
       if (verdict.exitCode) return { stderr: 'нет', stdout: '{"kind":"passed"}', ...verdict }
       return { exitCode: 0, stdout: JSON.stringify(verdict) }
     } },
-    ui: { log() {}, resolve: () => ({ Box: (p) => p.children.join('\n'), Text: (p) => { colors.push(p.color); return p.children[0] } }) },
+    ui: { log() {}, resolve: () => ({ Box: (p) => p.children.join('\n'), Text: (p) => { colors.push(p.color); wraps.push(p.wrap); return p.children[0] } }) },
   }
   const draw = (requestId, text) => { colors.length = 0; return drawing(requestId, text) }
   const drawing = (requestId, text) => hooks['ui.render']($, { requestId, props: { text } }, async () => text)
   return {
     draw,
     color: () => [...new Set(colors)].join(),
+    wraps: () => wraps,
     async step(answer, { toolUses = [], agentId, during, turnId = answer } = {}) {
       if (agentId === undefined) turn = turnId
       const next = async function* () { await during?.(); yield { kind: 'text' }; return { answer, toolUses } }
@@ -623,15 +625,25 @@ test('уточнение после имени адресата итогу не 
   const other = waiting()
   resolve(other, [{ kind: 'clean', to: 'Маша (почта)' }])
   assert.deepEqual(other[0].drafts.map((d) => d.result), [undefined, undefined])
+  // Итог без уточнения подходит обоим: чей он, не узнать
+  const vague = waiting()
+  resolve(vague, [{ kind: 'clean', to: 'Маша' }])
+  assert.deepEqual(vague[0].drafts.map((d) => d.result), [undefined, undefined])
 })
 
-test('рамка не добавляет строк над текстом', async () => {
+test('рамка — одна строка под текстом при любой пометке', async () => {
   // Верх длинного текста уже за экраном: сдвиг печатает строку на границе дважды
-  for (const text of [DRAFT + 'текст', FULL]) {
+  const kinds = ['checking', 'comparing', 'passed', 'unnumbered', 'resumed', 'unread', 'replaced', 'stale', 'returned', 'unchecked', 'aborted']
+  for (const kind of kinds) {
     const s = session()
-    await s.step(text)
-    assert.ok((await s.draw('a', text)).startsWith(text + '\n==='))
-    await s.complete()
-    assert.ok((await s.draw('a', text)).startsWith(text + '\n==='))
+    await s.step(DRAFT + 'текст')
+    await s.draw('a', DRAFT + 'текст')
+    const [own] = s.state.get(keyOf(DRAFT + 'текст'))
+    s.state.set(keyOf(DRAFT + 'текст'), [{ ...own, kind, note: 'длинное примечание '.repeat(9) }])
+    const [text, ...frame] = (await s.draw('a', DRAFT + 'текст')).split('\n')
+    assert.equal(text, DRAFT + 'текст', kind)
+    assert.equal(frame.length, 1, kind)
+    // Длинное примечание режется по ширине, а не переносится
+    assert.deepEqual([...new Set(s.wraps())], ['truncate-end'], kind)
   }
 })

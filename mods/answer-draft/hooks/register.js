@@ -1,4 +1,4 @@
-// Ответ с текстом, который пользователь отправит людям сам: вокруг него стоит
+// Ответ с текстом, который пользователь отправит людям сам: под ним стоит
 // рамка «черновик, на проверке», после проверки она меняется. На остальных
 // ответах рамки нет. Черновик узнаёт chooks answer-marks, тот же признак, что у
 // Stop-хука claim-stop.
@@ -86,13 +86,22 @@ export function redOf(verdict) {
 
 const nameOf = (to) => norm((to ?? '').toLowerCase().replaceAll('ё', 'е').replace(/[^\p{L}\p{N}]+/gu, ' '))
 
+// Адресат без уточнения: «Маша** (версия 2)» — «Маша»
+const baseOf = (to) => nameOf((to ?? '').split(/\*\*|\(/)[0])
+
+// Уточнение бывает только у одной из пометок; два разных — разные тексты
+function isSame(a, b) {
+  if (nameOf(a) === nameOf(b)) return nameOf(a) !== ''
+  return baseOf(a) !== '' && baseOf(a) === baseOf(b) && [a, b].some((to) => nameOf(to) === baseOf(to))
+}
+
 // Раздаёт итоги агента черновикам: result у черновика — вид пометки. Итог
 // относится к своему адресату; адресата нет у итога или у черновика — только
 // когда ждёт один черновик и пришёл один такой итог. waiting меняется на месте
 export function resolve(waiting, results) {
   const pending = () => waiting.flatMap((w) => w.drafts).filter((d) => d.result === undefined)
   const rest = results.filter((r) => {
-    const own = nameOf(r.to) && pending().findLast((d) => nameOf(d.to) === nameOf(r.to))
+    const own = pending().findLast((d) => nameOf(r.to) && nameOf(d.to) === nameOf(r.to)) ?? pending().findLast((d) => isSame(d.to, r.to))
     if (own) own.result = r.kind
     return !own
   })
@@ -101,9 +110,12 @@ export function resolve(waiting, results) {
 }
 
 // Рамка ответа по итогам его черновиков; undefined — прежняя. Рамка у ответа одна:
-// зелёная — когда без правок прошли все. Красная от claim-stop точнее любого итога
+// зелёная — когда без правок прошли все. Возврат claim-stop агент видел, и итог
+// после него — ответ на возврат. О факте, который остался непроверенным и после
+// возврата (unchecked), агенту не сообщают: такую красную итог не меняет
 export function frameOf(drafts, { kind, facts }) {
   const has = (...results) => drafts.some((d) => results.includes(d.result))
+  if (kind === 'returned') return drafts.length > 0 && drafts.every((d) => d.result === 'clean') ? 'passed' : undefined
   if (LOOK[kind]?.color === 'red') return undefined
   if (has('fixed', 'dropped')) return 'replaced'
   if (has('stale')) return 'stale'
@@ -199,8 +211,7 @@ async function mark($, answer, step, fresh) {
     resolve(prior, results)
     const drafts = marks.filter((m) => m.kind === 'draft').map(({ to }) => ({ to }))
     // Новый текст тому же адресату: прежнему итога уже не будет
-    const names = new Set(drafts.map((d) => nameOf(d.to)).filter(Boolean))
-    for (const d of prior.flatMap((w) => w.drafts)) if (d.result === undefined && names.has(nameOf(d.to))) d.result = 'stale'
+    for (const d of prior.flatMap((w) => w.drafts)) if (d.result === undefined && drafts.some((n) => isSame(n.to, d.to))) d.result = 'stale'
     let waiting = []
     for (const w of prior) {
       let isWritten = true
@@ -270,7 +281,8 @@ export function register(on) {
     const { Box, Text } = $.ui.resolve(e)
     const checking = mark.kind === 'checking' || mark.kind === 'comparing'
     const line = '=== ' + look.label + ' === ' + mark.at + ' ===' + (mark.note ? ' «' + mark.note + '»' : '')
-    const rule = () => Text({ color: look.color, bold: checking, children: [line] })
-    return Box({ flexDirection: 'column', children: checking ? [rule(), drawn, rule()] : [drawn, rule()] })
+    // Только под текстом: он уже нарисован, и строка над ним сдвинула бы его. Верх
+    // длинного текста за экраном не перерисовывается, строка на границе вышла бы дважды
+    return Box({ flexDirection: 'column', children: [drawn, Text({ color: look.color, bold: checking, children: [line] })] })
   })
 }

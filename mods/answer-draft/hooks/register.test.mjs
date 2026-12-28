@@ -209,7 +209,7 @@ test('девятый черновик не вытесняет первый, по
   assert.equal(await s.draw('m0', text(0)), text(0))
 })
 
-const FRAME = /^=== ЧЕРНОВИК === НА ПРОВЕРКЕ .*\n[^]*\n=== ЧЕРНОВИК/
+const FRAME = /\n=== ЧЕРНОВИК === НА ПРОВЕРКЕ/
 
 test('обычный ответ, фраза перед инструментом и суб-агент: рамки нет, процесс не запускается', async () => {
   const s = session()
@@ -247,15 +247,21 @@ test('непроверенный факт: рамка красная и назы
     await s.draw('a', DRAFT + 'текст')
     await s.step('Смотрю.', { turnId: 't', toolUses: [{}] })
     assert.match(await s.draw('a', DRAFT + 'текст'), /\n=== НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН.*«Пётр согласовал»/)
-    // Итог агента красную пометку не стирает, в том числе в том же событии
+    // Возврат агент видел и ответил на него итогом. О факте, который остался
+    // непроверенным после возврата, ему не сообщали: красная остаётся
     await s.step(CLEAN + CHECKED, { turnId: 't' })
-    assert.match(await s.draw('a', DRAFT + 'текст'), /НЕ ОТПРАВЛЯЙ/)
+    const after = await s.draw('a', DRAFT + 'текст')
+    assert.match(after, kind === 'returned' ? GREEN : /НЕ ОТПРАВЛЯЙ/)
+    assert.equal(after.includes('Пётр'), kind === 'unchecked')
   }
   const s = session({ verdict: { kind: 'returned', note: 'факт' } })
   await s.step(DRAFT + 'текст', { turnId: 't' })
   await s.draw('a', DRAFT + 'текст')
-  await s.step(CLEAN + CHECKED, { turnId: 't' })
+  // Без номера проверки ответ на возврат рамку не меняет
+  await s.step(CLEAN + '<Маша>', { turnId: 't' })
   assert.match(await s.draw('a', DRAFT + 'текст'), /НЕ ОТПРАВЛЯЙ/)
+  await s.step(CLEAN + '<Маша>' + CHECKED, { turnId: 't' })
+  assert.match(await s.draw('a', DRAFT + 'текст'), GREEN)
 })
 
 test('исправлен: прежняя рамка красная, у нового текста зелёная после claim-stop', async () => {
@@ -268,7 +274,7 @@ test('исправлен: прежняя рамка красная, у ново�
     await s.complete()
   }
   await s.step(ready)
-  assert.match(await s.draw('c', ready), /^=== ТЕКСТ ПРОВЕРЕН === СВЕРЯЮ ФАКТЫ/)
+  assert.match(await s.draw('c', ready), /\n=== ТЕКСТ ПРОВЕРЕН === СВЕРЯЮ ФАКТЫ/)
   assert.match(await s.draw(masha, masha), REPLACED)
   assert.equal(s.color(), 'red')
   // Чужой итог второго адресата не трогает
@@ -599,4 +605,33 @@ test('мод перезагружен, пока черновик ждал: пр�
   // Такой же новый текст берёт свою рамку, как только она есть
   await s.step(text)
   assert.match(await s.draw('b', text), FRAME)
+})
+
+test('уточнение после имени адресата итогу не мешает, а разные уточнения различает', async () => {
+  const s = session()
+  const text = DRAFT + '<Маша> текст'
+  await s.step(text)
+  await s.draw('a', text)
+  await s.complete()
+  await s.step(CLEAN + '<Маша** (версия с итогом 35 ч)>' + CHECKED)
+  assert.match(await s.draw('a', text), GREEN)
+
+  const waiting = () => [{ drafts: [{ to: 'Маша (письмо)' }, { to: 'Маша (чат)' }] }]
+  const two = waiting()
+  resolve(two, [{ kind: 'clean', to: 'Маша (письмо)' }])
+  assert.deepEqual(two[0].drafts.map((d) => d.result), ['clean', undefined])
+  const other = waiting()
+  resolve(other, [{ kind: 'clean', to: 'Маша (почта)' }])
+  assert.deepEqual(other[0].drafts.map((d) => d.result), [undefined, undefined])
+})
+
+test('рамка не добавляет строк над текстом', async () => {
+  // Верх длинного текста уже за экраном: сдвиг печатает строку на границе дважды
+  for (const text of [DRAFT + 'текст', FULL]) {
+    const s = session()
+    await s.step(text)
+    assert.ok((await s.draw('a', text)).startsWith(text + '\n==='))
+    await s.complete()
+    assert.ok((await s.draw('a', text)).startsWith(text + '\n==='))
+  }
 })

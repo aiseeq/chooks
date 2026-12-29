@@ -135,7 +135,7 @@ func StateDir(request hookctx.Context) (string, error) {
 func stateFileName(sessionID, agentID string) (string, error) {
 	session, err := hookstate.StatePath("", sessionID)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("skill-reload record: %w", err)
 	}
 	if agentID == "" {
 		return session + ".json", nil

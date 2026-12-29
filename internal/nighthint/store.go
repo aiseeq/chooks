@@ -237,7 +237,7 @@ func (s Store) Sweep(now time.Time) error {
 func (s Store) path(sessionID string) (string, error) {
 	path, err := hookstate.StatePath(s.Dir, sessionID)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("night-hint record: %w", err)
 	}
 	return path + ".json", nil
 }

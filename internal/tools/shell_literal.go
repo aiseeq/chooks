@@ -100,6 +100,20 @@ func literalValue(w *syntax.Word) (string, bool) {
 	return shellcmd.WordValue(w)
 }
 
+// redirectWrites — перенаправление пишет в файл, который называет его слово
+// (shellcmd.RedirWrites): `<>` и дескриптор у `>&` — нет
+func redirectWrites(redirect *syntax.Redirect) bool {
+	if redirect.Word == nil {
+		return false
+	}
+	descriptor := ""
+	if redirect.N != nil {
+		descriptor = redirect.N.Value
+	}
+	target, literal := literalValue(redirect.Word)
+	return shellcmd.RedirWrites(redirect.Op.String(), descriptor, target, literal)
+}
+
 // parseWords — слова оболочки в src по порядку; ошибка разбора — ошибка
 func parseWords(src string) ([]*syntax.Word, error) {
 	var words []*syntax.Word

@@ -14,6 +14,7 @@ import (
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/akit/v2/transcript"
 	"github.com/aiseeq/chooks/internal/core"
+	"github.com/aiseeq/chooks/internal/gitargs"
 )
 
 // Kind — какое действие уносит слово пользователя дальше
@@ -421,16 +422,15 @@ var scriptVariableWrite = sync.OnceValue(func() *regexp.Regexp {
 })
 
 func gitRuleWrite(c shellcmd.Call, cwd, home string) string {
-	index := shellcmd.GitSubcommand(c.Args)
+	options, index := gitargs.Globals(c.Args)
 	if index >= len(c.Args) {
 		return ""
 	}
 	args := c.Args[index:]
 	gitDir := cwd
-	for i := 0; i+1 < index; i++ {
-		if c.Args[i] == "-C" {
-			gitDir = shellAbs(c.Args[i+1], cwd, home)
-			i++
+	for _, option := range options {
+		if option.Name == "-C" && option.ValueIndex >= 0 {
+			gitDir = shellAbs(option.Value, gitDir, home)
 		}
 	}
 	sep := -1

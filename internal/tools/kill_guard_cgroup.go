@@ -27,9 +27,6 @@ var cgroupControls = sync.OnceValue(func() map[string]string {
 	}
 })
 
-// cgroupWriteOps операторы перенаправления, пишущие в файл
-var cgroupWriteOps = sync.OnceValue(func() []string { return []string{">", ">>", ">|", "&>", "&>>"} })
-
 // cgroupHint подсказка к отказу на запись в cgroup сессии
 const cgroupHint = "Cgroup и срезы сессии и рабочего стола не трогай. Свой PID: pstop PID; осиротевший свой из прошлого вызова — попробуй pstop --own-unit PID. Отказал — сигнал не шли. Лимит юниту без процессов сессии: systemctl --user set-property юнит MemoryMax=…"
 
@@ -46,7 +43,7 @@ type cgroupWriteTarget struct {
 func cgroupWrites(c shellcmd.Call) []cgroupWriteTarget {
 	var out []cgroupWriteTarget
 	for _, r := range c.Redirs {
-		if !slices.Contains(cgroupWriteOps(), r.Op) {
+		if !shellcmd.RedirWrites(r.Op, r.N, r.Target, true) {
 			continue
 		}
 		w := cgroupWriteTarget{file: r.Target}

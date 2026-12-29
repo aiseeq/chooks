@@ -102,10 +102,13 @@ func (p *commandPlan) scriptPath(i int) string {
 }
 
 // shellScriptIndex — место файла скрипта в словах вызова; -1 — файла нет, или
-// он не исполнится: -c, -n. У source и . опций оболочки нет
+// он не исполнится: -c, -n
 func shellScriptIndex(shell string, args []string) int {
-	if (shell == "source" || shell == ".") && len(args) > 0 {
-		return 0
+	if shell == "source" || shell == "." {
+		if index, ok := shellcmd.SourceFile(args); ok {
+			return index
+		}
+		return -1
 	}
 	source, index, _ := shellcmd.ShellScript(shell, args)
 	if source != shellcmd.ScriptFile {

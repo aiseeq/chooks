@@ -203,7 +203,7 @@ func TestBuildInputFixtures(t *testing.T) {
 		p := fixture(t,
 			ev("system", "t0", ""),
 			map[string]any{"type": "system", "subtype": "turn_duration", "timestamp": "t1"},
-			map[string]any{"type": "user", "isMeta": true, "origin": map[string]any{"kind": "peer"}, "timestamp": "t2", "message": map[string]any{"content": "<cross-session-message from-name=\"peer-name\">peer-name: письмо</cross-session-message>"}},
+			map[string]any{"type": "user", "isMeta": true, "origin": map[string]any{"kind": "peer"}, "timestamp": "t2", "message": map[string]any{"content": "<cross-session-message from-name=\"peer-name\">\npeer-name: письмо\n</cross-session-message>\n"}},
 			ev("assistant", "t3", []any{map[string]any{"type": "tool_use", "id": "s", "name": "SendToProject", "input": map[string]any{"message": "ответ"}}}),
 		)
 		got, err := BuildInput(context.Background(), p, 4, Options{})

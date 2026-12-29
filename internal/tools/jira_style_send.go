@@ -704,7 +704,7 @@ func (p *commandPlan) argFiles(index int) []payloadSource {
 			}
 		}
 	case name == "jq":
-		for _, ai := range jqFileArgs(c.Args) {
+		for _, ai := range parseJq(c.Args).files {
 			add(ai, true, true)
 		}
 	case strings.HasPrefix(name, "python"):
@@ -727,42 +727,53 @@ func (p *commandPlan) argFiles(index int) []payloadSource {
 	return files
 }
 
-// jqFileArgs индексы слов-файлов вызова jq: файлы после фильтра, файлы
-// --rawfile/--slurpfile и фильтр из -f. Значения --arg/--argjson и всё после
-// --args/--jsonargs - не файлы
-func jqFileArgs(args []string) []int {
-	var files []int
-	filter := false
+// jqCall — слова вызова jq. Свой разбор: shellcmd.ParseJq отдаёт файлы без
+// места в словах (по нему видна тильда) и не отдаёт значений --argjson
+type jqCall struct {
+	filter  string            // программа; "" — её нет или она в файле (-f)
+	files   []int             // места файлов: после программы, у --rawfile, --slurpfile и -f
+	argJSON map[string]string // переменные --argjson
+}
+
+// parseJq: значения --arg и --argjson и слова после --args и --jsonargs — не
+// файлы; программа бывает и после --args
+func parseJq(args []string) jqCall {
+	call := jqCall{argJSON: map[string]string{}}
+	filter, positional := false, false
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; a {
 		case "--arg", "--argjson":
+			if a == "--argjson" && i+2 < len(args) {
+				call.argJSON[args[i+1]] = args[i+2]
+			}
 			i += 2
 		case "--rawfile", "--slurpfile":
 			if i+2 < len(args) {
-				files = append(files, i+2)
+				call.files = append(call.files, i+2)
 			}
 			i += 2
 		case "-f", "--from-file":
 			if i+1 < len(args) {
-				files = append(files, i+1)
+				call.files = append(call.files, i+1)
 			}
 			filter = true
 			i++
 		case "--indent", "-L":
 			i++
 		case "--args", "--jsonargs":
-			return files
+			positional = true
 		default:
 			switch {
 			case strings.HasPrefix(a, "-"):
 			case !filter:
 				filter = true
-			default:
-				files = append(files, i)
+				call.filter = a
+			case !positional:
+				call.files = append(call.files, i)
 			}
 		}
 	}
-	return files
+	return call
 }
 
 // pythonArgs индекс скрипта (-1 - код из -c или модуль -m) и индексы

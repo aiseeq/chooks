@@ -184,8 +184,18 @@ func TestShellcmdReadsOnlyGitUnknownOptions(t *testing.T) {
 
 func TestShellcmdSourcedFile(t *testing.T) {
 	for _, shell := range []string{"source", "."} {
-		if got := shellScriptIndex(shell, []string{"-c", "x"}); got != 0 {
-			t.Errorf("shellScriptIndex(%s) = %d, want 0", shell, got)
+		for _, tt := range []struct {
+			args []string
+			want int
+		}{
+			{[]string{"x.sh", "-c"}, 0},
+			{[]string{"--", "x.sh"}, 1},
+			{[]string{"-p", "/opt", "x.sh"}, 2},
+			{[]string{"-c", "x"}, -1}, // неверный ключ: ничего не исполнится
+		} {
+			if got := shellScriptIndex(shell, tt.args); got != tt.want {
+				t.Errorf("shellScriptIndex(%s, %q) = %d, want %d", shell, tt.args, got, tt.want)
+			}
 		}
 		if got := shellScriptIndex(shell, nil); got != -1 {
 			t.Errorf("shellScriptIndex(%s) without words = %d, want -1", shell, got)

@@ -77,35 +77,8 @@ func pgrepWordEnd(command string, start int) (int, bool) {
 	return end, end > start && strings.HasSuffix(command[start:end], "pgrep")
 }
 
-// pgrepValueFlags — короткие ключи pgrep со значением следующим словом
-const pgrepValueFlags = "dFgGPrstUu"
-
-// needsAncestors разбирает ключи после pgrep: есть -f или --full и нет -A
+// needsAncestors — среди ключей pgrep есть -f и нет -A
 func needsAncestors(args []string) bool {
-	full := false
-	for i := 0; i < len(args); i++ {
-		field := args[i]
-		if field == "--" || field == "-" || !strings.HasPrefix(field, "-") {
-			break
-		}
-		switch {
-		case field == "--full":
-			full = true
-		case field == "--ignore-ancestors":
-			return false
-		case strings.HasPrefix(field, "--"):
-		default:
-			letters := strings.TrimLeft(field, "-")
-			if strings.ContainsRune(letters, 'A') {
-				return false
-			}
-			if strings.ContainsRune(letters, 'f') {
-				full = true
-			}
-			if strings.ContainsRune(pgrepValueFlags, rune(letters[len(letters)-1])) {
-				i++
-			}
-		}
-	}
-	return full
+	_, full, ignoreAncestors := shellcmd.PgrepPattern("pgrep", args)
+	return full && !ignoreAncestors
 }

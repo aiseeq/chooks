@@ -657,51 +657,37 @@ func assignedValues(name, command string) []string {
 	return out
 }
 
-// killOptions отделяет опции kill от целей так же, как встроенный kill
-// bash: -s и -n со значением повторяются, и сигнал задаёт последний
-// (kill -0 -s 9 -- -1 шлёт 9, не 0); -SIG (-9, -KILL) — сигнал только
-// первым таким словом, дальше -N — цель (группа процессов); -- кончает
-// опции. zero — сигнал задан и равен 0. -l, -L, --list и --table печатают
-// список сигналов: целей нет. computed — значение -s, -n или --signal,
-// вычисляемое при запуске (kill -s $S): без кавычек оно несёт и цели
-// (S='9 -1'), как kill -$S. Значение в двойных кавычках ("$SIG") — одно
-// слово: только сигнал, не 0 заранее
+// killOptions отделяет опции kill от целей (shellcmd.ParseKill). zero — kill
+// шлёт только сигнал 0. computed — значение -s, -n или --signal, вычисляемое
+// при запуске (kill -s $S): без кавычек оно несёт и цели (S='9 -1'). Значение
+// в двойных кавычках ("$SIG") — одно слово: только сигнал, не 0 заранее.
+// Прочее вычисляемое слово среди опций (kill -$S) отдаётся с целями: проверить
+// его нельзя
 func killOptions(args []word) (targets []word, zero bool, computed string) {
-	targets = args
-	sawSignal := false
-	record := func(isZero bool) {
-		sawSignal = true
-		zero = isZero
+	texts := make([]string, len(args))
+	for i, w := range args {
+		texts[i] = w.text
 	}
-options:
-	for len(targets) > 0 && targets[0].literal && strings.HasPrefix(targets[0].text, "-") {
-		opt := targets[0].text
-		switch {
-		case opt == "-l" || opt == "-L" || opt == "--list" || opt == "--table":
-			return nil, false, ""
-		case opt == "--":
-			targets = targets[1:]
-			break options
-		case opt == "-s" || opt == "-n" || opt == "--signal":
-			if len(targets) < 2 {
-				return nil, false, ""
-			}
-			if !targets[1].literal && !oneWord(targets[1].text) {
-				return targets[2:], false, opt + " " + targets[1].text
-			}
-			record(targets[1].text == "0")
-			targets = targets[2:]
-		case strings.HasPrefix(opt, "--signal="):
-			record(opt == "--signal=0")
-			targets = targets[1:]
-		case !sawSignal:
-			record(opt == "-0")
-			targets = targets[1:]
-		default:
-			break options
+	kill := shellcmd.ParseKill(texts)
+	for i, w := range args[:kill.Targets] {
+		if w.literal {
+			continue
+		}
+		if shellcmd.ParseKill(texts[:i]).Lists {
+			break // kill -l $X только печатает
+		}
+		signalValue := slices.ContainsFunc(shellcmd.ParseKill(texts[:i+1]).Signals, func(s shellcmd.KillSignal) bool {
+			return s.Index == i && s.Value == w.text
+		})
+		if !signalValue {
+			return args[i:], false, ""
+		}
+		if !oneWord(w.text) {
+			return nil, false, args[i-1].text + " " + w.text
 		}
 	}
-	return targets, zero, ""
+	zero = kill.Signal() == "0" && !slices.ContainsFunc(kill.Signals, func(s shellcmd.KillSignal) bool { return s.Later && s.Value != "0" })
+	return args[kill.Targets:], zero, ""
 }
 
 // oneWord — слово оболочки останется одним словом при запуске: раскрытия

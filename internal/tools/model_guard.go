@@ -636,7 +636,7 @@ func shellEnvAssignmentsForCall(call *syntax.CallExpr, source, name string, via 
 		dynamic = dynamic || unknown
 	case "sudo":
 		if via["sudo"] {
-			for _, assignment := range sudoAssignments(args) {
+			for _, assignment := range sudoAssignments(args, source) {
 				if value, ok := selectedEnvValue(assignment, name); ok {
 					values = append(values, value)
 				}
@@ -690,27 +690,18 @@ func shellWordText(source string, word *syntax.Word) string {
 	return source[start:end]
 }
 
-func sudoAssignments(args []*syntax.Word) []string {
+// sudoAssignments — присваивания среди опций sudo (sudo X=1 cmd); слово с
+// подстановкой присваиванием не считается
+func sudoAssignments(args []*syntax.Word, source string) []string {
+	options, _ := shellcmd.WrapperOptions("sudo", shellWordsFromAST(args, source))
 	var assignments []string
-	for i := 0; i < len(args); i++ {
-		arg, literal := literalValue(args[i])
-		if !literal {
+	for _, option := range options {
+		if option.Name != "" {
 			continue
 		}
-		if arg == "--" {
-			return append(assignments, shellWordsFromAST(args[i+1:], "")...)
+		if value, literal := literalValue(args[option.Index]); literal {
+			assignments = append(assignments, value)
 		}
-		if strings.HasPrefix(arg, "-") {
-			if slices.Contains([]string{"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-C", "--close-from", "-D", "--chdir", "-R", "--chroot", "-T", "-r", "-t", "-U"}, arg) {
-				i++
-			}
-			continue
-		}
-		if strings.Contains(arg, "=") {
-			assignments = append(assignments, arg)
-			continue
-		}
-		break
 	}
 	return assignments
 }
@@ -1847,11 +1838,8 @@ func protectedWriteTargetSet(command string) (targets, copied []string) {
 		case *syntax.Stmt:
 			byCommand = false
 			for _, redirect := range n.Redirs {
-				switch redirect.Op.String() {
-				case ">", ">>", ">|", "&>", "&>>":
-					if value, literal := literalValue(redirect.Word); literal {
-						addTarget(value)
-					}
+				if value, literal := literalValue(redirect.Word); literal && redirectWrites(redirect) {
+					addTarget(value)
 				}
 			}
 		case *syntax.CallExpr:
@@ -2107,23 +2095,16 @@ func writtenRedirectIsUnknown(redirect *syntax.Redirect, stmtHasHeredoc, parsedS
 	return !stmtHasHeredoc && !parsedSettingsContents && (redirect.Op.String() == ">" || redirect.Op.String() == ">|")
 }
 
-func envChdir(args []string, cwd, home string) (string, bool, bool) {
-	for i := 0; i < len(args); i++ {
-		var value string
-		switch {
-		case args[i] == "-C" || args[i] == "--chdir":
-			if i+1 >= len(args) {
-				return "", true, false
-			}
-			i++
-			value = args[i]
-		case strings.HasPrefix(args[i], "--chdir="):
-			value = strings.TrimPrefix(args[i], "--chdir=")
-		default:
+// envChdir — каталог, в который переходит env -C; found — опция есть, known —
+// её каталог известен до запуска. Действует последняя из повторённых
+func envChdir(args []string, cwd, home string) (dir string, found, known bool) {
+	options, _ := shellcmd.WrapperOptions("env", args)
+	for _, option := range slices.Backward(options) {
+		if option.Name != "-C" && option.Name != "--chdir" {
 			continue
 		}
-		path, known := knownPath(value, home)
-		if !known {
+		path, ok := knownPath(option.Value, home)
+		if option.ValueIndex < 0 || !ok {
 			return "", true, false
 		}
 		return resolvePath(path, 0, cwd, home), true, true

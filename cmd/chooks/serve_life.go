@@ -16,6 +16,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/aiseeq/akit/v2/proc"
+
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/desktop"
 	"github.com/aiseeq/chooks/internal/fallbackwatch"
@@ -234,7 +236,7 @@ func selfRSS() (int64, error) {
 		if !ok {
 			continue
 		}
-		kb, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(value), " kB"), 10, 64)
+		kb, err := proc.ParseMemoryKB(value)
 		if err != nil {
 			return 0, fmt.Errorf("VmRSS %q: %w", value, err)
 		}

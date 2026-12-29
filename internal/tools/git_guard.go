@@ -19,6 +19,7 @@ import (
 	"github.com/aiseeq/akit/v2/session"
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
+	"github.com/aiseeq/chooks/internal/gitargs"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
 
@@ -269,26 +270,18 @@ func riskyConfig(setting string) bool {
 // подставляет в слово переменные, присвоенные в команде раньше вызова
 func parseGit(args []string, cwd, home string, tilde func(int) shellcmd.Tilde, expand func(string) string) gitCall {
 	g := gitCall{dir: cwd}
-	index := shellcmd.GitSubcommand(args)
-	for i := 0; i < index; i++ {
-		a := args[i]
-		switch {
-		case a == "-C" && i+1 < len(args):
-			i++
-			path := tildePath(args[i], tilde(i), home)
-			g.dir = absPath(expand(path), g.dir)
-		case a == "--git-dir" || a == "--work-tree":
-			i++
+	options, index := gitargs.Globals(args)
+	for _, option := range options {
+		switch option.Name {
+		case "-C":
+			if option.ValueIndex >= 0 {
+				path := tildePath(option.Value, tilde(option.ValueIndex), home)
+				g.dir = absPath(expand(path), g.dir)
+			}
+		case "--git-dir", "--work-tree":
 			g.dir = ""
-		case strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree="):
-			g.dir = ""
-		case (a == "-c" || a == "--config-env") && i+1 < len(args):
-			i++
-			g.config = g.config || riskyConfig(args[i])
-		case a == "--namespace" || a == "--attr-source" || a == "--shallow-file":
-			i++ // значение, даже похожее на опцию
-		case strings.HasPrefix(a, "--config-env="):
-			g.config = g.config || riskyConfig(strings.TrimPrefix(a, "--config-env="))
+		case "-c", "--config-env":
+			g.config = g.config || riskyConfig(option.Value)
 		}
 	}
 	if index < len(args) {

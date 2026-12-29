@@ -28,6 +28,7 @@ func TestRewritePgrepAncestors(t *testing.T) {
 		{"скрипт bash -c", `bash -c "pgrep -f x"`, `bash -c "pgrep -A -f x"`},
 		{"с новой строки", "sleep 1\npgrep -f x", "sleep 1\npgrep -A -f x"},
 		{"переменная-шаблон", `pgrep -f "$P"`, `pgrep -A -f "$P"`},
+		{"-f после шаблона", `pgrep x -f`, `pgrep -A x -f`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -45,7 +46,6 @@ func TestRewritePgrepAncestorsKeeps(t *testing.T) {
 		"уже -A":                  `pgrep -A -f x`,
 		"уже --ignore-ancestors":  `pgrep --ignore-ancestors -f x`,
 		"слитый -A":               `pgrep -fA x`,
-		"шаблон после имени":      `pgrep x -f`,
 		"в одинарных кавычках":    `ssh host 'pgrep -f x'`,
 		"аргумент ssh":            `ssh host pgrep -f x`,
 		"аргумент grep":           `grep -n 'pgrep -f' notes.md`,

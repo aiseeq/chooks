@@ -527,33 +527,12 @@ var hookSettingsMention = sync.OnceValue(func() *regexp.Regexp {
 })
 var jqHookAssignment = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\.disableAllHooks\s*=\s*\$([A-Za-z_][A-Za-z0-9_]*)`) })
 
-// jqArgJSONHookOff разбирает привязки --argjson и фильтр из argv jq.
+// jqArgJSONHookOff — программа jq присваивает disableAllHooks переменную
+// --argjson со значением true
 func jqArgJSONHookOff(args []string) bool {
-	values := make(map[string]string)
-	filter := ""
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--argjson" && i+2 < len(args) {
-			values[args[i+1]] = args[i+2]
-			i += 2
-			continue
-		}
-		if after, ok := strings.CutPrefix(arg, "--argjson="); ok {
-			parts := strings.SplitN(after, "=", 2)
-			if len(parts) == 2 {
-				values[parts[0]] = parts[1]
-			}
-			continue
-		}
-		if filter == "" && !strings.HasPrefix(arg, "-") {
-			filter = arg
-		}
-	}
-	name := ""
-	if match := jqHookAssignment().FindStringSubmatch(filter); match != nil {
-		name = match[1]
-	}
-	return name != "" && values[name] == "true"
+	jq := parseJq(args)
+	match := jqHookAssignment().FindStringSubmatch(jq.filter)
+	return match != nil && jq.argJSON[match[1]] == "true"
 }
 
 // writtenHookSettingsCandidates — команда пишет файл настроек claude

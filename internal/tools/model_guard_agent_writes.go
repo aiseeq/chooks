@@ -775,16 +775,10 @@ func heredocDelimiterQuoted(redirect *syntax.Redirect) bool {
 	return false
 }
 
-// writingRedirect — перенаправление, которое открывает файл на запись
+// writingRedirect — перенаправление, которое открывает файл на запись, в том
+// числе <>: его akit записью не считает
 func writingRedirect(redirect *syntax.Redirect) bool {
-	switch redirect.Op {
-	case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll, syntax.RdrAllClob, syntax.AppAllClob, syntax.RdrInOut:
-		return redirect.Word != nil
-	case syntax.DplOut:
-		value, literal := literalValue(redirect.Word)
-		return !literal || strings.Trim(value, "0123456789-") != ""
-	}
-	return false
+	return redirectWrites(redirect) || redirect.Op == syntax.RdrInOut && redirect.Word != nil
 }
 
 // stdoutRedirected — stdout команды уходит не в терминал, а в файл или

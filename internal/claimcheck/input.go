@@ -1690,9 +1690,6 @@ func beginsUserTurn(r *row) (bool, error) {
 }
 
 var systemReminderRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`) })
-var peerEnvelopeRE = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?s)^\s*(?:Another Claude session sent a message:\s*)?<cross-session-message[^>]*>\s*`)
-})
 
 func userPrompt(r *row) (*Prompt, bool, error) {
 	compact, err := isCompactSummary(r)
@@ -1788,8 +1785,8 @@ func humanText(r *row) (string, error) {
 }
 
 func cleanPeerText(text string) string {
-	text = peerEnvelopeRE().ReplaceAllString(text, "")
-	return strings.TrimSpace(strings.TrimSuffix(text, "</cross-session-message>"))
+	_, _, body, _ := transcript.PeerMessage(text)
+	return body
 }
 
 func isCompactSummary(r *row) (bool, error) {

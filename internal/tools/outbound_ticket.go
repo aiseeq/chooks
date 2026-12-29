@@ -260,12 +260,14 @@ func projectMasters(project, home string) ([]string, error) {
 // вне git main — ""
 func ticketRoots(cwd string) (roots []string, main string) {
 	out, err := exec.Command("git", "-C", cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir").Output()
-	if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); err == nil && len(lines) == 2 {
-		roots = []string{lines[0]}
-		if main = gitroot.MainFromCommon(lines[1]); main != "" && main != lines[0] {
-			roots = append(roots, main)
+	if err == nil {
+		if paths, parseErr := gitroot.ParseRevParsePaths(string(out), 2); parseErr == nil {
+			roots = []string{paths[0]}
+			if main = gitroot.MainFromCommon(paths[1]); main != "" && main != paths[0] {
+				roots = append(roots, main)
+			}
+			return roots, main
 		}
-		return roots, main
 	}
 	for root := cwd; ; root = filepath.Dir(root) {
 		roots = append(roots, root)

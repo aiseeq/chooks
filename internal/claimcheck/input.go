@@ -326,7 +326,6 @@ func readTailRows(ctx context.Context, path string, targetOffset int64, options 
 		return nil, row{}, err
 	}
 	left := targetOffset
-	partial := []byte(nil)
 	window := int64(1 << 20)
 	orphanResultExpansionUsed := false
 	for {
@@ -334,7 +333,7 @@ func readTailRows(ctx context.Context, path string, targetOffset int64, options 
 			return nil, row{}, err
 		}
 		var start int64
-		rows, left, partial, start, err = expandTailRows(ctx, f, targetOffset, window, left, partial, rows)
+		rows, left, start, err = expandTailRows(ctx, f, targetOffset, window, left, rows)
 		if err != nil {
 			return nil, row{}, err
 		}
@@ -382,7 +381,7 @@ func readTargetRow(ctx context.Context, f *os.File, size, targetOffset int64) ([
 	if readErr != nil && readErr != io.EOF {
 		return nil, fmt.Errorf("read transcript target: %w", readErr)
 	}
-	rows, err := parseTailRows(ctx, targetRecord, targetOffset)
+	rows, err := parseTailRows(ctx, bufio.NewReader(bytes.NewReader(targetRecord)), targetOffset)
 	if err != nil {
 		return nil, err
 	}
@@ -543,29 +542,40 @@ func priorContextStateComplete(rows []row, start int) bool {
 	return false
 }
 
-func expandTailRows(ctx context.Context, f *os.File, targetOffset, window, left int64, partial []byte, rows []row) ([]row, int64, []byte, int64, error) {
-	start := max(targetOffset-window, 0)
-	chunk := make([]byte, left-start)
-	if len(chunk) > 0 {
-		if _, err := f.ReadAt(chunk, start); err != nil && err != io.EOF {
-			return nil, left, partial, start, fmt.Errorf("read transcript tail: %w", err)
-		}
-	}
-	chunk = append(chunk, partial...)
+// expandTailRows дочитывает к rows записи окна window перед targetOffset; left —
+// начало уже прочитанного. Запись, чьё начало раньше окна, ждёт следующего
+// расширения. Куски читаются по одной записи: окно бывает в сотни МБ
+func expandTailRows(ctx context.Context, f *os.File, targetOffset, window, left int64, rows []row) (_ []row, newLeft, start int64, err error) {
+	start = max(targetOffset-window, 0)
+	r := bufio.NewReaderSize(io.NewSectionReader(f, start, left-start), 1<<20)
 	if start > 0 {
-		i := bytes.IndexByte(chunk, '\n')
-		if i < 0 {
-			return rows, start, chunk, start, nil
+		skipped, err := skipLine(r)
+		if errors.Is(err, io.EOF) {
+			return rows, left, start, nil
 		}
-		start += int64(i + 1)
-		chunk = chunk[i+1:]
+		if err != nil {
+			return nil, left, start, fmt.Errorf("read transcript tail: %w", err)
+		}
+		start += skipped
 	}
-	newRows, err := parseTailRows(ctx, chunk, start)
+	newRows, err := parseTailRows(ctx, r, start)
 	if err != nil {
-		return nil, left, partial, start, err
+		return nil, left, start, err
 	}
 	shiftRows(rows, len(newRows))
-	return append(newRows, rows...), start, nil, start, nil
+	return append(newRows, rows...), start, start, nil
+}
+
+// skipLine пропускает остаток строки и отдаёт его длину; io.EOF — перевода строки нет
+func skipLine(r *bufio.Reader) (int64, error) {
+	var n int64
+	for {
+		chunk, err := r.ReadSlice('\n')
+		n += int64(len(chunk))
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return n, err //nolint:wrapcheck вызывающий отличает io.EOF и добавляет контекст
+		}
+	}
 }
 
 func shiftRows(rows []row, by int) {
@@ -574,20 +584,24 @@ func shiftRows(rows []row, by int) {
 	}
 }
 
-func parseTailRows(ctx context.Context, buf []byte, base int64) ([]row, error) {
+func parseTailRows(ctx context.Context, r *bufio.Reader, base int64) ([]row, error) {
 	var rows []row
-	for line := 1; len(buf) > 0; line++ {
+	for line := 1; ; line++ {
 		if line&transcriptContextCheckInterval == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 		}
-		i := bytes.IndexByte(buf, '\n')
-		record, advance := buf, len(buf)
-		if i >= 0 {
-			record, advance = buf[:i], i+1
+		record, readErr := r.ReadBytes('\n')
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return nil, fmt.Errorf("read transcript tail: %w", readErr)
+		}
+		if len(record) == 0 {
+			return rows, nil
 		}
 		offset := base
+		base += int64(len(record))
+		record = dropImages(bytes.TrimSuffix(record, []byte("\n")))
 		e, err := transcript.ParseRecord(record)
 		if err != nil {
 			return nil, fmt.Errorf("decode transcript line %d: %w", line, err)
@@ -597,14 +611,43 @@ func parseTailRows(ctx context.Context, buf []byte, base int64) ([]row, error) {
 			return nil, fmt.Errorf("parse transcript line %d content: %w", line, err)
 		}
 		rows = append(rows, row{Line: line, Offset: offset, E: e, Blocks: blocks})
-		if i < 0 {
-			buf = nil
-		} else {
-			buf = buf[advance:]
-			base += int64(advance)
+	}
+}
+
+// imageMinSize — с какой длины данные картинки вырезаются из записи
+const imageMinSize = 4096
+
+// imageKeys — что стоит перед данными картинки или файла в base64: содержимое
+// сообщения (порядок полей бывает разный) и toolUseResult вызова Read
+var imageKeys = [][]byte{
+	[]byte(`"type":"base64","data":"`),
+	[]byte(`"media_type":"image/png","data":"`),
+	[]byte(`"media_type":"image/jpeg","data":"`),
+	[]byte(`"file":{"base64":"`),
+}
+
+// dropImages вырезает из записи данные картинок в base64: судье они не идут, а в
+// ходе со снимками экрана это четыре пятых журнала, каждая картинка до трёх раз.
+// Запись с вызовом инструмента не трогает: вход вызова судья видит. Кавычки в
+// тексте записи экранированы, поэтому ключ без обратной черты — настоящий. Место
+// записи занимается заново
+func dropImages(record []byte) []byte {
+	if len(record) < imageMinSize || bytes.Contains(record, []byte(`"type":"tool_use"`)) {
+		return record
+	}
+	for _, key := range imageKeys {
+		for from := 0; ; {
+			i := bytes.Index(record[from:], key)
+			if i < 0 {
+				break
+			}
+			from += i + len(key)
+			if size := bytes.IndexByte(record[from:], '"'); size >= imageMinSize {
+				record = append(record[:from], record[from+size:]...)
+			}
 		}
 	}
-	return rows, nil
+	return record
 }
 
 func buildInputFromRows(ctx context.Context, rows []row, line int, options Options) (*Input, error) {

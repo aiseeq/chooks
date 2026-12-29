@@ -49,7 +49,7 @@ func (r *heapPeakReader) ReadAt(p []byte, off int64) (int, error) {
 		r.next = off + r.step
 		r.peak = max(r.peak, liveHeap())
 	}
-	return strings.NewReader(r.data).ReadAt(p, off) //nolint:wrapcheck // io.EOF вызывающий сравнивает
+	return strings.NewReader(r.data).ReadAt(p, off) // io.EOF вызывающий сравнивает
 }
 
 func liveHeap() uint64 {

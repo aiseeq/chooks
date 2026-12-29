@@ -573,7 +573,7 @@ func skipLine(r *bufio.Reader) (int64, error) {
 		chunk, err := r.ReadSlice('\n')
 		n += int64(len(chunk))
 		if !errors.Is(err, bufio.ErrBufferFull) {
-			return n, err //nolint:wrapcheck вызывающий отличает io.EOF и добавляет контекст
+			return n, err // вызывающий отличает io.EOF и добавляет контекст
 		}
 	}
 }

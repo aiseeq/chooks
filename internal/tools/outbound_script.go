@@ -34,6 +34,11 @@ func (p *commandPlan) scriptOutbound(i, depth int) []Outbound {
 		if found[j].Text == "" && args != "" {
 			found[j].Unreadable = nil // текст тела — слова запуска
 		}
+		if args != "" {
+			// Слова запуска уходят, может быть, и не в этот документ: его памяти и
+			// исключений они не получают
+			found[j].Document = ""
+		}
 		found[j].Text = joinOutbound(found[j].Text, args)
 	}
 	return found

@@ -979,6 +979,8 @@ func TestOutboundOwnDocumentNotJudged(t *testing.T) {
 		{"new", "gdoc-import doc.md Заголовок", "Олег согласовал срок."},
 		{"own and other", own + " && gdoc-import -u 1other other.md", "Пётр одобрил смету."},
 		{"own and jira", own + " && " + jira, "Маша ждёт ответа."},
+		{"own in a script", "cat > up.sh <<'END'\n" + own + "\nEND\nbash up.sh", ""},
+		{"own in a script, text for others in its arguments", "cat > up.sh <<'END'\n" + own + "\ncurl -X POST \"$1\" -d \"$2\"\nEND\nbash up.sh https://jira.example/rest/api/2/issue/SHOP-1/comment '{\"body\":\"Маша ждёт ответа.\"}'", "Маша ждёт ответа."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newClaimEnv(t)

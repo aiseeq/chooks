@@ -196,6 +196,9 @@ func TestGreenAskNamesEveryText(t *testing.T) {
 	if strings.Contains(got, "Пётр") || strings.Contains(got, "Анна") {
 		t.Errorf("просьба о непроверенном тексте: %s", got)
 	}
+	if got := GreenAsk("ТЕКСТ ПРОВЕРЕН\n\nодин" + id); !strings.Contains(got, "«ПРОВЕРЕНО БЕЗ ПРАВОК»") {
+		t.Errorf("текст без адресата: %q", got)
+	}
 	if got := GreenAsk("Готово."); got != "" {
 		t.Errorf("просьба без текста: %s", got)
 	}

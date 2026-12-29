@@ -211,6 +211,11 @@ func TestRunSentToOtherPerson(t *testing.T) {
 		{"Олег Смирнов", "Shop Support", true},
 		{"SHOP INTERNAL, Олег Смирнов", "Maria Petrova", true},
 		{"Олег", "Maria Petrova", true},
+		{"Олег Смирнов", "Мария Петрова (группа)", true},
+		{"Олег Смирнов", "Maria Petrova | team", true},
+		{"Иван Алексеевич", "Иван Петров", true},
+		{"Иван Петров", "Ivan Alekseevich", true},
+		{"Олег Алексеевич", "Иван Петров", false},
 		{"Маша", "Maria Petrova", true},
 	} {
 		if got := block(tc.chat, "ТЕКСТ ПРОВЕРЕН: "+tc.to+text); got.Block != tc.want {

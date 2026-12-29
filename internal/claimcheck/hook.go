@@ -632,12 +632,17 @@ func draftReason(e Entry, text string, found Draft) string {
 }
 
 // greenAsk — просьба о пометке, по которой рамка возвращённого текста зеленеет;
-// пусто — проверенного свежим агентом текста с адресатом в ответе нет
+// пусто — проверенного свежим агентом текста в ответе нет
 func greenAsk(found Draft) string {
 	var asks []string
 	for _, m := range found.Marks {
-		if m.Kind == markKinds[verifiedMark] && m.Checked && m.To != "" {
+		switch {
+		case m.Kind != markKinds[verifiedMark] || !m.Checked:
+		case m.To != "":
 			asks = append(asks, "«"+cleanMark+": "+m.To+"»")
+		case len(found.Marks) == 1:
+			// Итог без адресата понятен, только пока текст один
+			asks = append(asks, "«"+cleanMark+"»")
 		}
 	}
 	switch len(asks) {

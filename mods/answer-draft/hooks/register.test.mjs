@@ -831,3 +831,40 @@ test('уточнение адресата через запятую итогу �
   await s.step(CLEAN + '<Маша>' + CHECKED)
   assert.match(await s.draw('a', text), GREEN)
 })
+
+test('в том же ответе текст снят или есть новый тому же адресату: голой «ПРОВЕРЕНО» нет', async () => {
+  const first = DRAFT + '<Маша> один'
+  const cases = [
+    [DROPPED + '<Маша>' + CHECKED, undefined],
+    [DRAFT + '<Маша> два', lineOf('ПРЕЖНИЙ ТЕКСТ ПРОВЕРЕН', 'Маша')],
+    [READY + '<Маша> два' + CHECKED, lineOf('ПРЕЖНИЙ ТЕКСТ ПРОВЕРЕН', 'Маша')],
+  ]
+  for (const [next, want] of cases) {
+    const s = session()
+    await s.step(first)
+    await s.draw('a', first)
+    await s.complete()
+    const answer = CLEAN + '<Маша>' + CHECKED + ' ' + next
+    await s.step(answer)
+    const drawn = await s.draw('b', answer)
+    assert.doesNotMatch(drawn, /=== ПРОВЕРЕНО/)
+    if (want) assert.match(drawn, want)
+    else assert.equal(drawn, answer)
+  }
+})
+
+test('строка итога о прежнем тексте не меняется вместе с новым текстом тому же адресату', async () => {
+  const s = session({ verdict: { kind: 'unchecked', note: 'факт' } })
+  const first = DRAFT + '<Маша> один'
+  await s.step(first)
+  await s.draw('a', first)
+  await s.complete()
+  s.verdict({ kind: 'passed' })
+  const answer = CLEAN + '<Маша>' + CHECKED + ' ' + READY + '<Маша> два' + CHECKED + ' ' + DRAFT + '<Олег> три'
+  await s.step(answer)
+  await s.draw('b', answer)
+  await s.complete()
+  const drawn = await s.draw('b', answer)
+  assert.match(drawn, lineOf('НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', 'Маша'))
+  assert.equal(drawn.match(/=== ПРОВЕРЕНО: Маша/g).length, 1)
+})

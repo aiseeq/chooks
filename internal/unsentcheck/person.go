@@ -18,6 +18,9 @@ var fullName = sync.OnceValue(func() *regexp.Regexp {
 var serviceWords = []string{"bot", "support", "chat", "team", "group", "channel", "dev", "test", "office", "news",
 	"бот", "поддержка", "чат", "команда", "группа", "канал", "офис", "новости", "отдел", "проект"}
 
+// patronymic — отчество латиницей; фамилии на «-евич» тоже подходят, и это сомнение
+var patronymic = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?:[oe]vi?ch|[oei]vna|ichna)$`) })
+
 // isOtherPerson — чат chat личный и принадлежит не адресату to. Вид чата reddy sent
 // не отдаёт, поэтому да — только когда и адресат, и чат названы именем и фамилией, а
 // фамилии явно разные. Сомнение — нет: черновик сверяют как раньше
@@ -27,11 +30,22 @@ func isOtherPerson(to, chat string) bool {
 		return false
 	}
 	owner, ok := personOf(chat)
-	if !ok {
+	if !ok || isService(chat) {
+		return false
+	}
+	// «Иван Алексеевич» и «Иван Петров» — может быть, один человек
+	if isAlike(person[0], owner[0]) && (patronymic().MatchString(person[1]) || patronymic().MatchString(owner[1])) {
 		return false
 	}
 	// Фамилия бывает и первой
 	return !isAlike(person[1], owner[1]) && !isAlike(person[1], owner[0]) && !isAlike(person[0], owner[1])
+}
+
+// isService — в названии чата есть служебное слово, в том числе в пояснении: «Мария
+// Петрова (группа)»
+func isService(chat string) bool {
+	words := strings.Fields(nonWord().ReplaceAllString(strings.ToLower(chat), " "))
+	return slices.ContainsFunc(words, func(w string) bool { return slices.Contains(serviceWords, w) })
 }
 
 // personOf — имя и фамилия латиницей; пояснение после запятой, скобки и черты — не
@@ -41,7 +55,7 @@ func personOf(name string) ([2]string, bool) {
 		name = name[:i]
 	}
 	m := fullName().FindStringSubmatch(strings.TrimSpace(strings.Join(strings.Fields(name), " ")))
-	if m == nil || slices.Contains(serviceWords, strings.ToLower(m[1])) || slices.Contains(serviceWords, strings.ToLower(m[2])) {
+	if m == nil {
 		return [2]string{}, false
 	}
 	return [2]string{latin(m[1]), latin(m[2])}, true

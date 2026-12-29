@@ -41,6 +41,7 @@ const LOOK = {
   returned: { label: 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН, ИТОГ НИЖЕ', color: 'red' },
   unchecked: { label: 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', color: 'red' },
   aborted: { label: 'НЕ ПРОВЕРЕНО, ХОД ПРЕРВАН', color: 'yellow' },
+  prior: { label: 'ПРЕЖНИЙ ТЕКСТ ПРОВЕРЕН', color: 'green' },
   unmatched: { label: 'ТЕКСТ С ЭТИМ АДРЕСАТОМ НЕ НАЙДЕН', color: 'yellow' },
 }
 
@@ -138,7 +139,7 @@ export function frameOf(drafts, { kind, facts }) {
 
 // Что показать у итога «без правок» о черновике d ответа с пометкой own
 function shownOf(d, own) {
-  const { kind, note } = (d.line && own.lines?.find((l) => l.to === d.to)) || own
+  const { kind, note } = (d.line && own.lines?.find((l) => l.isOwn && l.to === d.to)) || own
   const next = frameOf([d], { kind, facts: own.facts })
   return next ? { kind: next, note: '' } : { kind, note: note ?? '' }
 }
@@ -185,6 +186,9 @@ async function readWaiting($, fresh) {
   return value ?? []
 }
 
+// Строка с адресатом: { to, at, kind, note, isOwn }, isOwn — о проверенном тексте этого
+// же ответа, она меняется; строка об итоге прежнему тексту пишется один раз.
+//
 // Последний итог каждого адресата, { to, kind, note }: агент повторяет его, когда
 // пользователь прежнего не увидел
 async function readDone($, fresh) {
@@ -234,7 +238,7 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     // Проверенный текст рядом с черновиком: рамка ответа ждёт свежего агента, а он — нет
     const text = open.isMixed ? (redOf(verdict) ?? calmOf({ then: 'passed' }, calm)) : mark
     const at = clock(await $.clock.now())
-    const lines = open.isMixed ? own?.lines?.map((l) => (ready.some((r) => r.to === l.to) ? { ...l, at, note: '', ...text } : l)) : own?.lines
+    const lines = open.isMixed ? own?.lines?.map((l) => (l.isOwn && ready.some((r) => r.to === l.to) ? { ...l, at, note: '', ...text } : l)) : own?.lines
     // Черновик ждёт свежего агента, а прошла ли сверка фактов, понадобится его итогу
     await put($, open, { ...(mark ?? own), facts: isCompared, lines }, fresh)
     if (ready.length > 0) {
@@ -294,7 +298,7 @@ async function mark($, answer, step, fresh) {
         for (const d of w.drafts) d.shown = own && shownOf(d, own)
         const kind = own && frameOf(w.drafts.filter((d) => !d.line), own)
         const lines = own?.lines?.map((l) => {
-          const d = w.drafts.find((d) => d.line && d.result && d.to === l.to)
+          const d = l.isOwn && w.drafts.find((d) => d.line && d.result && d.to === l.to)
           return d && d.shown.kind !== l.kind ? { ...l, at, ...d.shown } : l
         })
         const isMoved = lines?.some((l, i) => l !== own.lines[i])
@@ -313,9 +317,12 @@ async function mark($, answer, step, fresh) {
       return { to: d?.to || to, at, kind: known?.kind ?? 'unmatched', note: known?.note ?? '' }
     })
     const ready = marks.filter((m) => m.kind === 'fixed' && (!draft || m.checked)).map(({ to }) => ({ to }))
-    const beside = draft ? marks.filter((m) => m.kind === 'fixed').map((m) => ({ to: m.to, at, kind: m.checked ? 'comparing' : 'unnumbered', note: '' })) : []
-    const lines = [...said, ...bare.map(({ to }) => ({ to, at, kind: 'unnumbered', note: '' })), ...beside]
-    await putDone($, marks.filter((m) => m.kind !== 'clean'), said.filter((l) => l.kind !== 'unmatched').map(({ to, kind, note }) => ({ to, kind, note })), fresh)
+    const beside = draft ? marks.filter((m) => m.kind === 'fixed').map((m) => ({ to: m.to, at, kind: m.checked ? 'comparing' : 'unnumbered', note: '', isOwn: true })) : []
+    // Рядом с новым текстом тому же адресату «ПРОВЕРЕНО» читалось бы о новом
+    const has = (l, ...kinds) => marks.some((m) => kinds.includes(m.kind) && isSame(m.to, l.to))
+    const news = said.filter((l) => !has(l, 'dropped')).map((l) => (l.kind === 'passed' && has(l, 'draft', 'fixed') ? { ...l, kind: 'prior' } : l))
+    const lines = [...news, ...bare.map(({ to }) => ({ to, at, kind: 'unnumbered', note: '' })), ...beside]
+    await putDone($, marks.filter((m) => m.kind !== 'clean'), news.filter((l) => l.kind !== 'unmatched' && l.kind !== 'prior').map(({ to, kind, note }) => ({ to, kind, note })), fresh)
     const own = { id: keyOf(answer), step }
     if (draft || verified) {
       // Рамка у ответа одна: с новым черновиком рядом она его

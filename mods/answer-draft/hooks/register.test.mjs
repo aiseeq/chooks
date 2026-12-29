@@ -43,7 +43,7 @@ function session({ verdict = { kind: 'passed' }, marksFail = false, isOldChooks 
     state: {
       get: async (r) => ({ value: moment.get(r.id ?? r.key), version: moment.get('version ' + (r.id ?? r.key)) ?? 0 }),
       set: async (r, v, { ifVersion } = {}) => {
-        if (failSet.left-- > 0) throw new Error('set')
+        if (failSet.left-- > 0 || r.key === failSet.key) throw new Error('set')
         const key = r.id ?? r.key
         const version = state.get('version ' + key) ?? 0
         if (ifVersion !== undefined && ifVersion !== version) return { isSet: false, version }
@@ -997,4 +997,15 @@ test('подтвердилось рядом с новым текстом, адр
     await s.step(UPHELD + 'сверено\n' + DRAFT + fresh + 'новый', { turnId: 't' })
     assert.doesNotMatch(await s.draw('a', first), GREEN)
   }
+})
+
+test('запись о последнем ответе сорвалась: подтвердилось прежний не зеленит', async () => {
+  const s = session({ verdict: { kind: 'returned', note: 'факт' } })
+  await s.step(THREE, { turnId: 't' })
+  await s.draw('a', THREE)
+  s.failSet.key = 'last'
+  await s.step('Обычный ответ.', { turnId: 't' })
+  s.failSet.key = undefined
+  await s.step(UPHELD + 'журнал', { turnId: 't' })
+  assert.match(await s.draw('a', THREE), /НЕ ОТПРАВЛЯЙ/)
 })

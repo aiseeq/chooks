@@ -306,8 +306,12 @@ function calmOf({ then }, { isCompared, isOver, isAborted }) {
   return { kind: isCompared ? 'passed' : 'unread' }
 }
 
-// Запрос, чей ответ в сессии последний: к нему относится «ПОДТВЕРДИЛОСЬ»
+// Запись о последнем ответе сорвалась: в состоянии остался прежний, и он не последний
+let isLastLost = false
+
+// Запрос, чей ответ в сессии последний: к нему относится «ПОДТВЕРДИЛОСЬ». undefined — неизвестен
 async function readLast($) {
+  if (isLastLost) return undefined
   const { value } = await $.state.get({ plugin: 'answer-draft', key: 'last' })
   return value ?? undefined
 }
@@ -315,7 +319,9 @@ async function readLast($) {
 async function putLast($, step) {
   try {
     await twice(() => $.state.set({ plugin: 'answer-draft', key: 'last' }, step))
+    isLastLost = false
   } catch (err) {
+    isLastLost = true
     $.ui.log('last answer not stored: ' + err, { to: 'debug' })
   }
 }

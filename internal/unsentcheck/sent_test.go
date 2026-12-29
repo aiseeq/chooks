@@ -212,6 +212,7 @@ func TestRunSentToOtherPerson(t *testing.T) {
 		{"SHOP INTERNAL, Олег Смирнов", "Maria Petrova", true},
 		{"Олег", "Maria Petrova", true},
 		{"Олег Смирнов", "Мария Петрова (группа)", true},
+		{"Shop Support", "Мария Петрова", true},
 		{"Олег Смирнов", "Maria Petrova | team", true},
 		{"Иван Алексеевич", "Иван Петров", true},
 		{"Иван Петров", "Ivan Alekseevich", true},

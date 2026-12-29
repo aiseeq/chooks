@@ -55,7 +55,7 @@ func personOf(name string) ([2]string, bool) {
 		name = name[:i]
 	}
 	m := fullName().FindStringSubmatch(strings.TrimSpace(strings.Join(strings.Fields(name), " ")))
-	if m == nil {
+	if m == nil || isService(m[0]) {
 		return [2]string{}, false
 	}
 	return [2]string{latin(m[1]), latin(m[2])}, true

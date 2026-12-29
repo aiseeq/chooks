@@ -850,6 +850,8 @@ test('в том же ответе текст снят или есть новый
     assert.doesNotMatch(drawn, /=== ПРОВЕРЕНО/)
     if (want) assert.match(drawn, want)
     else assert.equal(drawn, answer)
+    // Снятие сильнее итога и у рамки самого черновика
+    assert.match(await s.draw('a', first), want ? GREEN : REPLACED)
   }
 })
 

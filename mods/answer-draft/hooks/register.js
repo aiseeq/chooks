@@ -105,7 +105,9 @@ function isSame(a, b) {
 // draft у итога — черновик, которому он достался
 export function resolve(waiting, results) {
   const pending = () => waiting.flatMap((w) => w.drafts).filter((d) => d.result === undefined)
-  const rest = results.filter((r) => {
+  // Снят в том же ответе — снят, что бы ни говорил итог
+  const byWeight = [...results].sort((a, b) => (b.kind === 'dropped') - (a.kind === 'dropped'))
+  const rest = byWeight.filter((r) => {
     // Подошёл нескольким по имени без уточнения — чей он, не узнать
     const alike = pending().filter((d) => isSame(d.to, r.to))
     const own = alike.findLast((d) => nameOf(d.to) === nameOf(r.to)) ?? (alike.length === 1 ? alike[0] : undefined)

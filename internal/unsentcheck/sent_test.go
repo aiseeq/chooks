@@ -242,7 +242,7 @@ func TestRunAsksForGreenMark(t *testing.T) {
 	load := func() ([]SentMessage, error) {
 		return []SentMessage{{Chat: "Аня", Date: now.Add(-time.Hour), Text: draftText}}, nil
 	}
-	const green = "«ПРОВЕРЕНО БЕЗ ПРАВОК: Аня» и под ней «Проверил: a1234567890abcdef»"
+	const green = "«ПОДТВЕРДИЛОСЬ: <что сверено>»"
 	for mark, want := range map[string]bool{"ТЕКСТ ПРОВЕРЕН": true, "ЧЕРНОВИК, НА ПРОВЕРКЕ": false} {
 		answer := mark + ": Аня\n```\n" + draftText + "\n```\nПроверил: a1234567890abcdef"
 		got, err := runErr(Event{TranscriptPath: writeTranscript(t), LastMessage: answer, LoadSent: load, Now: now, Location: time.UTC})

@@ -1,5 +1,5 @@
 declare module 'claude-code' {
-  type AnswerDraftLine = { to: string; kind: string; at: string; note: string; isOwn?: boolean }
+  type AnswerDraftLine = { to: string; kind: string; at: string; note: string; isOwn?: boolean; isJoined?: boolean }
   interface PluginState {
     'answer-draft': {
       frame: StateFamily<{ step: string; kind?: string; to?: string; at: string; note: string; facts?: boolean; lines?: AnswerDraftLine[] }[]>

@@ -7,12 +7,13 @@ const DRAFT = 'ЧЕРНОВИК, НА ПРОВЕРКЕ: '
 const READY = 'ТЕКСТ ПРОВЕРЕН: '
 const CLEAN = 'ПРОВЕРЕНО БЕЗ ПРАВОК: '
 const DROPPED = 'ЧЕРНОВИК СНЯТ: '
+const UPHELD = 'ПОДТВЕРДИЛОСЬ: '
 const CHECKED = ' Проверил: a1234567'
 
 // Ответ chooks answer-marks; адресата тесты пишут в угловых скобках: DRAFT + '<Маша> текст'
 function answerMarks(answer) {
-  const kinds = { [DRAFT]: 'draft', [READY]: 'fixed', [CLEAN]: 'clean', [DROPPED]: 'dropped' }
-  const parts = answer.split(/(ЧЕРНОВИК, НА ПРОВЕРКЕ: |ТЕКСТ ПРОВЕРЕН: |ПРОВЕРЕНО БЕЗ ПРАВОК: |ЧЕРНОВИК СНЯТ: )/)
+  const kinds = { [DRAFT]: 'draft', [READY]: 'fixed', [CLEAN]: 'clean', [DROPPED]: 'dropped', [UPHELD]: 'confirmed' }
+  const parts = answer.split(/(ЧЕРНОВИК, НА ПРОВЕРКЕ: |ТЕКСТ ПРОВЕРЕН: |ПРОВЕРЕНО БЕЗ ПРАВОК: |ЧЕРНОВИК СНЯТ: |ПОДТВЕРДИЛОСЬ: )/)
   const marks = []
   for (let i = 1; i < parts.length; i += 2) {
     marks.push({ kind: kinds[parts[i]], to: parts[i + 1].match(/^<(.*?)>/)?.[1] ?? '', checked: parts[i + 1].includes(CHECKED) })
@@ -912,4 +913,64 @@ test('рамка называет, чей текст проверен: отве�
   await red.draw('a', text)
   await red.complete()
   assert.match(await red.draw('a', text), lineOf('НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН, ИТОГ НИЖЕ', 'Маша'))
+})
+
+const THREE = ['Маша', 'Олег', 'Пётр'].map((to) => READY + '<' + to + '> текст' + CHECKED).join('\n')
+
+test('подтвердилось: одна строка зеленит возвращённый ответ, номера не повторяются', async () => {
+  for (const kind of ['returned', 'passed']) {
+    const s = session({ verdict: { kind, note: 'факт' } })
+    await s.step(THREE, { turnId: 't' })
+    await s.draw('a', THREE)
+    // passed — ответ вернул другой Stop-хук
+    await s.step('Сверяю.', { turnId: 't', toolUses: [{}] })
+    assert.doesNotMatch(await s.draw('a', THREE), GREEN)
+    const line = UPHELD + 'журнал в 12:05'
+    await s.step(line, { turnId: 't' })
+    assert.match(await s.draw('a', THREE), /=== ПРОВЕРЕНО: Маша, Олег, Пётр ===/)
+    assert.match(await s.draw('b', line), /^ПОДТВЕРДИЛОСЬ: журнал в 12:05\n=== ПРОВЕРЕНО: Маша, Олег, Пётр === \d\d:\d\d ===$/)
+    await s.complete()
+    assert.match(await s.draw('a', THREE), GREEN)
+  }
+})
+
+test('подтвердилось: текст без номера, сорванная сверка и чужой ход зелёными не становятся', async () => {
+  const line = UPHELD + 'журнал'
+  const bare = session({ verdict: { kind: 'returned', note: 'факт' } })
+  await bare.step(READY + '<Маша> текст', { turnId: 't' })
+  await bare.draw('a', READY + '<Маша> текст')
+  await bare.step(line, { turnId: 't' })
+  assert.doesNotMatch(await bare.draw('a', READY + '<Маша> текст'), GREEN)
+  assert.equal(await bare.draw('b', line), line)
+  const failed = session({ verdict: { kind: 'failed' } })
+  await failed.step(THREE, { turnId: 't' })
+  await failed.draw('a', THREE)
+  await failed.step(line, { turnId: 't' })
+  assert.doesNotMatch(await failed.draw('a', THREE), GREEN)
+  assert.doesNotMatch(await failed.draw('b', line), GREEN)
+  const other = session({ verdict: { kind: 'unchecked', note: 'факт' } })
+  await other.step(THREE, { turnId: 't' })
+  await other.draw('a', THREE)
+  await other.complete()
+  await other.step(line, { turnId: 'u' })
+  assert.match(await other.draw('a', THREE), /НЕ ОТПРАВЛЯЙ/)
+  assert.equal(await other.draw('b', line), line)
+  // Черновик, который ждёт свежего агента, строка не закрывает
+  const draft = session()
+  await draft.step(DRAFT + '<Маша> текст', { turnId: 't' })
+  await draft.draw('a', DRAFT + '<Маша> текст')
+  await draft.step(line, { turnId: 't' })
+  assert.match(await draft.draw('a', DRAFT + '<Маша> текст'), /НА ПРОВЕРКЕ/)
+})
+
+test('подтвердилось рядом с исправленным текстом: он ждёт своей проверки', async () => {
+  const s = session({ verdict: { kind: 'returned', note: 'факт' } })
+  await s.step(THREE, { turnId: 't' })
+  await s.draw('a', THREE)
+  const answer = UPHELD + 'остальное сверено\n' + DRAFT + '<Олег> новый'
+  await s.step(answer, { turnId: 't' })
+  assert.match(await s.draw('a', THREE), /ЕСТЬ НОВАЯ ВЕРСИЯ|НЕ ОТПРАВЛЯЙ/)
+  assert.doesNotMatch(await s.draw('a', THREE), GREEN)
+  assert.match(await s.draw('b', answer), /=== ПРОВЕРЕНО: Маша, Пётр ===/)
+  assert.match(await s.draw('b', answer), /НА ПРОВЕРКЕ: Олег/)
 })

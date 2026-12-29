@@ -20,6 +20,9 @@ const (
 	// отправлять его не надо
 	cleanMark   = "ПРОВЕРЕНО БЕЗ ПРАВОК"
 	droppedMark = "ЧЕРНОВИК СНЯТ"
+	// confirmMark — ответ на возврат: замечание сверено, проверенные тексты
+	// возвращённого ответа в силе. Адресатов и номера проверок не повторяет
+	confirmMark = "ПОДТВЕРДИЛОСЬ"
 	// draftEnd — необязательная строка после текста
 	draftEnd = "КОНЕЦ ЧЕРНОВИКА"
 	// draftDecor — оформление строки с пометкой: рамка, жирный шрифт,
@@ -55,7 +58,7 @@ type Mark struct {
 	Checked bool `json:"checked"`
 }
 
-var markKinds = map[string]string{draftMark: "draft", verifiedMark: "fixed", cleanMark: "clean", droppedMark: "dropped"}
+var markKinds = map[string]string{draftMark: "draft", verifiedMark: "fixed", cleanMark: "clean", droppedMark: "dropped", confirmMark: "confirmed"}
 
 // FindDraft ищет текст для людей под пометкой draftMark или verifiedMark (вид
 // строки с пометкой — afterText) и итоги проверки без текста. Пометок бывает
@@ -65,7 +68,7 @@ func FindDraft(answer string) Draft {
 	var texts []string
 	var part *draftPart
 	finish := func() {
-		if part == nil || part.mark == cleanMark || part.mark == droppedMark {
+		if part == nil || part.mark == cleanMark || part.mark == droppedMark || part.mark == confirmMark {
 			return
 		}
 		text := part.text()
@@ -132,7 +135,7 @@ func MarkedFor(line string) (to string, ok bool) {
 // addressee — адресат после двоеточия в строке с пометкой; rest — её остаток
 func addressee(line, mark, rest string) string {
 	_, after, _ := strings.Cut(line, mark)
-	if !strings.HasPrefix(strings.TrimLeft(after, " *_"), ":") {
+	if mark == confirmMark || !strings.HasPrefix(strings.TrimLeft(after, " *_"), ":") {
 		return ""
 	}
 	return rest
@@ -220,7 +223,7 @@ func quotedLine(line string, quoted bool) (text string, inCode, open bool) {
 // afterMark — остаток строки после пометки и сама пометка; пусто — пометки в
 // строке нет или она только упомянута
 func afterMark(line string) (rest, mark string) {
-	for _, mark := range []string{draftMark, verifiedMark, cleanMark, droppedMark} {
+	for _, mark := range []string{draftMark, verifiedMark, cleanMark, droppedMark, confirmMark} {
 		if rest, ok := afterText(line, mark); ok {
 			return rest, mark
 		}

@@ -175,7 +175,7 @@ func TestStopJudgeSeesReviewerReports(t *testing.T) {
 // Рамку «ТЕКСТ ПРОВЕРЕН» после возврата зеленит пометка, и возврат её просит;
 // черновик ещё проверяют, и у него возврат просит только источник
 func TestStopReturnAsksForGreenMark(t *testing.T) {
-	const green, source = "«ПРОВЕРЕНО БЕЗ ПРАВОК: Маша» и под ней «Проверил: " + reviewID + "»", "чем и когда проверено"
+	const green, source = "«ПОДТВЕРДИЛОСЬ: <чем и когда проверено>»", "чем и когда проверено"
 	for mark, want := range map[string]bool{readyTo: true, pendingTo: false} {
 		got := newTalk(t, firstOf(callClaim)).stop(mark, "Маша", callClaim, false)
 		if !got.Block || !strings.Contains(got.Reason, source) || strings.Contains(got.Reason, green) != want {
@@ -184,30 +184,26 @@ func TestStopReturnAsksForGreenMark(t *testing.T) {
 	}
 }
 
-// Проверенных текстов два: возврат просит пометку для каждого
-func TestGreenAskNamesEveryText(t *testing.T) {
+// Проверенных текстов два: возврат просит одну строку на все, без адресатов и
+// номеров, — иначе служебный список вытесняет с экрана сам ответ
+func TestGreenAskIsOneLine(t *testing.T) {
 	id := "\nПроверил: " + reviewID + "\n"
 	got := GreenAsk("ТЕКСТ ПРОВЕРЕН: Маша\nодин" + id + "ТЕКСТ ПРОВЕРЕН: Олег\nдва" + id + "ТЕКСТ ПРОВЕРЕН: Пётр\nбез номера\nЧЕРНОВИК, НА ПРОВЕРКЕ: Анна\nтри")
-	for _, want := range []string{"«ПРОВЕРЕНО БЕЗ ПРАВОК: Маша»", "«ПРОВЕРЕНО БЕЗ ПРАВОК: Олег»"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("просьба без %s: %s", want, got)
-		}
+	if strings.Count(got, "ПОДТВЕРДИЛОСЬ") != 1 || strings.Contains(got, "Маша") || strings.Contains(got, reviewID) {
+		t.Errorf("просьба не об одной строке: %s", got)
 	}
-	if strings.Contains(got, "Пётр") || strings.Contains(got, "Анна") {
-		t.Errorf("просьба о непроверенном тексте: %s", got)
-	}
-	if got := GreenAsk("ТЕКСТ ПРОВЕРЕН\n\nодин" + id); !strings.Contains(got, "«ПРОВЕРЕНО БЕЗ ПРАВОК»") {
-		t.Errorf("текст без адресата: %q", got)
+	if got := GreenAsk("ТЕКСТ ПРОВЕРЕН: Пётр\nбез номера"); got != "" {
+		t.Errorf("просьба о тексте без номера проверки: %s", got)
 	}
 	if got := GreenAsk("Готово."); got != "" {
 		t.Errorf("просьба без текста: %s", got)
 	}
 }
 
-// Время встречи в проверенном тексте верно: возврат просит ту же пометку, и
+// Время встречи в проверенном тексте верно: возврат просит ту же строку, и
 // ответ с ней второй раз из-за времени не возвращается
 func TestStopLateInReadyTextAsksForGreenMark(t *testing.T) {
-	const green = "ПРОВЕРЕНО БЕЗ ПРАВОК: Маша"
+	const green = "«ПОДТВЕРДИЛОСЬ:»"
 	for mark, want := range map[string]bool{readyTo: true, pendingTo: false} {
 		s := newTalk(t, firstOf())
 		s.hook.LateMarks = lateAt("на 13:42")
@@ -215,8 +211,9 @@ func TestStopLateInReadyTextAsksForGreenMark(t *testing.T) {
 			t.Errorf("%s: %+v", mark, got)
 		}
 		for answer, block := range map[string]bool{
-			"Это время встречи, на 13:42.\n\n**" + green + "**\nПроверил: `" + reviewID + "`": false,
-			"Это время встречи, на 13:42.\nТесты прошли.\n**" + green + "**":                  true,
+			"ПОДТВЕРДИЛОСЬ: это время встречи, на 13:42.":                                                  false,
+			"Это время встречи, на 13:42.\n\n**ПРОВЕРЕНО БЕЗ ПРАВОК: Маша**\nПроверил: `" + reviewID + "`": false,
+			"ПОДТВЕРДИЛОСЬ: это время встречи, на 13:42.\nТесты прошли.":                                   true,
 		} {
 			if got := s.hook.Stop(context.Background(), StopEvent{SessionID: "s1", LastMessage: answer, StopHookActive: true}); got.Block != block {
 				t.Errorf("%q: %+v", answer, got)

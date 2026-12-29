@@ -10,6 +10,8 @@
 //   ПРОВЕРЕНО БЕЗ ПРАВОК — рамка черновика зеленеет на месте, текст не повторяется;
 //   ТЕКСТ ПРОВЕРЕН — исправленный текст ниже: прежняя рамка красная, у нового зелёная;
 //   ЧЕРНОВИК СНЯТ — отправлять не надо: рамка красная.
+// На возврат ответа агент пишет одну строку «ПОДТВЕРДИЛОСЬ: …»: проверенные тексты
+// возвращённого ответа в силе, и его рамка зеленеет. Номера проверок стоят в нём же.
 // Рамку, ушедшую за верх экрана, терминал не перерисовывает, поэтому итог стоит и
 // строкой с адресатом под тем ответом, который его принёс.
 // Зелёная бывает только после прошедшей сверки фактов. Строка «Проверил: <id>» без
@@ -83,7 +85,7 @@ async function ask($, args) {
 
 // Процесс запускается, только когда слова пометок в ответе есть
 async function marksOf($, answer) {
-  if (!['НА ПРОВЕРКЕ', 'ТЕКСТ ПРОВЕРЕН', 'БЕЗ ПРАВОК', 'Проверил:'].some((s) => answer.includes(s))) return {}
+  if (!['НА ПРОВЕРКЕ', 'ТЕКСТ ПРОВЕРЕН', 'БЕЗ ПРАВОК', 'Проверил:', 'ПОДТВЕРДИЛОСЬ'].some((s) => answer.includes(s))) return {}
   return (await ask($, ['answer-marks', '--', answer])) ?? {}
 }
 
@@ -129,6 +131,16 @@ export function resolve(waiting, results) {
   }
 }
 
+// «ПОДТВЕРДИЛОСЬ» относится к последнему ответу того же хода turn, который вернули, и к
+// тем его текстам, что с номером проверки. named — пометки этого же ответа: у
+// названного в них адресата свой итог. Отдаёт подтверждённые тексты
+export function confirm(waiting, turn, named) {
+  const returned = waiting.findLast((w) => w.step?.startsWith(turn + ':') && w.drafts.some((d) => d.isNumbered))
+  const drafts = (returned?.drafts ?? []).filter((d) => d.isNumbered && d.result === undefined && !named.some((m) => isSame(m.to, d.to)))
+  for (const d of drafts) d.result = 'clean'
+  return drafts
+}
+
 // Рамка ответа по итогам его черновиков; undefined — прежняя. Рамка у ответа одна:
 // зелёная — когда без правок прошли все. Возврат claim-stop агент видел, и итог
 // после него — ответ на возврат. О факте, который остался непроверенным и после
@@ -149,6 +161,18 @@ function shownOf(d, own) {
   const { kind, note } = (d.line && own.lines?.find((l) => l.isOwn && l.to === d.to)) || own
   const next = frameOf([d], { kind, facts: own.facts })
   return next ? { kind: next, note: '' } : { kind, note: note ?? '' }
+}
+
+// Одна строка на все подтверждённые тексты с одним итогом: последним на экране стоит
+// этот ответ, и список под ним вытеснил бы прежний
+function joined(lines) {
+  const out = []
+  for (const l of lines) {
+    const same = out.find((o) => o.kind === l.kind && o.note === l.note)
+    if (same) same.names.push(shortName(l.to))
+    else out.push({ ...l, names: [shortName(l.to)] })
+  }
+  return out.map(({ names, ...l }) => ({ ...l, to: names.filter(Boolean).join(', ') || NAMELESS, isJoined: true }))
 }
 
 export function withMark(marks, mark) {
@@ -254,7 +278,7 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
       // Проверенный текст вернули: он, как черновик, ждёт подтверждения
       const drafts = [
         ...(waiting.find((w) => w.step === open.step)?.drafts ?? []).filter((d) => !ready.some((r) => r.to === d.to)),
-        ...(isWaiting ? ready.map(({ to }) => ({ to, line: open.isMixed })) : []),
+        ...(isWaiting ? ready.map(({ to, isNumbered }) => ({ to, isNumbered, line: open.isMixed })) : []),
       ]
       const others = waiting.filter((w) => w.step !== open.step)
       await putWaiting($, drafts.length > 0 ? [...others, { id: open.id, step: open.step, drafts }] : others, fresh)
@@ -285,14 +309,16 @@ function calmOf({ then }, { isCompared, isOver, isAborted }) {
 async function mark($, answer, step, fresh) {
   // Прежний chooks marks не отдаёт: черновик ждёт без адресата, итоги не видны
   const { draft, verified, checked, marks = draft ? [{ kind: 'draft', to: '' }] : [] } = await marksOf($, answer)
-  const results = marks.filter((m) => m.kind !== 'draft' && m.checked)
+  const isConfirmed = marks.some((m) => m.kind === 'confirmed')
+  const results = marks.filter((m) => m.kind !== 'draft' && m.kind !== 'confirmed' && m.checked)
   const bare = marks.filter((m) => m.kind === 'clean' && !m.checked)
-  if (!draft && !verified && results.length + bare.length === 0) return
+  if (!draft && !verified && !isConfirmed && results.length + bare.length === 0) return
   try {
     const prior = structuredClone(await readWaiting($, fresh))
     // Записи прежнего мода составом черновиков не богаты
     for (const w of prior) w.drafts ??= [{ to: '' }]
     resolve(prior, results)
+    const confirmed = isConfirmed ? confirm(prior, step.slice(0, step.lastIndexOf(':')), marks.filter((m) => m.kind !== 'confirmed')) : []
     const drafts = marks.filter((m) => m.kind === 'draft').map(({ to }) => ({ to }))
     // Новый текст тому же адресату: прежнему итога уже не будет
     for (const d of prior.flatMap((w) => w.drafts)) if (d.result === undefined && drafts.some((n) => isSame(n.to, d.to))) d.result = 'stale'
@@ -323,13 +349,14 @@ async function mark($, answer, step, fresh) {
       const known = d ? d.shown : isPending(to) ? undefined : done.findLast((n) => isSame(n.to, to))
       return { to: d?.to || to, at, kind: known?.kind ?? 'unmatched', note: known?.note ?? '' }
     })
-    const ready = marks.filter((m) => m.kind === 'fixed' && (!draft || m.checked)).map(({ to }) => ({ to }))
+    const ready = marks.filter((m) => m.kind === 'fixed' && (!draft || m.checked)).map(({ to, checked }) => ({ to, isNumbered: checked }))
     const beside = draft ? marks.filter((m) => m.kind === 'fixed').map((m) => ({ to: m.to, at, kind: m.checked ? 'comparing' : 'unnumbered', note: '', isOwn: true })) : []
     // Рядом с новым текстом тому же адресату «ПРОВЕРЕНО» читалось бы о новом
     const has = (l, ...kinds) => marks.some((m) => kinds.includes(m.kind) && isSame(m.to, l.to))
     const news = said.filter((l) => !has(l, 'dropped')).map((l) => (l.kind === 'passed' && has(l, 'draft', 'fixed') ? { ...l, kind: 'prior' } : l))
-    const lines = [...news, ...bare.map(({ to }) => ({ to, at, kind: 'unnumbered', note: '' })), ...beside]
-    await putDone($, marks.filter((m) => m.kind !== 'clean'), news.filter((l) => l.kind !== 'unmatched' && l.kind !== 'prior').map(({ to, kind, note }) => ({ to, kind, note })), fresh)
+    const upheld = confirmed.map((d) => ({ to: d.to, at, kind: d.shown?.kind ?? 'unmatched', note: d.shown?.note ?? '' }))
+    const lines = [...news, ...joined(upheld), ...bare.map(({ to }) => ({ to, at, kind: 'unnumbered', note: '' })), ...beside]
+    await putDone($, marks.filter((m) => m.kind !== 'clean'), [...news, ...upheld].filter((l) => l.kind !== 'unmatched' && l.kind !== 'prior').map(({ to, kind, note }) => ({ to, kind, note })), fresh)
     const own = { id: keyOf(answer), step }
     if (draft || verified) {
       // Рамка у ответа одна: с новым черновиком рядом она его
@@ -396,6 +423,6 @@ export function register(on) {
     // длинного текста за экраном не перерисовывается, строка на границе вышла бы дважды
     // или пропала. По той же причине высота рамки постоянна: строка ответа и по
     // строке на итог, все сразу
-    return Box({ flexDirection: 'column', children: [drawn, ...(look ? [row({ ...mark, to: mark.to || NAMELESS })] : []), ...lines.map((l) => row({ ...l, to: shortName(l.to) }))] })
+    return Box({ flexDirection: 'column', children: [drawn, ...(look ? [row({ ...mark, to: mark.to || NAMELESS })] : []), ...lines.map((l) => row({ ...l, to: l.isJoined ? l.to : shortName(l.to) }))] })
   })
 }

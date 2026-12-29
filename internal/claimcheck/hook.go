@@ -311,7 +311,9 @@ func (h Hook) stopBlock(entry Entry, reason string, found Draft, late []TimeMark
 		if reason == "" {
 			reason = lateReason(late, started)
 			if slices.ContainsFunc(late, func(m TimeMark) bool { return m.InDraft }) {
-				reason += greenAsk(found)
+				if hasVerified(found) {
+					reason += " Текст остаётся в силе — начни эту строку с «" + confirmMark + ":». " + confirmAsk
+				}
 			}
 		} else {
 			reason += "\n\n" + lateBesideReason(late, started)
@@ -403,7 +405,7 @@ func (h Hook) stopLateMarks(event StopEvent, sent time.Time) []TimeMark {
 }
 
 // isOneLine — ответ в одну строку, не считая пометки «ПРОВЕРЕНО БЕЗ ПРАВОК» и
-// номера проверки, которые просит greenAsk
+// номера проверки
 func isOneLine(answer string) bool {
 	count := 0
 	for line := range strings.Lines(answer) {
@@ -615,47 +617,36 @@ func draftReason(e Entry, text string, found Draft) string {
 	if !unsourced(e, text) {
 		return ""
 	}
+	confirm := "Подтвердилось — одна короткая строка: чем и когда проверено; текст не повторяй."
+	if hasVerified(found) {
+		confirm = "Подтвердилось — одна короткая строка «" + confirmMark + ": <чем и когда проверено>». " + confirmAsk
+	}
 	return fmt.Sprintf("Проверка утверждений (claim-check): в тексте для людей есть утверждение без проверки в этой сессии: «%s». Чем проверить: %s. "+
 		"Пользователь этот текст уже видит и может отправить: проверь утверждение и ответь сразу, до другой работы. "+
-		"Подтвердилось — одна короткая строка: чем и когда проверено; текст не повторяй.%s "+
+		"%s "+
 		"Неверно — одной фразой назови, что было неверно, и дай исправленный текст целиком под пометкой «%s»: его проверяют заново. "+
 		"Когда свежий агент его пропустит, снова дай весь текст, над ним «%s: <адресат>», под ним «Проверил: <id>»: от одной строки «%s» рамка может остаться красной. "+
 		"Проверить нечем — назови источник в самом тексте или скажи одной строкой, что именно не проверено.",
-		*e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), greenAsk(found), draftMark, verifiedMark, cleanMark)
+		*e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), confirm, draftMark, verifiedMark, cleanMark)
 }
 
-// greenAsk — просьба о пометке, по которой рамка возвращённого текста зеленеет;
-// пусто — проверенного свежим агентом текста в ответе нет
-func greenAsk(found Draft) string {
-	var asks []string
-	for _, m := range found.Marks {
-		switch {
-		case m.Kind != markKinds[verifiedMark] || !m.Checked:
-		case m.To != "":
-			asks = append(asks, "«"+cleanMark+": "+m.To+"»")
-		case len(found.Marks) == 1:
-			// Итог без адресата понятен, только пока текст один
-			asks = append(asks, "«"+cleanMark+"»")
-		}
-	}
-	switch len(asks) {
-	case 0:
-		return ""
-	case 1:
-		return fmt.Sprintf(" После неё — строка %s и под ней «Проверил: %s», тогда рамка на экране станет зелёной.", asks[0], found.Reviews[len(found.Reviews)-1])
-	}
-	return fmt.Sprintf(" После неё — строка на каждый текст, который остаётся в силе: %s, и под каждой «Проверил: <id>» с номером её проверки, тогда рамка на экране станет зелёной.",
-		strings.Join(asks, ", "))
+// hasVerified — в ответе есть текст, который пропустил свежий агент: после
+// возврата его рамка зеленеет по строке confirmMark
+func hasVerified(found Draft) bool {
+	return slices.ContainsFunc(found.Marks, func(m Mark) bool { return m.Kind == markKinds[verifiedMark] && m.Checked })
 }
 
-// GreenAsk — та же просьба для возврата не из-за фактов: агент сверил замечание,
-// и текст остаётся в силе
+// confirmAsk — о чём не писать рядом с confirmMark: последним на экране
+// остаётся этот ответ, и лишние строки вытесняют прежний
+const confirmAsk = "Тексты, адресатов и номера проверок не повторяй: они в прежнем ответе, и его рамка станет зелёной сама."
+
+// GreenAsk — просьба подтвердить тексты после возврата не из-за фактов: агент
+// сверил замечание, и они остаются в силе
 func GreenAsk(answer string) string {
-	ask := greenAsk(FindDraft(answer))
-	if ask == "" {
+	if !hasVerified(FindDraft(answer)) {
 		return ""
 	}
-	return "Рамка проверенного текста на экране после возврата жёлтая, и пользователь его не отправит. Текст остаётся в силе — ответь одной короткой строкой, что сверено." + ask
+	return "Рамка проверенного текста на экране после возврата жёлтая, и пользователь его не отправит. Текст остаётся в силе — ответь одной короткой строкой «" + confirmMark + ": <что сверено>». " + confirmAsk
 }
 
 // sourceMark — источник или пометка в тексте: ссылка на страницу, номер

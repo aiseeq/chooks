@@ -630,8 +630,8 @@ var imageKeys = [][]byte{
 // ходе со снимками экрана это четыре пятых журнала, каждая картинка до трёх раз.
 // Запись с вызовом инструмента не трогает: вход вызова судья видит. Кавычки в
 // тексте записи экранированы, поэтому ключ без обратной черты — настоящий.
-// Вырезается только чистый base64 до закрывающей кавычки: с другим знаком это не
-// картинка. Место записи занимается заново
+// Значение с обратной чертой не вырезается: это не base64, и ближайшая кавычка в
+// нём может быть экранированной. Место записи занимается заново
 func dropImages(record []byte) []byte {
 	if len(record) < imageMinSize || bytes.Contains(record, []byte(`"tool_use"`)) {
 		return record
@@ -643,22 +643,13 @@ func dropImages(record []byte) []byte {
 				break
 			}
 			from += i + len(key)
-			if size := base64Len(record[from:]); size >= imageMinSize && from+size < len(record) && record[from+size] == '"' {
+			size := bytes.IndexByte(record[from:], '"')
+			if size >= imageMinSize && bytes.IndexByte(record[from:from+size], '\\') < 0 {
 				record = append(record[:from], record[from+size:]...)
 			}
 		}
 	}
 	return record
-}
-
-// base64Len — сколько знаков base64 подряд стоит в начале data
-func base64Len(data []byte) int {
-	for i, c := range data {
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '+' && c != '/' && c != '=' {
-			return i
-		}
-	}
-	return len(data)
 }
 
 func buildInputFromRows(ctx context.Context, rows []row, line int, options Options) (*Input, error) {

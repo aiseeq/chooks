@@ -26,10 +26,9 @@ func NewGrepGuardTool(config core.ToolConfig, logger core.Logger) (*GrepGuardToo
 // не разобрать, пропускает
 func (t *GrepGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput) (*core.ValidationResult, error) {
 	valid := core.NewValidationResult(true, nil, nil)
-	denial, err := LongGrepRepeat(input.Command, input.CWD, func() []string { return t.codexRoots(ctx) })
+	denial, err := LongGrepRepeat(input.Command, input.CWD, func() ([]string, error) { return codexRootsOf(ctx) })
 	if err != nil {
-		t.Logger().Warn("grep_guard: команда не разобрана, пропуск", "error", err)
-		return valid, nil
+		t.Logger().Warn("grep_guard: проверка неполная", "denied", denial != "", "error", err)
 	}
 	if denial == "" {
 		return valid, nil
@@ -37,19 +36,13 @@ func (t *GrepGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput)
 	return core.NewValidationResult(false, []core.Violation{core.NewViolation("grep_guard", denial, "", core.LevelCritical, 0, 0)}, nil), nil
 }
 
-// codexRoots — папки записей Codex. От них зависит только совет про tl, поэтому
-// сбой списка отказа не отменяет: годные папки приходят вместе с ошибкой
-func (t *GrepGuardTool) codexRoots(ctx context.Context) []string {
+// codexRootsOf — папки записей Codex под домашней папкой запроса
+func codexRootsOf(ctx context.Context) ([]string, error) {
 	home, err := hookctx.UserHomeDir(ctx)
 	if err != nil {
-		t.Logger().Warn("grep_guard: домашняя папка неизвестна", "error", err)
-		return nil
+		return nil, fmt.Errorf("home directory: %w", err)
 	}
-	roots, err := CodexRoots(home)
-	if err != nil {
-		t.Logger().Warn("grep_guard: список папок Codex неполный", "error", err)
-	}
-	return roots
+	return CodexRoots(home)
 }
 
 // Текст отказа на grep с длинным повтором: grep строит на .{0,1500} автомат на
@@ -82,8 +75,9 @@ var (
 
 // LongGrepRepeat — текст отказа на первый в команде grep или egrep, у которого
 // сумма верхних пределов повторов в шаблонах не меньше grepRepeatLimit; пустая
-// строка — таких нет. grep -P и -F повторы разбирают иначе
-func LongGrepRepeat(command, cwd string, codexRoots func() []string) (string, error) {
+// строка — таких нет. grep -P и -F повторы разбирают иначе. От codexRoots
+// зависит только совет про tl: ошибка списка приходит вместе с отказом
+func LongGrepRepeat(command, cwd string, codexRoots func() ([]string, error)) (string, error) {
 	if !strings.Contains(command, "grep") || !strings.Contains(command, "{") {
 		return "", nil
 	}
@@ -96,8 +90,8 @@ func LongGrepRepeat(command, cwd string, codexRoots func() []string) (string, er
 			continue
 		}
 		if patterns, extended, ok := grepPatterns(&calls[i]); ok && repeatSum(patterns, extended) >= grepRepeatLimit {
-			roots := codexRoots()
-			return grepRepeatDenial(namesTranscripts(command, roots) || namesTranscripts(cwd, roots), extended), nil
+			roots, err := codexRoots()
+			return grepRepeatDenial(namesTranscripts(command, roots) || namesTranscripts(cwd, roots), extended), err
 		}
 	}
 	return "", nil

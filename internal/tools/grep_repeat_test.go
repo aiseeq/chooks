@@ -1,11 +1,12 @@
 package tools
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
 
-func codexRoots() []string { return testCodexRoots }
+func codexRoots() ([]string, error) { return testCodexRoots, nil }
 
 // Отказ на grep с длинным повтором. Команды повторяют по форме живые
 // случаи с пиком больше 0,5 ГБ
@@ -71,6 +72,15 @@ func TestLongGrepRepeat(t *testing.T) {
 func TestLongGrepRepeatInTranscriptDir(t *testing.T) {
 	got, err := LongGrepRepeat(`grep -oE 'x.{0,900}' a.jsonl`, "/home/u/.claude/projects/-home-u-git-demo", codexRoots)
 	if err != nil || !strings.Contains(got, "`tl ") {
+		t.Errorf("отказ %q, ошибка %v", got, err)
+	}
+}
+
+// Список папок Codex не прочитан: отказ остаётся, ошибка видна вызывающему
+func TestLongGrepRepeatWithoutCodexRoots(t *testing.T) {
+	failed := errors.New("список не прочитан")
+	got, err := LongGrepRepeat(`grep -oE 'x.{0,900}' a.txt`, "/repo", func() ([]string, error) { return nil, failed })
+	if got == "" || !errors.Is(err, failed) {
 		t.Errorf("отказ %q, ошибка %v", got, err)
 	}
 }

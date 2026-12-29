@@ -51,7 +51,7 @@ func TestHookInputEquivalence(t *testing.T) {
 		}
 		for _, h := range hits {
 			for _, opt := range []Options{{}, {LastMessage: true}} {
-				want, err1 := BuildInput(context.Background(), path, h.line, opt)
+				want, err1 := wholeInput(context.Background(), path, h.line, opt)
 				got, err2 := BuildInputAtOffset(context.Background(), path, h.offset, opt)
 				if (err1 == nil) != (err2 == nil) {
 					t.Logf("DIFF err %s:%d %v / %v", path, h.line, err1, err2)

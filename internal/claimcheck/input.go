@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -249,7 +250,8 @@ type row struct {
 	Blocks []block
 }
 
-// BuildInput builds the judge input and stops when ctx is canceled.
+// BuildInput builds the judge input for the 1-based line, reading the tail the
+// Stop hook reads, and stops when ctx is canceled.
 func BuildInput(ctx context.Context, path string, line int, options Options) (*Input, error) {
 	if line < 1 {
 		return nil, fmt.Errorf("line must be positive")
@@ -258,20 +260,13 @@ func BuildInput(ctx context.Context, path string, line int, options Options) (*I
 	if err != nil {
 		return nil, err
 	}
-	return buildInputAtOffsetReadMode(ctx, path, offset, options, true)
+	return BuildInputAtOffset(ctx, path, offset, options)
 }
 
 // BuildInputAtOffset builds an input for the complete JSONL record starting at offset.
+// Options.Unbounded reads the file from its start: memory grows with the transcript.
 func BuildInputAtOffset(ctx context.Context, path string, offset int64, options Options) (*Input, error) {
-	return buildInputAtOffset(ctx, path, offset, options)
-}
-
-func buildInputAtOffset(ctx context.Context, path string, offset int64, options Options) (*Input, error) {
-	return buildInputAtOffsetReadMode(ctx, path, offset, options, options.Unbounded)
-}
-
-func buildInputAtOffsetReadMode(ctx context.Context, path string, offset int64, options Options, readWholePrefix bool) (*Input, error) {
-	rows, target, err := readTailRows(ctx, path, offset, options, readWholePrefix)
+	rows, target, err := readTailRows(ctx, path, offset, options)
 	if err != nil {
 		return nil, err
 	}
@@ -289,38 +284,32 @@ func transcriptLineOffset(ctx context.Context, path string, line int) (int64, er
 		return 0, fmt.Errorf("open transcript: %w", err)
 	}
 	defer f.Close()
-	r := bufio.NewReader(f)
+	r := bufio.NewReaderSize(f, 1<<20)
 	var offset int64
-	for n := 1; ; n++ {
-		if n&transcriptContextCheckInterval == 0 {
+	for n, chunks := 1, 0; n < line; chunks++ {
+		if chunks&transcriptContextCheckInterval == 0 {
 			if err := ctx.Err(); err != nil {
 				return 0, err
 			}
 		}
-		if n == line {
-			return offset, nil
-		}
-		b, err := r.ReadBytes('\n')
-		if len(b) == 0 && err != nil {
-			if err == io.EOF {
-				return 0, fmt.Errorf("no event at line %d", line)
-			}
-			return 0, fmt.Errorf("read transcript: %w", err)
-		}
-		offset += int64(len(b))
-		if err != nil {
-			if err == io.EOF {
-				return 0, fmt.Errorf("no event at line %d", line)
-			}
+		chunk, err := r.ReadSlice('\n')
+		offset += int64(len(chunk))
+		switch {
+		case err == nil:
+			n++
+		case errors.Is(err, io.EOF):
+			return 0, fmt.Errorf("no event at line %d", line)
+		case !errors.Is(err, bufio.ErrBufferFull):
 			return 0, fmt.Errorf("read transcript: %w", err)
 		}
 	}
+	return offset, nil
 }
 
 // readTailRows expands a suffix window until it includes a prompt boundary and
 // the full prior-context window. Rows keep suffix-relative line numbers; all
 // ordering and context limits are relative to the same physical records.
-func readTailRows(ctx context.Context, path string, targetOffset int64, options Options, readWholePrefix bool) ([]row, row, error) {
+func readTailRows(ctx context.Context, path string, targetOffset int64, options Options) ([]row, row, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, row{}, fmt.Errorf("open transcript: %w", err)
@@ -362,7 +351,7 @@ func readTailRows(ctx context.Context, path string, targetOffset int64, options 
 			return nil, row{}, err
 		}
 		answerWindowStart := answerTurnWindowStart(rows, target.Line)
-		if readWholePrefix || options.Unbounded || !tailWindowComplete(rows, target.Line, turnStartIndex, answerWindowStart, false) {
+		if options.Unbounded || !tailWindowComplete(rows, target.Line, turnStartIndex, answerWindowStart, false) {
 			window = min(window*2, targetOffset)
 			continue
 		}

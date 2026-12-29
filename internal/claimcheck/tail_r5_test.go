@@ -87,7 +87,7 @@ func TestTailInputOutsideCallLastMessageWords(t *testing.T) {
 			t.Fatal(err)
 		}
 		opt := Options{LastMessage: true}
-		want, err := BuildInput(ctx, path, strings.Count(prior, "\n")+1, opt)
+		want, err := wholeInput(ctx, path, strings.Count(prior, "\n")+1, opt)
 		if err != nil {
 			t.Fatal(err)
 		}

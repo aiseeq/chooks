@@ -56,13 +56,15 @@ func TestSudoAssignments(t *testing.T) {
 		{"-u root X=y Z=w claude A=b", "X=y Z=w"},
 		{"--role staff X=y claude", "X=y"},
 		{`X="$Y" Z=w claude`, "Z=w"},
+		{"$O X=y claude", "X=y"},
+		{"-u $U X=y claude", "X=y"},
 	} {
 		t.Run(tt.line, func(t *testing.T) {
 			args, err := parseWords(tt.line)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Join(sudoAssignments(args, tt.line), " "); got != tt.want {
+			if got := strings.Join(sudoAssignments(args), " "); got != tt.want {
 				t.Errorf("= %q, want %q", got, tt.want)
 			}
 		})

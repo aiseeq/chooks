@@ -636,7 +636,7 @@ func shellEnvAssignmentsForCall(call *syntax.CallExpr, source, name string, via 
 		dynamic = dynamic || unknown
 	case "sudo":
 		if via["sudo"] {
-			for _, assignment := range sudoAssignments(args, source) {
+			for _, assignment := range sudoAssignments(args) {
 				if value, ok := selectedEnvValue(assignment, name); ok {
 					values = append(values, value)
 				}
@@ -690,17 +690,23 @@ func shellWordText(source string, word *syntax.Word) string {
 	return source[start:end]
 }
 
-// sudoAssignments — присваивания среди опций sudo (sudo X=1 cmd); слово с
-// подстановкой присваиванием не считается
-func sudoAssignments(args []*syntax.Word, source string) []string {
-	options, _ := shellcmd.WrapperOptions("sudo", shellWordsFromAST(args, source))
+// sudoAssignments — присваивания среди опций sudo (sudo X=1 cmd). Слово с
+// подстановкой идёт за флаг: при запуске оно может им стать, и присваивания
+// после него действуют (O=-n; sudo $O X=1 cmd)
+func sudoAssignments(args []*syntax.Word) []string {
+	words := make([]string, len(args))
+	for i, arg := range args {
+		word, literal := literalValue(arg)
+		if !literal {
+			word = "-n"
+		}
+		words[i] = word
+	}
+	options, _ := shellcmd.WrapperOptions("sudo", words)
 	var assignments []string
 	for _, option := range options {
-		if option.Name != "" {
-			continue
-		}
-		if value, literal := literalValue(args[option.Index]); literal {
-			assignments = append(assignments, value)
+		if option.Name == "" {
+			assignments = append(assignments, option.Value)
 		}
 	}
 	return assignments

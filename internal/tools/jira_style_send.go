@@ -727,8 +727,8 @@ func (p *commandPlan) argFiles(index int) []payloadSource {
 	return files
 }
 
-// jqCall — слова вызова jq. Свой разбор: shellcmd.ParseJq отдаёт файлы без
-// места в словах (по нему видна тильда) и не отдаёт значений --argjson
+// jqCall — слова вызова jq. Свой разбор: сторожам нужны место файла среди
+// слов (по нему видна тильда) и значения --argjson, akit их не отдаёт
 type jqCall struct {
 	filter  string            // программа; "" — её нет или она в файле (-f)
 	files   []int             // места файлов: после программы, у --rawfile, --slurpfile и -f

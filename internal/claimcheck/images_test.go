@@ -21,6 +21,8 @@ func TestDropImages(t *testing.T) {
 		{"file read", `{"toolUseResult":{"type":"image","file":{"base64":"` + data + `","type":"image/png"}}}`, `{"toolUseResult":{"type":"image","file":{"base64":"","type":"image/png"}}}`},
 		{"quoted in a text", `{"text":"{\"type\":\"base64\",\"data\":\"` + data + `\"}"}`, ""},
 		{"input of a call", `{"content":[{"type":"tool_use","input":{"file":{"base64":"` + data + `"}}}]}`, ""},
+		{"input of a call, spaced", `{"content":[{"type": "tool_use","input":{"file":{"base64":"` + data + `"}}}]}`, ""},
+		{"escaped quote in the value", `{"file":{"base64":"` + data + `\"tail"}}`, ""},
 		{"short", `{"source":{"type":"base64","data":"iVBOR"},"pad":"` + data + `"}`, ""},
 		{"no closing quote", `{"source":{"type":"base64","data":"` + data, ""},
 	} {
@@ -32,6 +34,46 @@ func TestDropImages(t *testing.T) {
 				t.Fatalf("got %.300s\nwant %.300s", got, tc.want)
 			}
 		})
+	}
+}
+
+// heapPeakReader отдаёт data и на каждых step прочитанных байтах замеряет живую память
+type heapPeakReader struct {
+	data        string
+	step, next  int64
+	start, peak uint64
+}
+
+func (r *heapPeakReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= r.next {
+		r.next = off + r.step
+		r.peak = max(r.peak, liveHeap())
+	}
+	return strings.NewReader(r.data).ReadAt(p, off) //nolint:wrapcheck // io.EOF вызывающий сравнивает
+}
+
+func liveHeap() uint64 {
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+// Окно с картинками читается по записи: целиком в памяти оно не оказывается и во время чтения
+func TestExpandTailRowsReadsByRecord(t *testing.T) {
+	const images, size = 64, 512 << 10
+	data := strings.Repeat(`{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","data":"`+strings.Repeat("A", size)+`","media_type":"image/png"}}]}}`+"\n", images)
+	r := &heapPeakReader{data: data, step: 4 << 20, start: liveHeap()}
+	end := int64(len(data))
+	rows, _, _, err := expandTailRows(context.Background(), r, end, end, end, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != images {
+		t.Errorf("%d rows, want %d", len(rows), images)
+	}
+	if grown, limit := int64(r.peak)-int64(r.start), end/4; grown > limit {
+		t.Errorf("%d bytes held while reading a window of %d", grown, end)
 	}
 }
 
@@ -85,18 +127,12 @@ func TestBuildInputDoesNotKeepImages(t *testing.T) {
 		t.Errorf("the turn is not in the input: %.600s", got)
 	}
 
-	heap := func() uint64 {
-		var m runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&m)
-		return m.HeapAlloc
-	}
-	before := heap()
+	before := liveHeap()
 	rows, _, err := readTailRows(ctx, path, answer, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept := int64(heap()) - int64(before)
+	kept := int64(liveHeap()) - int64(before)
 	runtime.KeepAlive(rows)
 	if limit := int64(images * size / 2); kept > limit {
 		t.Errorf("%d bytes kept for a turn with %d bytes of images", kept, 2*images*size)

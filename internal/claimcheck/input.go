@@ -545,7 +545,7 @@ func priorContextStateComplete(rows []row, start int) bool {
 // expandTailRows дочитывает к rows записи окна window перед targetOffset; left —
 // начало уже прочитанного. Запись, чьё начало раньше окна, ждёт следующего
 // расширения. Куски читаются по одной записи: окно бывает в сотни МБ
-func expandTailRows(ctx context.Context, f *os.File, targetOffset, window, left int64, rows []row) (_ []row, newLeft, start int64, err error) {
+func expandTailRows(ctx context.Context, f io.ReaderAt, targetOffset, window, left int64, rows []row) (_ []row, newLeft, start int64, err error) {
 	start = max(targetOffset-window, 0)
 	r := bufio.NewReaderSize(io.NewSectionReader(f, start, left-start), 1<<20)
 	if start > 0 {
@@ -629,10 +629,11 @@ var imageKeys = [][]byte{
 // dropImages вырезает из записи данные картинок в base64: судье они не идут, а в
 // ходе со снимками экрана это четыре пятых журнала, каждая картинка до трёх раз.
 // Запись с вызовом инструмента не трогает: вход вызова судья видит. Кавычки в
-// тексте записи экранированы, поэтому ключ без обратной черты — настоящий. Место
-// записи занимается заново
+// тексте записи экранированы, поэтому ключ без обратной черты — настоящий.
+// Вырезается только чистый base64 до закрывающей кавычки: с другим знаком это не
+// картинка. Место записи занимается заново
 func dropImages(record []byte) []byte {
-	if len(record) < imageMinSize || bytes.Contains(record, []byte(`"type":"tool_use"`)) {
+	if len(record) < imageMinSize || bytes.Contains(record, []byte(`"tool_use"`)) {
 		return record
 	}
 	for _, key := range imageKeys {
@@ -642,12 +643,22 @@ func dropImages(record []byte) []byte {
 				break
 			}
 			from += i + len(key)
-			if size := bytes.IndexByte(record[from:], '"'); size >= imageMinSize {
+			if size := base64Len(record[from:]); size >= imageMinSize && from+size < len(record) && record[from+size] == '"' {
 				record = append(record[:from], record[from+size:]...)
 			}
 		}
 	}
 	return record
+}
+
+// base64Len — сколько знаков base64 подряд стоит в начале data
+func base64Len(data []byte) int {
+	for i, c := range data {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '+' && c != '/' && c != '=' {
+			return i
+		}
+	}
+	return len(data)
 }
 
 func buildInputFromRows(ctx context.Context, rows []row, line int, options Options) (*Input, error) {

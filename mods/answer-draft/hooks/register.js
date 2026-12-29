@@ -29,6 +29,9 @@ const WAITING_KEPT = 64
 // Исходы claim-stop, при которых факты сверены; у сбоя исход failed
 const COMPARED = ['passed', 'nofact', 'marked']
 
+// Подпись рамки, когда адресат в пометке не назван
+const NAMELESS = 'текст для людей'
+
 const LOOK = {
   checking: { label: 'ЧЕРНОВИК === НА ПРОВЕРКЕ', color: 'yellow' },
   comparing: { label: 'ТЕКСТ ПРОВЕРЕН === СВЕРЯЮ ФАКТЫ', color: 'yellow' },
@@ -242,7 +245,7 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     const at = clock(await $.clock.now())
     const lines = open.isMixed ? own?.lines?.map((l) => (l.isOwn && ready.some((r) => r.to === l.to) ? { ...l, at, note: '', ...text } : l)) : own?.lines
     // Черновик ждёт свежего агента, а прошла ли сверка фактов, понадобится его итогу
-    await put($, open, { ...(mark ?? own), facts: isCompared, lines }, fresh)
+    await put($, open, { ...(mark ?? own), to: own?.to, facts: isCompared, lines }, fresh)
     if (ready.length > 0) {
       const waiting = await readWaiting($, fresh)
       const isWaiting = text.kind !== 'passed'
@@ -304,7 +307,7 @@ async function mark($, answer, step, fresh) {
           return d && d.shown.kind !== l.kind ? { ...l, at, ...d.shown } : l
         })
         const isMoved = lines?.some((l, i) => l !== own.lines[i])
-        if (kind && kind !== own.kind) await put($, w, { kind, facts: own.facts, lines }, fresh)
+        if (kind && kind !== own.kind) await put($, w, { kind, to: own.to, facts: own.facts, lines }, fresh)
         else if (isMoved) await put($, w, { ...own, lines }, fresh)
       } catch (err) {
         $.ui.log('draft result not shown: ' + err, { to: 'debug' })
@@ -332,7 +335,10 @@ async function mark($, answer, step, fresh) {
       const then = draft ? undefined : isNumbered ? 'passed' : 'unnumbered'
       const since = await $.clock.now()
       await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, { ...own, since, then, ready, isMixed: draft }))
-      await put($, own, { kind: draft ? 'checking' : 'comparing', lines }, fresh)
+      // Ниже бывает ответ, который никто не проверял: без адресата «ПРОВЕРЕНО» читалось бы о нём
+      const names = marks.filter((m) => m.kind === (draft ? 'draft' : 'fixed') && m.to).map((m) => m.to)
+      const to = [...new Set(names)].join(', ') || NAMELESS
+      await put($, own, { kind: draft ? 'checking' : 'comparing', to, lines }, fresh)
       if (draft) waiting = [...waiting, { ...own, drafts }]
     } else if (lines.length > 0) await put($, own, { lines }, fresh)
     await putWaiting($, waiting, fresh)

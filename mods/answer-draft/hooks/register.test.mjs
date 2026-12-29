@@ -91,8 +91,8 @@ function session({ verdict = { kind: 'passed' }, marksFail = false, isOldChooks 
   }
 }
 
-const GREEN = /=== ПРОВЕРЕНО ===/
-const REPLACED = /\n=== ВОЗВРАЩЁН, ИТОГ НИЖЕ ===/
+const GREEN = /=== ПРОВЕРЕНО: [^=]+ ===/
+const REPLACED = /\n=== ВОЗВРАЩЁН, ИТОГ НИЖЕ: [^=]+ ===/
 const FULL = READY + 'текст' + CHECKED
 
 test('зелёная — только в конце своего хода', async () => {
@@ -311,7 +311,7 @@ test('без правок: черновик зеленеет на месте, т
   await s.draw('a', text)
   await s.complete()
   await s.step(result)
-  assert.match(await s.draw('a', text), /^ЧЕРНОВИК, НА ПРОВЕРКЕ: <Маша> текст\n=== ПРОВЕРЕНО === \d\d:\d\d ===$/)
+  assert.match(await s.draw('a', text), /^ЧЕРНОВИК, НА ПРОВЕРКЕ: <Маша> текст\n=== ПРОВЕРЕНО: Маша === \d\d:\d\d ===$/)
   assert.equal(s.color(), 'green')
   await s.complete()
   assert.match(await s.draw('b', result), /\n=== ПРОВЕРЕНО: Маша === \d\d:\d\d ===$/)
@@ -814,10 +814,10 @@ test('проверенный текст рядом с новым чернови�
     await r.step(result, { turnId: 't' })
     assert.match(await r.draw('a', text), lineOf('ПРОВЕРЕНО', 'Маша'))
     assert.match(await r.draw('b', result), lineOf('ПРОВЕРЕНО', 'Маша'))
-    assert.doesNotMatch(await r.draw('a', text), GREEN)
+    assert.doesNotMatch(await r.draw('a', text), lineOf('ПРОВЕРЕНО', 'Олег'))
     // Второй итог строку первого не портит
     await r.step(CLEAN + '<Олег>' + CHECKED, { turnId: 't' })
-    assert.match(await r.draw('a', text), GREEN)
+    assert.match(await r.draw('a', text), lineOf('ПРОВЕРЕНО', 'Олег'))
     assert.match(await r.draw('a', text), lineOf('ПРОВЕРЕНО', 'Маша'))
   }
 })
@@ -869,4 +869,30 @@ test('строка итога о прежнем тексте не меняетс
   const drawn = await s.draw('b', answer)
   assert.match(drawn, lineOf('НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', 'Маша'))
   assert.equal(drawn.match(/=== ПРОВЕРЕНО: Маша/g).length, 1)
+})
+
+test('рамка называет, чей текст проверен: ответ под ней проверенным не выглядит', async () => {
+  const s = session()
+  const text = READY + '<Маша> один' + CHECKED
+  await s.step(text)
+  assert.match(await s.draw('a', text), lineOf('ТЕКСТ ПРОВЕРЕН === СВЕРЯЮ ФАКТЫ', 'Маша'))
+  await s.complete()
+  assert.match(await s.draw('a', text), lineOf('ПРОВЕРЕНО', 'Маша'))
+  const question = 'Переименовать самим?'
+  await s.step(question)
+  await s.complete()
+  assert.equal(await s.draw('b', question), question)
+
+  // Адресат не назван: рамка всё равно говорит, что проверен текст для людей
+  const r = session()
+  await r.step(FULL)
+  await r.complete()
+  assert.match(await r.draw('a', FULL), lineOf('ПРОВЕРЕНО', 'текст для людей'))
+
+  // Имя остаётся и у красной рамки
+  const red = session({ verdict: { kind: 'returned', note: 'факт' } })
+  await red.step(text)
+  await red.draw('a', text)
+  await red.complete()
+  assert.match(await red.draw('a', text), lineOf('НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН, ИТОГ НИЖЕ', 'Маша'))
 })

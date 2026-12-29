@@ -13,7 +13,7 @@ const draftText = "Привет! Посмотрел логи за вчера: п
 func TestDrafts(t *testing.T) {
 	short := "`graft test ./internal/...`"
 	answer := "Черновик Ане:\n```\n" + draftText + "\n```\nКороткий " + short + " и в строке `" + strings.Repeat("слово ", 12) + "`."
-	got := Drafts(answer)
+	got := textsOf(Drafts(answer))
 	if len(got) != 2 {
 		t.Fatalf("Drafts = %d черновиков %q, ждали 2: блок и бэктики от 60 знаков", len(got), got)
 	}
@@ -27,7 +27,7 @@ func TestDrafts(t *testing.T) {
 
 func TestDraftsInlineInsideBlockOnce(t *testing.T) {
 	inline := "`" + strings.Repeat("внутри ", 12) + "`"
-	got := Drafts("```\n" + inline + "\n```")
+	got := textsOf(Drafts("```\n" + inline + "\n```"))
 	if len(got) != 1 {
 		t.Fatalf("Drafts = %q, ждали один блок без повтора бэктиков внутри", got)
 	}
@@ -46,10 +46,18 @@ func TestDraftsCodeBlocks(t *testing.T) {
 		"слова после ограды":      {"``` text title=x\nодин\n```", []string{"один"}},
 		"незакрытый блок":         {"Ане:\n```\nодин\nдва", []string{"один\nдва"}},
 	} {
-		if got := Drafts(tc.answer); !slices.Equal(got, tc.want) {
+		if got := textsOf(Drafts(tc.answer)); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: черновики %q, ждали %q", name, got, tc.want)
 		}
 	}
+}
+
+func textsOf(drafts []Text) []string {
+	var texts []string
+	for _, d := range drafts {
+		texts = append(texts, d.Text)
+	}
+	return texts
 }
 
 func TestMatchSent(t *testing.T) {
@@ -73,7 +81,7 @@ func TestMatchSent(t *testing.T) {
 		{"короче 60 знаков", SentMessage{Chat: "Аня", Date: at, Text: "платёж завис на стороне банка, повторная отправка ушла"}, false},
 	}
 	for _, c := range cases {
-		m, ok := MatchSent([]string{draftText}, []SentMessage{other, c.sent}, since, SentThreshold)
+		m, ok := MatchSent([]Text{{Text: draftText}}, []SentMessage{other, c.sent}, since, SentThreshold)
 		if ok != c.match {
 			t.Errorf("%s: совпадение %v (доля %.2f), ждали %v", c.name, ok, m.Share, c.match)
 		}
@@ -87,7 +95,7 @@ func TestMatchSentBest(t *testing.T) {
 	at := time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC)
 	edited := SentMessage{Chat: "Правка", Date: at, Text: strings.Replace(draftText, "к вечеру", "до вечера", 1)}
 	exact := SentMessage{Chat: "Дословно", Date: at, Text: draftText}
-	m, ok := MatchSent([]string{draftText}, []SentMessage{exact, edited}, at.Add(-time.Hour), SentThreshold)
+	m, ok := MatchSent([]Text{{Text: draftText}}, []SentMessage{exact, edited}, at.Add(-time.Hour), SentThreshold)
 	if !ok || m.Sent.Chat != "Дословно" || m.Share != 1 {
 		t.Fatalf("MatchSent = %+v %v, ждали дословное с долей 1", m, ok)
 	}
@@ -167,5 +175,73 @@ func TestRunSentMatch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Тексты по одному образцу двум людям: отправка одному другой не останавливает.
+// Чат личный или нет, reddy sent не говорит: в сомнении текст сверяют
+func TestRunSentToOtherPerson(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	empty := writeTranscript(t)
+	block := func(chat, answer string) Result {
+		load := func() ([]SentMessage, error) {
+			return []SentMessage{{Chat: chat, Date: now.Add(-time.Hour), Text: draftText}}, nil
+		}
+		got, err := runErr(Event{TranscriptPath: empty, LastMessage: answer, LoadSent: load, Now: now, Location: time.UTC})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	text := "\n```\n" + draftText + "\n```\nПроверил: a1234567890abcdef\n"
+	for _, tc := range []struct {
+		to, chat string
+		want     bool
+	}{
+		{"Олег Смирнов", "Maria Petrova", false},
+		{"Олег Смирнов, личный чат", "Мария Петрова", false},
+		{"Мария Смирнова", "Maria Petrova", false},
+		{"Мария Петрова", "Maria Petrova", true},
+		{"Маша Петрова (личка)", "Maria Petrova (vacation)", true},
+		{"Петрова Мария", "Maria Petrova | OOO", true},
+		{"Андрей Алексеевич", "Andrei Alekseevich", true},
+		{"Пётр Зелёный", "Petr Zeleny", true},
+		{"Олег Смирнов", "Shop <-> Pay dev chat", true},
+		{"Олег Смирнов", "SHOP INTERNAL  team chat", true},
+		{"Олег Смирнов", "Shop Support", true},
+		{"SHOP INTERNAL, Олег Смирнов", "Maria Petrova", true},
+		{"Олег", "Maria Petrova", true},
+		{"Маша", "Maria Petrova", true},
+	} {
+		if got := block(tc.chat, "ТЕКСТ ПРОВЕРЕН: "+tc.to+text); got.Block != tc.want {
+			t.Errorf("адресат %q, чат %q: остановка %v, ждали %v", tc.to, tc.chat, got.Block, tc.want)
+		}
+	}
+	// Адресат — из ближайшей пометки над текстом, итог без текста его не даёт
+	first := "ТЕКСТ ПРОВЕРЕН: Олег Смирнов\n```\nСовсем другой текст про созвон в четверг.\n```\n"
+	for answer, want := range map[string]bool{
+		first + "ТЕКСТ ПРОВЕРЕН: Мария Петрова" + text:      true,
+		first + "ПРОВЕРЕНО БЕЗ ПРАВОК: Олег Смирнов" + text: true,
+		"ЧЕРНОВИК, НА ПРОВЕРКЕ: Олег Смирнов" + text:        false,
+	} {
+		if got := block("Maria Petrova", answer); got.Block != want {
+			t.Errorf("%q: остановка %v, ждали %v", answer, got.Block, want)
+		}
+	}
+}
+
+// Возврат проверенного текста называет пометку, без которой рамка жёлтая
+func TestRunAsksForGreenMark(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	load := func() ([]SentMessage, error) {
+		return []SentMessage{{Chat: "Аня", Date: now.Add(-time.Hour), Text: draftText}}, nil
+	}
+	const green = "«ПРОВЕРЕНО БЕЗ ПРАВОК: Аня» и под ней «Проверил: a1234567890abcdef»"
+	for mark, want := range map[string]bool{"ТЕКСТ ПРОВЕРЕН": true, "ЧЕРНОВИК, НА ПРОВЕРКЕ": false} {
+		answer := mark + ": Аня\n```\n" + draftText + "\n```\nПроверил: a1234567890abcdef"
+		got, err := runErr(Event{TranscriptPath: writeTranscript(t), LastMessage: answer, LoadSent: load, Now: now, Location: time.UTC})
+		if err != nil || !got.Block || strings.Contains(got.Reason, green) != want {
+			t.Errorf("%s: %+v, %v", mark, got, err)
+		}
 	}
 }

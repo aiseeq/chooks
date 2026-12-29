@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aiseeq/akit/v2/mdfence"
+	"github.com/aiseeq/chooks/internal/claimcheck"
 )
 
 // Сверка черновиков ответа с тем, что пользователь уже отправил: агент не
@@ -44,6 +45,11 @@ type SentMessage struct {
 	Text string
 }
 
+// Text — черновик ответа и адресат из пометки над ним; пусто — не назван
+type Text struct {
+	To, Text string
+}
+
 // DraftMatch — черновик ответа, совпавший с отправленным
 type DraftMatch struct {
 	Sent  SentMessage
@@ -52,11 +58,13 @@ type DraftMatch struct {
 
 // Drafts — черновики ответа: сначала блоки кода, затем текст в бэктиках от 60
 // знаков вне их
-func Drafts(answer string) []string {
-	var blocks, inline, block []string
+func Drafts(answer string) []Text {
+	var blocks, inline []Text
+	var block []string
+	to := ""
 	finish := func() {
 		if len(block) > 0 {
-			blocks = append(blocks, strings.Join(block, "\n"))
+			blocks = append(blocks, Text{to, strings.Join(block, "\n")})
 			block = nil
 		}
 	}
@@ -67,8 +75,11 @@ func Drafts(answer string) []string {
 		case line.Block > 0:
 			block = append(block, line.Raw)
 		default:
+			if next, ok := claimcheck.MarkedFor(line.Raw); ok {
+				to = next
+			}
 			for _, m := range inlineDraft().FindAllStringSubmatch(line.Raw, -1) {
-				inline = append(inline, m[1])
+				inline = append(inline, Text{to, m[1]})
 			}
 		}
 	}
@@ -78,13 +89,14 @@ func Drafts(answer string) []string {
 
 // MatchSent — первый черновик, у которого доля общих шинглов с отправленным
 // после since (от меньшего из двух наборов) не ниже threshold и общих не
-// меньше minShared; доля от меньшего ловит и отправку части черновика
-func MatchSent(drafts []string, sent []SentMessage, since time.Time, threshold float64) (DraftMatch, bool) {
+// меньше minShared; доля от меньшего ловит и отправку части черновика. Письмо по
+// тому же образцу в личный чат другого человека — не отправка этого
+func MatchSent(drafts []Text, sent []SentMessage, since time.Time, threshold float64) (DraftMatch, bool) {
 	best := DraftMatch{}
 	for _, d := range drafts {
-		ds := shingles(d)
+		ds := shingles(d.Text)
 		for _, s := range sent {
-			if s.Date.Before(since) || len([]rune(s.Text)) < minDraft {
+			if s.Date.Before(since) || len([]rune(s.Text)) < minDraft || isOtherPerson(d.To, s.Chat) {
 				continue
 			}
 			ss := shingles(s.Text)

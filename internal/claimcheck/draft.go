@@ -118,6 +118,17 @@ func (d Draft) single() (mark Mark, ok bool) {
 	return mark, ok
 }
 
+// MarkedFor — адресат из строки с пометкой о тексте для людей. ok=false — пометки
+// в строке нет; у пометки итога текста под ней нет, и адресат пуст
+func MarkedFor(line string) (to string, ok bool) {
+	line = strings.TrimSpace(line)
+	rest, mark := afterMark(line)
+	if mark == draftMark || mark == verifiedMark {
+		return addressee(line, mark, rest), true
+	}
+	return "", mark != ""
+}
+
 // addressee — адресат после двоеточия в строке с пометкой; rest — её остаток
 func addressee(line, mark, rest string) string {
 	_, after, _ := strings.Cut(line, mark)

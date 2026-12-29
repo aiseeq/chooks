@@ -10,6 +10,8 @@
 //   ПРОВЕРЕНО БЕЗ ПРАВОК — рамка черновика зеленеет на месте, текст не повторяется;
 //   ТЕКСТ ПРОВЕРЕН — исправленный текст ниже: прежняя рамка красная, у нового зелёная;
 //   ЧЕРНОВИК СНЯТ — отправлять не надо: рамка красная.
+// Рамку, ушедшую за верх экрана, терминал не перерисовывает, поэтому итог стоит и
+// строкой с адресатом под тем ответом, который его принёс.
 // Зелёная бывает только после прошедшей сверки фактов. Строка «Проверил: <id>» без
 // пометки рамку не меняет: с ней пишут и «не отправляй».
 //
@@ -39,6 +41,7 @@ const LOOK = {
   returned: { label: 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН, ИТОГ НИЖЕ', color: 'red' },
   unchecked: { label: 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', color: 'red' },
   aborted: { label: 'НЕ ПРОВЕРЕНО, ХОД ПРЕРВАН', color: 'yellow' },
+  unmatched: { label: 'ТЕКСТ С ЭТИМ АДРЕСАТОМ НЕ НАЙДЕН', color: 'yellow' },
 }
 
 const norm = (text) => (text ?? '').split(/\s+/).filter(Boolean).join(' ')
@@ -74,7 +77,7 @@ async function ask($, args) {
 
 // Процесс запускается, только когда слова пометок в ответе есть
 async function marksOf($, answer) {
-  if (!['НА ПРОВЕРКЕ', 'ТЕКСТ ПРОВЕРЕН', 'Проверил:'].some((s) => answer.includes(s))) return {}
+  if (!['НА ПРОВЕРКЕ', 'ТЕКСТ ПРОВЕРЕН', 'БЕЗ ПРАВОК', 'Проверил:'].some((s) => answer.includes(s))) return {}
   return (await ask($, ['answer-marks', '--', answer])) ?? {}
 }
 
@@ -86,8 +89,8 @@ export function redOf(verdict) {
 
 const nameOf = (to) => norm((to ?? '').toLowerCase().replaceAll('ё', 'е').replace(/[^\p{L}\p{N}]+/gu, ' '))
 
-// Адресат без уточнения: «Маша** (версия 2)» — «Маша»
-const baseOf = (to) => nameOf((to ?? '').split(/\*\*|\(/)[0])
+// Адресат без уточнения: «Маша** (версия 2)» и «Маша, личный чат» — «Маша»
+const baseOf = (to) => nameOf((to ?? '').split(/\*\*|[(,]/)[0])
 
 // Уточнение бывает только у одной из пометок; два разных — разные тексты
 function isSame(a, b) {
@@ -97,18 +100,25 @@ function isSame(a, b) {
 
 // Раздаёт итоги агента черновикам: result у черновика — вид пометки. Итог
 // относится к своему адресату; адресата нет у итога или у черновика — только
-// когда ждёт один черновик и пришёл один такой итог. waiting меняется на месте
+// когда ждёт один черновик и пришёл один такой итог. waiting меняется на месте,
+// draft у итога — черновик, которому он достался
 export function resolve(waiting, results) {
   const pending = () => waiting.flatMap((w) => w.drafts).filter((d) => d.result === undefined)
   const rest = results.filter((r) => {
     // Подошёл нескольким по имени без уточнения — чей он, не узнать
     const alike = pending().filter((d) => isSame(d.to, r.to))
     const own = alike.findLast((d) => nameOf(d.to) === nameOf(r.to)) ?? (alike.length === 1 ? alike[0] : undefined)
-    if (own) own.result = r.kind
+    if (own) {
+      own.result = r.kind
+      r.draft = own
+    }
     return !own
   })
   const [only, ...others] = pending()
-  if (only && others.length === 0 && rest.length === 1 && !(nameOf(only.to) && nameOf(rest[0].to))) only.result = rest[0].kind
+  if (only && others.length === 0 && rest.length === 1 && !(nameOf(only.to) && nameOf(rest[0].to))) {
+    only.result = rest[0].kind
+    rest[0].draft = only
+  }
 }
 
 // Рамка ответа по итогам его черновиков; undefined — прежняя. Рамка у ответа одна:
@@ -116,6 +126,7 @@ export function resolve(waiting, results) {
 // после него — ответ на возврат. О факте, который остался непроверенным и после
 // возврата (unchecked), агенту не сообщают: такую красную итог не меняет
 export function frameOf(drafts, { kind, facts }) {
+  if (kind === 'passed') return undefined
   const has = (...results) => drafts.some((d) => results.includes(d.result))
   if (kind === 'returned') return drafts.length > 0 && drafts.every((d) => d.result === 'clean') ? 'passed' : undefined
   if (LOOK[kind]?.color === 'red') return undefined
@@ -123,6 +134,13 @@ export function frameOf(drafts, { kind, facts }) {
   if (has('stale')) return 'stale'
   if (drafts.length === 0 || has(undefined) || kind === 'aborted') return undefined
   return facts ? 'passed' : 'unread'
+}
+
+// Что показать у итога «без правок» о черновике d ответа с пометкой own
+function shownOf(d, own) {
+  const { kind, note } = (d.line && own.lines?.find((l) => l.to === d.to)) || own
+  const next = frameOf([d], { kind, facts: own.facts })
+  return next ? { kind: next, note: '' } : { kind, note: note ?? '' }
 }
 
 export function withMark(marks, mark) {
@@ -153,17 +171,36 @@ async function read($, { id, step }, fresh) {
 
 async function put($, { id, step }, mark, fresh) {
   const at = clock(await $.clock.now())
-  const { marks: before } = await read($, { id, step }, fresh)
-  const marks = withMark(before, { step, at, note: '', ...mark })
+  const { marks: before, own } = await read($, { id, step }, fresh)
+  const marks = withMark(before, { step, at, note: '', lines: own?.lines, ...mark })
   await twice(() => $.state.set({ plugin: 'answer-draft', key: 'frame', id }, marks))
   fresh.set(id, marks)
 }
 
-// Ожидающие итога; fresh — как у read
+// Ожидающие итога: { id, step, drafts }, у черновика line — его итог показывает не
+// рамка ответа, а строка с адресатом. fresh — как у read
 async function readWaiting($, fresh) {
   if (fresh.has('waiting')) return fresh.get('waiting')
   const { value } = await $.state.get({ plugin: 'answer-draft', key: 'waiting' })
   return value ?? []
+}
+
+// Последний итог каждого адресата, { to, kind, note }: агент повторяет его, когда
+// пользователь прежнего не увидел
+async function readDone($, fresh) {
+  if (fresh.has('done')) return fresh.get('done')
+  const { value } = await $.state.get({ plugin: 'answer-draft', key: 'done' })
+  return value ?? []
+}
+
+// texts — тексты тех же адресатов прежний итог отменяют; news — новые итоги
+async function putDone($, texts, news, fresh) {
+  const before = await readDone($, fresh)
+  const kept = before.filter((d) => ![...texts, ...news].some((t) => isSame(t.to, d.to)))
+  if (kept.length === before.length && news.length === 0) return
+  const done = [...kept, ...news.filter((n) => nameOf(n.to))].slice(-WAITING_KEPT)
+  await twice(() => $.state.set({ plugin: 'answer-draft', key: 'done' }, done))
+  fresh.set('done', done)
 }
 
 async function putWaiting($, list, fresh) {
@@ -172,9 +209,10 @@ async function putWaiting($, list, fresh) {
   fresh.set('waiting', waiting)
 }
 
-// Ответ, чья остановка не кончилась: { id, step, since, then, ready }, ready —
-// тексты «ТЕКСТ ПРОВЕРЕН» в нём, then —
-// пометка, если claim-stop не нашёл непроверенного факта. Лежит в состоянии, а не
+// Ответ, чья остановка не кончилась: { id, step, since, then, ready, isMixed }, ready —
+// тексты «ТЕКСТ ПРОВЕРЕН» в нём, then — пометка, если claim-stop не нашёл
+// непроверенного факта, isMixed — рядом новый черновик: рамка его, а у проверенных
+// текстов строки. Лежит в состоянии, а не
 // в переменной: перезагрузка мода его не теряет. Забывается только после записи
 // пометки, сорванную запись повторит следующее событие. Версия не даёт
 // запоздавшему событию стереть уже следующий ответ.
@@ -189,14 +227,27 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     const query = ['claim-verdict', '--session', await $.session.id(), '--since-ms', String(open.since)]
     const verdict = (await ask($, query)) ?? (await ask($, query))
     const isCompared = COMPARED.includes(verdict?.kind)
-    const mark = redOf(verdict) ?? calmOf(open, { isCompared, isOver: isEnd || !isOwn || verdict?.late, isAborted })
+    const calm = { isCompared, isOver: isEnd || !isOwn || verdict?.late, isAborted }
+    const mark = redOf(verdict) ?? calmOf(open, calm)
+    const { own } = await read($, open, fresh)
+    const ready = open.ready ?? []
+    // Проверенный текст рядом с черновиком: рамка ответа ждёт свежего агента, а он — нет
+    const text = open.isMixed ? (redOf(verdict) ?? calmOf({ then: 'passed' }, calm)) : mark
+    const at = clock(await $.clock.now())
+    const lines = open.isMixed ? own?.lines?.map((l) => (ready.some((r) => r.to === l.to) ? { ...l, at, note: '', ...text } : l)) : own?.lines
     // Черновик ждёт свежего агента, а прошла ли сверка фактов, понадобится его итогу
-    if (mark) await put($, open, mark, fresh)
-    else await put($, open, { ...(await read($, open, fresh)).own, facts: isCompared }, fresh)
-    // Проверенный текст вернули: он, как черновик, ждёт, что факт подтвердят
-    if (mark?.kind === 'returned' && open.ready?.length) {
+    await put($, open, { ...(mark ?? own), facts: isCompared, lines }, fresh)
+    if (ready.length > 0) {
       const waiting = await readWaiting($, fresh)
-      await putWaiting($, [...waiting.filter((w) => w.step !== open.step), { id: open.id, step: open.step, drafts: open.ready }], fresh)
+      const isWaiting = text.kind !== 'passed'
+      // Проверенный текст вернули: он, как черновик, ждёт подтверждения
+      const drafts = [
+        ...(waiting.find((w) => w.step === open.step)?.drafts ?? []).filter((d) => !ready.some((r) => r.to === d.to)),
+        ...(isWaiting ? ready.map(({ to }) => ({ to, line: open.isMixed })) : []),
+      ]
+      const others = waiting.filter((w) => w.step !== open.step)
+      await putWaiting($, drafts.length > 0 ? [...others, { id: open.id, step: open.step, drafts }] : others, fresh)
+      if (!isWaiting) await putDone($, [], ready.map(({ to }) => ({ to, kind: 'passed', note: '' })), fresh)
     }
     // Исход не прочитан: его спросит ещё раз следующий запрос
     const rest = isEnd && verdict === undefined && !isAborted ? open : null
@@ -224,7 +275,8 @@ async function mark($, answer, step, fresh) {
   // Прежний chooks marks не отдаёт: черновик ждёт без адресата, итоги не видны
   const { draft, verified, checked, marks = draft ? [{ kind: 'draft', to: '' }] : [] } = await marksOf($, answer)
   const results = marks.filter((m) => m.kind !== 'draft' && m.checked)
-  if (!draft && !verified && results.length === 0) return
+  const bare = marks.filter((m) => m.kind === 'clean' && !m.checked)
+  if (!draft && !verified && results.length + bare.length === 0) return
   try {
     const prior = structuredClone(await readWaiting($, fresh))
     // Записи прежнего мода составом черновиков не богаты
@@ -233,30 +285,47 @@ async function mark($, answer, step, fresh) {
     const drafts = marks.filter((m) => m.kind === 'draft').map(({ to }) => ({ to }))
     // Новый текст тому же адресату: прежнему итога уже не будет
     for (const d of prior.flatMap((w) => w.drafts)) if (d.result === undefined && drafts.some((n) => isSame(n.to, d.to))) d.result = 'stale'
+    const at = clock(await $.clock.now())
     let waiting = []
     for (const w of prior) {
       let isWritten = true
       try {
         const { own } = await read($, w, fresh)
-        const kind = own && frameOf(w.drafts, own)
-        if (kind && kind !== own.kind) await put($, w, { kind, facts: own.facts }, fresh)
+        for (const d of w.drafts) d.shown = own && shownOf(d, own)
+        const kind = own && frameOf(w.drafts.filter((d) => !d.line), own)
+        const lines = own?.lines?.map((l) => {
+          const d = w.drafts.find((d) => d.line && d.result && d.to === l.to)
+          return d && d.shown.kind !== l.kind ? { ...l, at, ...d.shown } : l
+        })
+        const isMoved = lines?.some((l, i) => l !== own.lines[i])
+        if (kind && kind !== own.kind) await put($, w, { kind, facts: own.facts, lines }, fresh)
+        else if (isMoved) await put($, w, { ...own, lines }, fresh)
       } catch (err) {
         $.ui.log('draft result not shown: ' + err, { to: 'debug' })
         isWritten = false
       }
-      if (!isWritten || w.drafts.some((d) => d.result === undefined)) waiting.push(w)
+      if (!isWritten || w.drafts.some((d) => d.result === undefined)) waiting.push({ ...w, drafts: w.drafts.map(({ shown, ...d }) => d) })
     }
+    const done = await readDone($, fresh)
+    const isPending = (to) => waiting.some((w) => w.drafts.some((d) => d.result === undefined && isSame(d.to, to)))
+    const said = results.filter((r) => r.kind === 'clean').map(({ to, draft: d }) => {
+      const known = d ? d.shown : isPending(to) ? undefined : done.findLast((n) => isSame(n.to, to))
+      return { to: d?.to || to, at, kind: known?.kind ?? 'unmatched', note: known?.note ?? '' }
+    })
+    const ready = marks.filter((m) => m.kind === 'fixed' && (!draft || m.checked)).map(({ to }) => ({ to }))
+    const beside = draft ? marks.filter((m) => m.kind === 'fixed').map((m) => ({ to: m.to, at, kind: m.checked ? 'comparing' : 'unnumbered', note: '' })) : []
+    const lines = [...said, ...bare.map(({ to }) => ({ to, at, kind: 'unnumbered', note: '' })), ...beside]
+    await putDone($, marks.filter((m) => m.kind !== 'clean'), said.filter((l) => l.kind !== 'unmatched').map(({ to, kind, note }) => ({ to, kind, note })), fresh)
+    const own = { id: keyOf(answer), step }
     if (draft || verified) {
-      const own = { id: keyOf(answer), step }
-      // Рамка у ответа одна: с новым черновиком рядом зелёной она не станет
+      // Рамка у ответа одна: с новым черновиком рядом она его
       const isNumbered = checked && marks.every((m) => m.kind !== 'fixed' || m.checked)
       const then = draft ? undefined : isNumbered ? 'passed' : 'unnumbered'
-      const ready = draft ? [] : marks.filter((m) => m.kind === 'fixed').map(({ to }) => ({ to }))
       const since = await $.clock.now()
-      await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, { ...own, since, then, ready }))
-      await put($, own, { kind: draft ? 'checking' : 'comparing' }, fresh)
+      await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, { ...own, since, then, ready, isMixed: draft }))
+      await put($, own, { kind: draft ? 'checking' : 'comparing', lines }, fresh)
       if (draft) waiting = [...waiting, { ...own, drafts }]
-    }
+    } else if (lines.length > 0) await put($, own, { lines }, fresh)
     await putWaiting($, waiting, fresh)
   } catch (err) {
     // Рамка не важнее ответа: сбой записи ход не срывает
@@ -299,13 +368,17 @@ export function register(on) {
     const own = firstDrawn.get(e.requestId)
     const mark = value?.find((m) => m.step === own) ?? (value?.length === 1 && !seen.has(value[0].step) ? value[0] : undefined)
     const look = LOOK[mark?.kind]
-    if (look === undefined) return drawn
+    const lines = (mark?.lines ?? []).filter((l) => LOOK[l.kind])
+    if (look === undefined && lines.length === 0) return drawn
     const { Box, Text } = $.ui.resolve(e)
-    const checking = mark.kind === 'checking' || mark.kind === 'comparing'
-    const line = '=== ' + look.label + ' === ' + mark.at + ' ===' + (mark.note ? ' «' + mark.note + '»' : '')
+    const row = ({ kind, at, note, to }) => {
+      const line = '=== ' + LOOK[kind].label + (to ? ': ' + norm(to).slice(0, 60) : '') + ' === ' + at + ' ===' + (note ? ' «' + note + '»' : '')
+      return Text({ color: LOOK[kind].color, bold: kind === 'checking' || kind === 'comparing', wrap: 'truncate-end', children: [line] })
+    }
     // Только под текстом: он уже нарисован, и строка над ним сдвинула бы его. Верх
     // длинного текста за экраном не перерисовывается, строка на границе вышла бы дважды
-    // или пропала. По той же причине высота рамки постоянна: одна строка
-    return Box({ flexDirection: 'column', children: [drawn, Text({ color: look.color, bold: checking, wrap: 'truncate-end', children: [line] })] })
+    // или пропала. По той же причине высота рамки постоянна: строка ответа и по
+    // строке на итог, все сразу
+    return Box({ flexDirection: 'column', children: [drawn, ...(look ? [row(mark)] : []), ...lines.map(row)] })
   })
 }

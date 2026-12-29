@@ -1,9 +1,11 @@
 declare module 'claude-code' {
+  type AnswerDraftLine = { to: string; kind: string; at: string; note: string }
   interface PluginState {
     'answer-draft': {
-      frame: StateFamily<{ step: string; kind: string; at: string; note: string }[]>
-      open: { id: string; step: string; since: number; then?: string } | null
-      waiting: { id: string; step: string }[]
+      frame: StateFamily<{ step: string; kind?: string; at: string; note: string; facts?: boolean; lines?: AnswerDraftLine[] }[]>
+      open: { id: string; step: string; since: number; then?: string; ready?: { to: string }[]; isMixed?: boolean } | null
+      waiting: { id: string; step: string; drafts?: { to: string; line?: boolean }[] }[]
+      done: { to: string; kind: string; note: string }[]
     }
   }
 }

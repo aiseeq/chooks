@@ -314,7 +314,7 @@ test('без правок: черновик зеленеет на месте, т
   assert.match(await s.draw('a', text), /^ЧЕРНОВИК, НА ПРОВЕРКЕ: <Маша> текст\n=== ПРОВЕРЕНО === \d\d:\d\d ===$/)
   assert.equal(s.color(), 'green')
   await s.complete()
-  assert.equal(await s.draw('b', result), result)
+  assert.match(await s.draw('b', result), /\n=== ПРОВЕРЕНО: Маша === \d\d:\d\d ===$/)
   assert.deepEqual(s.state.get('waiting'), [])
 })
 
@@ -704,4 +704,130 @@ test('возврат из-за времени рядом с текстом ра�
     await s.draw('a', FULL)
     assert.equal(s.color(), want, `late ${late}`)
   }
+})
+
+// Рамку, ушедшую за верх экрана, терминал не перерисовывает: пользователь видит
+// итог только у свежего ответа
+const lineOf = (label, to) => new RegExp(`\\n=== ${label}: ${to} === \\d\\d:\\d\\d ===`)
+
+test('итог без текста: у самого ответа строка с адресатом', async () => {
+  const text = DRAFT + '<Маша> текст'
+  const result = CLEAN + '<Маша>' + CHECKED
+  const cases = [
+    [{ kind: 'passed' }, result, 'ПРОВЕРЕНО', 'green'],
+    [{ kind: 'returned', note: 'факт' }, result, 'ПРОВЕРЕНО', 'green'],
+    [{ kind: 'unchecked', note: 'факт' }, result, 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', 'red'],
+    [{ kind: 'failed' }, result, 'ИТОГ СВЕРКИ ФАКТОВ НЕ ПОЛУЧЕН', 'yellow'],
+    [{ kind: 'passed' }, CLEAN + '<Маша>', 'НЕТ НОМЕРА ПРОВЕРКИ, ТЕКСТ СЧИТАЙ ЧЕРНОВИКОМ', 'yellow'],
+  ]
+  for (const [verdict, answer, label, color] of cases) {
+    const s = session({ verdict })
+    await s.step(text, { turnId: 't' })
+    await s.draw('a', text)
+    await s.step('Проверил по коду.', { turnId: 't' })
+    await s.complete()
+    s.verdict({ kind: 'nofact' })
+    await s.step(answer, { turnId: 'u' })
+    assert.match(await s.draw('b', answer), lineOf(label, 'Маша'))
+    assert.equal(s.color(), color)
+    await s.complete()
+    assert.match(await s.draw('b', answer), lineOf(label, 'Маша'))
+  }
+})
+
+test('повторный итог и итог неизвестному адресату видны у ответа', async () => {
+  for (const first of [DRAFT + '<Маша> текст', READY + '<Маша> текст' + CHECKED]) {
+    const s = session()
+    await s.step(first)
+    await s.draw('a', first)
+    await s.complete()
+    for (const [id, said] of [['b', ''], ['c', 'Ещё раз. ']]) {
+      await s.step(said + CLEAN + '<Маша>' + CHECKED)
+      assert.match(await s.draw(id, said + CLEAN + '<Маша>' + CHECKED), lineOf('ПРОВЕРЕНО', 'Маша'))
+      assert.equal(s.color(), 'green')
+    }
+    const other = CLEAN + '<Олег>' + CHECKED
+    await s.step(other)
+    assert.match(await s.draw('d', other), lineOf('ТЕКСТ С ЭТИМ АДРЕСАТОМ НЕ НАЙДЕН', 'Олег'))
+    assert.equal(s.color(), 'yellow')
+    // Новая версия ещё не проверена: прежняя зелёная к ней не относится
+    await s.step(DRAFT + '<Маша> новый', { turnId: 'n' })
+    s.verdict({ kind: 'failed' })
+    await s.complete()
+    await s.step(CLEAN + '<Маша>' + CHECKED + ' ')
+    assert.doesNotMatch(await s.draw('e', CLEAN + '<Маша>' + CHECKED + ' '), /=== ПРОВЕРЕНО/)
+  }
+})
+
+test('снятый и исправленный тексты прежней зелёной не дают', async () => {
+  const s = session()
+  await s.step(DRAFT + '<Маша> текст')
+  await s.complete()
+  await s.step(CLEAN + '<Маша>' + CHECKED)
+  await s.step(DROPPED + '<Маша>' + CHECKED)
+  const again = 'Итог. ' + CLEAN + '<Маша>' + CHECKED
+  await s.step(again)
+  assert.match(await s.draw('b', again), lineOf('ТЕКСТ С ЭТИМ АДРЕСАТОМ НЕ НАЙДЕН', 'Маша'))
+})
+
+test('проверенный текст вернул другой Stop-хук: итог зеленит его и виден внизу', async () => {
+  const text = READY + '<Маша> один ' + READY + '<Олег> два' + CHECKED
+  for (const [verdict, label, want, color] of [[{ kind: 'passed' }, 'ПРОВЕРЕНО', GREEN, 'green'], [{ kind: 'failed' }, 'ИТОГ СВЕРКИ ФАКТОВ НЕ ПОЛУЧЕН', /НЕ ПОЛУЧЕН/, 'yellow']]) {
+    const s = session({ verdict })
+    await s.step(text.replace('один ', 'один' + CHECKED + ' '), { turnId: 't' })
+    const shown = text.replace('один ', 'один' + CHECKED + ' ')
+    await s.draw('a', shown)
+    await s.step('Сверяю.', { turnId: 't', toolUses: [{}] })
+    assert.match(await s.draw('a', shown), /ОТВЕТ ВОЗВРАЩЁН НА ДОРАБОТКУ/)
+    const result = CLEAN + '<Маша>' + CHECKED + ' ' + CLEAN + '<Олег>' + CHECKED
+    await s.step(result, { turnId: 't' })
+    assert.match(await s.draw('a', shown), want)
+    const drawn = await s.draw('b', result)
+    for (const to of ['Маша', 'Олег']) assert.match(drawn, lineOf(label, to))
+    assert.equal(s.color(), color)
+  }
+})
+
+test('проверенный текст рядом с новым черновиком: у него своя строка', async () => {
+  const text = READY + '<Маша> один' + CHECKED + ' ' + DRAFT + '<Олег> два'
+  const s = session()
+  await s.step(text, { turnId: 't' })
+  assert.match(await s.draw('a', text), lineOf('ТЕКСТ ПРОВЕРЕН === СВЕРЯЮ ФАКТЫ', 'Маша'))
+  const height = (await s.draw('a', text)).split('\n').length
+  await s.complete()
+  const drawn = await s.draw('a', text)
+  assert.match(drawn, lineOf('ПРОВЕРЕНО', 'Маша'))
+  assert.match(drawn, FRAME)
+  assert.equal(drawn.split('\n').length, height)
+  await s.step(CLEAN + '<Олег>' + CHECKED)
+  assert.match(await s.draw('a', text), GREEN)
+  assert.match(await s.draw('a', text), lineOf('ПРОВЕРЕНО', 'Маша'))
+
+  // Ответ вернули: строка ждёт итога своему адресату
+  for (const [verdict, label] of [[{ kind: 'returned', note: 'факт' }, 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН, ИТОГ НИЖЕ'], [{ kind: 'nofact' }, 'ОТВЕТ ВОЗВРАЩЁН НА ДОРАБОТКУ, ИТОГ НИЖЕ']]) {
+    const r = session({ verdict })
+    await r.step(text, { turnId: 't' })
+    await r.draw('a', text)
+    await r.step('Сверяю.', { turnId: 't', toolUses: [{}] })
+    assert.match(await r.draw('a', text), lineOf(label, 'Маша'))
+    const result = CLEAN + '<Маша>' + CHECKED
+    await r.step(result, { turnId: 't' })
+    assert.match(await r.draw('a', text), lineOf('ПРОВЕРЕНО', 'Маша'))
+    assert.match(await r.draw('b', result), lineOf('ПРОВЕРЕНО', 'Маша'))
+    assert.doesNotMatch(await r.draw('a', text), GREEN)
+    // Второй итог строку первого не портит
+    await r.step(CLEAN + '<Олег>' + CHECKED, { turnId: 't' })
+    assert.match(await r.draw('a', text), GREEN)
+    assert.match(await r.draw('a', text), lineOf('ПРОВЕРЕНО', 'Маша'))
+  }
+})
+
+test('уточнение адресата через запятую итогу не мешает', async () => {
+  const s = session()
+  const text = DRAFT + '<Маша, личный чат> текст'
+  await s.step(text)
+  await s.draw('a', text)
+  await s.complete()
+  await s.step(CLEAN + '<Маша>' + CHECKED)
+  assert.match(await s.draw('a', text), GREEN)
 })

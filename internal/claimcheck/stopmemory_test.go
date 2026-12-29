@@ -184,6 +184,23 @@ func TestStopReturnAsksForGreenMark(t *testing.T) {
 	}
 }
 
+// Проверенных текстов два: возврат просит пометку для каждого
+func TestGreenAskNamesEveryText(t *testing.T) {
+	id := "\nПроверил: " + reviewID + "\n"
+	got := GreenAsk("ТЕКСТ ПРОВЕРЕН: Маша\nодин" + id + "ТЕКСТ ПРОВЕРЕН: Олег\nдва" + id + "ТЕКСТ ПРОВЕРЕН: Пётр\nбез номера\nЧЕРНОВИК, НА ПРОВЕРКЕ: Анна\nтри")
+	for _, want := range []string{"«ПРОВЕРЕНО БЕЗ ПРАВОК: Маша»", "«ПРОВЕРЕНО БЕЗ ПРАВОК: Олег»"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("просьба без %s: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "Пётр") || strings.Contains(got, "Анна") {
+		t.Errorf("просьба о непроверенном тексте: %s", got)
+	}
+	if got := GreenAsk("Готово."); got != "" {
+		t.Errorf("просьба без текста: %s", got)
+	}
+}
+
 // Время встречи в проверенном тексте верно: возврат просит ту же пометку, и
 // ответ с ней второй раз из-за времени не возвращается
 func TestStopLateInReadyTextAsksForGreenMark(t *testing.T) {

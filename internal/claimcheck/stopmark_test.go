@@ -54,6 +54,18 @@ func TestReadStopMark(t *testing.T) {
 	}
 }
 
+// Источник назван в самом тексте: хук ответ пропустил, и рамка не красная
+func TestReadStopMarkSourceInText(t *testing.T) {
+	const text = "Олег подтвердил встречу: https://example.com/meeting/7."
+	s := newTalk(t, firstOf("Олег подтвердил встречу"))
+	if got := s.stop(pendingTo, "Маша", text, false); got.Block {
+		t.Fatalf("source beside the claim, but blocked: %+v", got)
+	}
+	if mark, err := ReadStopMark(s.hook.StateDir, "s1", time.Time{}); err != nil || mark.Kind != MarkMarked {
+		t.Fatalf("mark %+v, err %v, want %s", mark, err, MarkMarked)
+	}
+}
+
 // Время записи несёт свой сдвиг: летом и зимой начало остановки сверяется с
 // ним, а не с часом, вычтенным заранее
 func TestReadStopMarkUsesOffset(t *testing.T) {

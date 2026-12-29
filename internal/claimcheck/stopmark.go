@@ -85,6 +85,9 @@ func (e Entry) judgedMark() StopMark {
 		return StopMark{Kind: MarkReturned, Note: strings.TrimSpace(*e.Final)}
 	case e.Outcome != OutcomePass && e.Outcome != OutcomeSecondAnswer, e.Final == nil:
 		return StopMark{Kind: MarkFailed}
+	case e.openFinal() && e.Outcome == OutcomePass && !e.Second:
+		// Хук пропустил ответ сам: источник стоит в тексте рядом с утверждением
+		return StopMark{Kind: MarkMarked}
 	case e.openFinal():
 		return StopMark{Kind: MarkUnchecked, Note: strings.TrimSpace(*e.Final)}
 	case strings.TrimSpace(*e.Final) == "":

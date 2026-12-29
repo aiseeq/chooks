@@ -626,18 +626,38 @@ func draftReason(e Entry, text string, found Draft) string {
 		"Пользователь этот текст уже видит и может отправить: проверь утверждение и ответь сразу, до другой работы. "+
 		"Подтвердилось — одна короткая строка: чем и когда проверено; текст не повторяй.%s "+
 		"Неверно — одной фразой назови, что было неверно, и дай исправленный текст целиком под пометкой «%s»: его проверяют заново. "+
+		"Когда свежий агент его пропустит, снова дай весь текст, над ним «%s: <адресат>», под ним «Проверил: <id>»: от одной строки «%s» рамка может остаться красной. "+
 		"Проверить нечем — назови источник в самом тексте или скажи одной строкой, что именно не проверено.",
-		*e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), greenAsk(found), draftMark)
+		*e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), greenAsk(found), draftMark, verifiedMark, cleanMark)
 }
 
 // greenAsk — просьба о пометке, по которой рамка возвращённого текста зеленеет;
-// пусто — текст ещё не проверен свежим агентом
+// пусто — проверенного свежим агентом текста с адресатом в ответе нет
 func greenAsk(found Draft) string {
-	mark, ok := found.single()
-	if !ok || mark.Kind != markKinds[verifiedMark] || !mark.Checked {
+	var asks []string
+	for _, m := range found.Marks {
+		if m.Kind == markKinds[verifiedMark] && m.Checked && m.To != "" {
+			asks = append(asks, "«"+cleanMark+": "+m.To+"»")
+		}
+	}
+	switch len(asks) {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf(" После неё — строка %s и под ней «Проверил: %s», тогда рамка на экране станет зелёной.", asks[0], found.Reviews[len(found.Reviews)-1])
+	}
+	return fmt.Sprintf(" После неё — строка на каждый текст, который остаётся в силе: %s, и под каждой «Проверил: <id>» с номером её проверки, тогда рамка на экране станет зелёной.",
+		strings.Join(asks, ", "))
+}
+
+// GreenAsk — та же просьба для возврата не из-за фактов: агент сверил замечание,
+// и текст остаётся в силе
+func GreenAsk(answer string) string {
+	ask := greenAsk(FindDraft(answer))
+	if ask == "" {
 		return ""
 	}
-	return fmt.Sprintf(" После неё — строка «%s: %s» и под ней «Проверил: %s», тогда рамка на экране станет зелёной.", cleanMark, mark.To, found.Reviews[len(found.Reviews)-1])
+	return "Рамка проверенного текста на экране после возврата жёлтая, и пользователь его не отправит. Текст остаётся в силе — ответь одной короткой строкой, что сверено." + ask
 }
 
 // sourceMark — источник или пометка в тексте: ссылка на страницу, номер

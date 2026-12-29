@@ -19,6 +19,7 @@ import (
 
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/akit/v2/transcript"
+	"github.com/aiseeq/chooks/internal/claimcheck"
 )
 
 // claim — фраза о неотправленном тексте без существительного: «ещё не
@@ -289,6 +290,9 @@ func Run(event Event) Result {
 	}
 	// Обе причины — одной остановкой: повторный Stop пропускается
 	if len(reasons) > 0 {
+		if ask := claimcheck.GreenAsk(event.LastMessage); ask != "" {
+			reasons = append(reasons, ask)
+		}
 		result.Block, result.Reason = true, strings.Join(reasons, "\n\n")
 	}
 	result.Failure = errors.Join(errs...)

@@ -131,12 +131,14 @@ export function resolve(waiting, results) {
   }
 }
 
-// «ПОДТВЕРДИЛОСЬ» относится к последнему ответу того же хода turn, который вернули, и к
-// тем его текстам, что с номером проверки. named — пометки этого же ответа: у
-// названного в них адресата свой итог. Отдаёт подтверждённые тексты
-export function confirm(waiting, turn, named) {
-  const returned = waiting.findLast((w) => w.step?.startsWith(turn + ':') && w.drafts.some((d) => d.isNumbered))
-  const drafts = (returned?.drafts ?? []).filter((d) => d.isNumbered && d.result === undefined && !named.some((m) => isSame(m.to, d.to)))
+// «ПОДТВЕРДИЛОСЬ» относится к ответу прямо перед ним, last, если его вернули в том же
+// ходе turn, и к тем его текстам, что с номером проверки. named — пометки этого же
+// ответа: у названного в них адресата свой итог, а без адресата это может быть тот же
+// текст. Отдаёт подтверждённые тексты
+export function confirm(waiting, turn, last, named) {
+  const returned = last?.startsWith(turn + ':') ? waiting.find((w) => w.step === last) : undefined
+  const mayBe = (m, d) => nameOf(m.to) === '' || nameOf(d.to) === '' || isSame(m.to, d.to)
+  const drafts = (returned?.drafts ?? []).filter((d) => d.isNumbered && d.result === undefined && !named.some((m) => mayBe(m, d)))
   for (const d of drafts) d.result = 'clean'
   return drafts
 }
@@ -304,6 +306,20 @@ function calmOf({ then }, { isCompared, isOver, isAborted }) {
   return { kind: isCompared ? 'passed' : 'unread' }
 }
 
+// Запрос, чей ответ в сессии последний: к нему относится «ПОДТВЕРДИЛОСЬ»
+async function readLast($) {
+  const { value } = await $.state.get({ plugin: 'answer-draft', key: 'last' })
+  return value ?? undefined
+}
+
+async function putLast($, step) {
+  try {
+    await twice(() => $.state.set({ plugin: 'answer-draft', key: 'last' }, step))
+  } catch (err) {
+    $.ui.log('last answer not stored: ' + err, { to: 'debug' })
+  }
+}
+
 // Ответ готов, Stop-хуки ещё не запускались. Итоги агента относятся к прежним
 // черновикам, новый черновик этого же ответа ждёт своего
 async function mark($, answer, step, fresh) {
@@ -318,7 +334,7 @@ async function mark($, answer, step, fresh) {
     // Записи прежнего мода составом черновиков не богаты
     for (const w of prior) w.drafts ??= [{ to: '' }]
     resolve(prior, results)
-    const confirmed = isConfirmed ? confirm(prior, step.slice(0, step.lastIndexOf(':')), marks.filter((m) => m.kind !== 'confirmed')) : []
+    const confirmed = isConfirmed ? confirm(prior, step.slice(0, step.lastIndexOf(':')), await readLast($), marks.filter((m) => m.kind !== 'confirmed')) : []
     const drafts = marks.filter((m) => m.kind === 'draft').map(({ to }) => ({ to }))
     // Новый текст тому же адресату: прежнему итога уже не будет
     for (const d of prior.flatMap((w) => w.drafts)) if (d.result === undefined && drafts.some((n) => isSame(n.to, d.to))) d.result = 'stale'
@@ -396,7 +412,11 @@ export function register(on) {
       seen.add(step)
     }
     const result = yield* next(e)
-    if (isMainAnswer(e, result)) await mark($, result.answer, e.turnId + ':' + e.index, fresh)
+    if (isMainAnswer(e, result)) {
+      const own = e.turnId + ':' + e.index
+      await mark($, result.answer, own, fresh)
+      await putLast($, own)
+    }
     return result
   })
 

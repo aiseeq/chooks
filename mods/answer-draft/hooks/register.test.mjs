@@ -974,3 +974,27 @@ test('подтвердилось рядом с исправленным текс
   assert.match(await s.draw('b', answer), /=== ПРОВЕРЕНО: Маша, Пётр ===/)
   assert.match(await s.draw('b', answer), /НА ПРОВЕРКЕ: Олег/)
 })
+
+test('подтвердилось относится только к ответу прямо перед ним', async () => {
+  const line = UPHELD + 'журнал'
+  for (const between of [READY + '<Анна> без номера', 'Обычный ответ.']) {
+    const s = session({ verdict: { kind: 'returned', note: 'факт' } })
+    await s.step(THREE, { turnId: 't' })
+    await s.draw('a', THREE)
+    await s.step(between, { turnId: 't' })
+    await s.step(line, { turnId: 't' })
+    assert.match(await s.draw('a', THREE), /НЕ ОТПРАВЛЯЙ/, between)
+    assert.equal(await s.draw('b', line), line)
+  }
+})
+
+test('подтвердилось рядом с новым текстом, адресат не назван: прежний не зеленеет', async () => {
+  for (const [old, fresh] of [['', ''], ['<Маша> ', ''], ['', '<Маша> ']]) {
+    const s = session({ verdict: { kind: 'returned', note: 'факт' } })
+    const first = READY + old + 'текст' + CHECKED
+    await s.step(first, { turnId: 't' })
+    await s.draw('a', first)
+    await s.step(UPHELD + 'сверено\n' + DRAFT + fresh + 'новый', { turnId: 't' })
+    assert.doesNotMatch(await s.draw('a', first), GREEN)
+  }
+})

@@ -248,6 +248,7 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 	started := h.now()
 	entry := Entry{Time: started.Format(time.RFC3339), Session: event.Name, SessionID: event.SessionID,
 		Transcript: event.TranscriptPath, Event: EventStop, Prompt: h.Prompt}
+	started = h.answerClock(event.LastMessage, started)
 	late := h.stopLateMarks(event, started)
 	if event.Draft == "" {
 		return h.stopPlain(entry, event, late, started)
@@ -359,6 +360,30 @@ func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, sta
 	return draftReason(*entry, event.Draft, found), nil
 }
 
+// cyprusZone — пояс пометки «по Кипру»
+const cyprusZone = "Asia/Nicosia"
+
+// namesCyprus — в тексте есть «по Кипру», при любом регистре и пробелах
+func namesCyprus(text string) bool {
+	return strings.Contains(strings.ToLower(strings.Join(strings.Fields(text), " ")), "по кипру")
+}
+
+// answerClock — время отправки в поясе ответа. Если в ответе есть «по Кипру»,
+// то и время без пометки в нём кипрское: пометку у одного из времён агент
+// пропускает, а время верное. Письмам пояс не меняется: без пометки в них
+// время машины
+func (h Hook) answerClock(answer string, sent time.Time) time.Time {
+	if !namesCyprus(answer) {
+		return sent
+	}
+	loc, err := time.LoadLocation(cyprusZone)
+	if err != nil {
+		h.warn("claim check answer time zone not loaded", "error", err)
+		return sent
+	}
+	return sent.In(loc)
+}
+
 // stopLateMarks — метки ответа и текста для людей в нём позже отправки. Текст
 // сверяется и отдельно: в ответе он часто стоит в кавычках кода, а метки в них
 // считаются цитатой. Второй ответ в одну строку — объяснение, что это за время
@@ -421,13 +446,15 @@ func lateBesideReason(late []TimeMark, sent time.Time) string {
 	return fmt.Sprintf("Время в ответе позже его отправки в %s: %s. Учти это в том же ответе, отдельного не пиши. Если это время проверки, выполни %s, перепроверь факт и поставь время из вывода, а ошибочное не повторяй. Если это время будущего события (срок, таймер), назови его сроком.", clock, quoteLate(late), command)
 }
 
-// lateClock — время отправки в поясе первой метки и команда, которая его даёт
+// lateClock — время отправки в поясе первой метки и команда, которая его даёт;
+// у метки без пояса — пояс sent
 func lateClock(late []TimeMark, sent time.Time) (clock, command string) {
-	text := strings.ToLower(strings.Join(strings.Fields(late[0].Text), " "))
+	const cyprusFormat, cyprusDate = "15:04:05 по Кипру", "TZ=" + cyprusZone + " date"
+	text := strings.ToLower(late[0].Text)
 	switch {
-	case strings.Contains(text, "по кипру"):
-		if loc, err := time.LoadLocation("Asia/Nicosia"); err == nil {
-			return sent.In(loc).Format("15:04:05 по Кипру"), "TZ=Asia/Nicosia date"
+	case namesCyprus(text):
+		if loc, err := time.LoadLocation(cyprusZone); err == nil {
+			return sent.In(loc).Format(cyprusFormat), cyprusDate
 		}
 	case strings.Contains(text, "мск"):
 		if loc, err := time.LoadLocation("Europe/Moscow"); err == nil {
@@ -437,6 +464,8 @@ func lateClock(late []TimeMark, sent time.Time) (clock, command string) {
 		return sent.UTC().Format("15:04:05 UTC"), "date -u"
 	case strings.Contains(text, "cet"):
 		return sent.In(time.FixedZone("CET", 3600)).Format("15:04:05 CET"), "date"
+	case sent.Location().String() == cyprusZone:
+		return sent.Format(cyprusFormat), cyprusDate
 	}
 	return sent.Format("15:04:05"), "date"
 }

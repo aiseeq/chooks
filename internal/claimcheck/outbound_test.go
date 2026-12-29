@@ -110,9 +110,28 @@ func TestOutboundReason(t *testing.T) {
 	}
 }
 
-// Метка «на ЧЧ:ММ» позже отправки — отказ без судьи, как у письма
-func TestOutboundLateMarkWithoutJudge(t *testing.T) {
-	judge := &outboundJudge{reply: func(string) string { return `{"final":"","sourced":true,"marked":false,"evidence":""}` }}
+// Отказы соседним текстам хода не снимают проверку со следующего
+func TestOutboundEachTextJudged(t *testing.T) {
+	judge := &outboundJudge{reply: func(answer string) string {
+		return fmt.Sprintf(`{"final":%q,"sourced":false,"marked":false,"evidence":"вывод команды"}`, answer)
+	}}
+	h := testHook(t, judge)
+	h.Prompt = PromptOutbound
+	path := outboundTranscript(t, "curl -X POST $J/rest/api/3/issue/PROJ-1/comment -d @/tmp/c.json")
+	for i, text := range []string{"выкачено", "проверено", "согласовано", "оплачено"} {
+		got := h.Outbound(context.Background(), OutboundEvent{SessionID: "s1", TranscriptPath: path, ToolUseID: "out1", Channel: "jira", Text: text})
+		if !got.Block || got.Result != OutcomeDeny || judge.calls != i+1 {
+			t.Fatalf("text %d: %+v, judge calls %d", i+1, got, judge.calls)
+		}
+	}
+}
+
+// Метка «на ЧЧ:ММ» позже отправки — отказ без судьи, как у письма; повтор
+// снимает только его, утверждения текста судятся
+func TestOutboundLateMark(t *testing.T) {
+	judge := &outboundJudge{reply: func(string) string {
+		return `{"final":"выкачено на 23:59","sourced":false,"marked":false,"evidence":"вывод выкатки"}`
+	}}
 	h := testHook(t, judge)
 	h.Prompt = PromptOutbound
 	h.LateMarks = func(string, time.Time) ([]TimeMark, error) { return []TimeMark{{Text: "на 23:59", AheadS: 600}}, nil }
@@ -121,10 +140,13 @@ func TestOutboundLateMarkWithoutJudge(t *testing.T) {
 	if !got.Block || judge.calls != 0 {
 		t.Fatalf("%+v, calls %d", got, judge.calls)
 	}
-	// Повтор того же текста проходит целиком: второго отказа, уже от судьи, нет
 	got = h.Outbound(context.Background(), OutboundEvent{SessionID: "s1", TranscriptPath: path, ToolUseID: "out1", Channel: "jira", Text: "выкачено на 23:59"})
-	if got.Block || got.Result != OutcomeRetrySame || judge.calls != 0 {
-		t.Fatalf("retry: %+v, calls %d", got, judge.calls)
+	if !got.Block || got.Result != OutcomeDeny || !strings.Contains(got.Reason, "вывод выкатки") || judge.calls != 1 {
+		t.Fatalf("retry after the time denial: %+v, calls %d", got, judge.calls)
+	}
+	got = h.Outbound(context.Background(), OutboundEvent{SessionID: "s1", TranscriptPath: path, ToolUseID: "out1", Channel: "jira", Text: "выкачено на 23:59"})
+	if got.Block || got.Result != OutcomeRetrySame || judge.calls != 1 {
+		t.Fatalf("retry after the judge: %+v, calls %d", got, judge.calls)
 	}
 }
 

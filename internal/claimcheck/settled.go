@@ -231,7 +231,7 @@ func (d document) marks() map[string][]phraseMark {
 }
 
 // settleDocument запоминает исход: прошедший текст заменяет прежнюю версию,
-// отказ ждёт повтора. Остальные исходы (предел отказов, сбой судьи) ничего не
+// отказ ждёт повтора. Остальные исходы (сбой судьи, очередь) ничего не
 // проверили и память не меняют
 func (h Hook) settleDocument(doc document, judged Entry, result string) error {
 	if doc.path == "" || result != OutcomePass && result != OutcomeRetrySame && result != OutcomeDeny {

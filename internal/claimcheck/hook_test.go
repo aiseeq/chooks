@@ -647,8 +647,8 @@ func sendTranscript(t *testing.T, letters ...string) string {
 	return fixture(t, rows...)
 }
 
-// Тот же текст после отказа проходит без судьи; третий изменённый текст
-// после двух отказов — retry_limit без судьи
+// Тот же текст после отказа проходит без судьи; изменённый судится и после
+// двух отказов хода
 func TestSendRetries(t *testing.T) {
 	letters := []string{"тест прошёл", "тест прошёл, проверено", "тест прошёл в 10:00"}
 	path := sendTranscript(t, letters...)
@@ -666,13 +666,13 @@ func TestSendRetries(t *testing.T) {
 	if got := send(1, letters[1]); !got.Block {
 		t.Fatalf("second changed %+v", got)
 	}
-	if got := send(2, letters[2]); got.Block || got.Result != OutcomeRetryLimit {
+	if got := send(2, letters[2]); !got.Block || got.Result != OutcomeDeny {
 		t.Fatalf("third changed %+v", got)
 	}
-	if judge.calls.Load() != 2 {
-		t.Fatalf("judge calls %d, want 2", judge.calls.Load())
+	if judge.calls.Load() != 3 {
+		t.Fatalf("judge calls %d, want 3", judge.calls.Load())
 	}
-	if got := outcomes(journal(t, h)); !slices.Equal(got, []string{OutcomeDeny, OutcomeRetrySame, OutcomeDeny, OutcomeRetryLimit}) {
+	if got := outcomes(journal(t, h)); !slices.Equal(got, []string{OutcomeDeny, OutcomeRetrySame, OutcomeDeny, OutcomeDeny}) {
 		t.Fatalf("journal %v", got)
 	}
 	// Новый ход сессии — отказы прошлого не считаются

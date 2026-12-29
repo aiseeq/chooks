@@ -97,11 +97,10 @@ func (h Hook) judgeAnswered(entry Entry, now time.Time) {
 }
 
 // sendState — отказы писем claim-check в ходе сессии: ключи отказанных
-// текстов (их повтор проходит) и число отказов (не больше sendDenialLimit)
+// текстов (их повтор проходит)
 type sendState struct {
-	Turn    string   `json:"turn"`
-	Denials int      `json:"denials"`
-	Keys    []string `json:"keys"`
+	Turn string   `json:"turn"`
+	Keys []string `json:"keys"`
 }
 
 // sendMarksState — ключи писем, которым отказано по меткам времени: их повтор
@@ -137,10 +136,6 @@ func (h Hook) markSendDenied(session, key string) (repeat bool, err error) {
 	})
 	return repeat, err
 }
-
-// sendDenialLimit — сколько отказов письмам claim-check даёт за ход сессии:
-// дальше письмо проходит с записью retry_limit (противник замысла, сценарий 2)
-const sendDenialLimit = 2
 
 func (h Hook) sendStatePath(session string) (string, error) {
 	if session == "" || strings.ContainsAny(session, `/\`) || session == "." || session == ".." {

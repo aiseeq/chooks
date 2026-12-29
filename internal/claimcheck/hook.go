@@ -43,7 +43,6 @@ const (
 	OutcomeError          = "error"
 	OutcomeUnknownVerdict = "unknown_verdict"
 	OutcomeRetrySame      = "retry_same"
-	OutcomeRetryLimit     = "retry_limit"
 	OutcomeQueueTimeout   = "queue_timeout"
 	OutcomeSecondAnswer   = "second_answer"
 	OutcomeRecovered      = "recovered"
@@ -506,8 +505,7 @@ func (h Hook) sendMarks(entry Entry, text string, started time.Time) Outcome {
 // Send проверяет письмо другой сессии: сначала метки позже отправки, без
 // судьи и при любом промпте (sendMarks); затем, если промпт смотрит не только
 // итог (не FinalOnly), — судья. Тот же текст после отказа проходит
-// (retry_same); изменённый судится заново, но отказов за ход сессии не больше
-// sendDenialLimit — дальше пропуск (retry_limit)
+// (retry_same); изменённый судится заново, сколько бы отказов ни было в ходе
 func (h Hook) Send(ctx context.Context, event SendEvent) Outcome {
 	started := h.now()
 	entry := Entry{Time: started.Format(time.RFC3339), Session: event.Name, SessionID: event.SessionID,
@@ -542,8 +540,8 @@ func (h Hook) Send(ctx context.Context, event SendEvent) Outcome {
 // Outbound судит текст людям от имени пользователя до отправки: сначала
 // проверяются поздние метки времени, затем судья с промптом PromptOutbound.
 // Утверждения о состоянии и о действиях других людей без подтверждающего
-// вызова в сессии получают отказ. Повтор и предел
-// отказов — как у письма. Для любого действия от имени пользователя нужны те
+// вызова в сессии получают отказ. Повтор снимает только тот отказ, который уже
+// был: после отказа по меткам утверждения текста судятся впервые. Для любого действия от имени пользователя нужны те
 // же проверки, что и для сообщений в консоли.
 func (h Hook) Outbound(ctx context.Context, event OutboundEvent) Outcome {
 	started := h.now()
@@ -554,11 +552,6 @@ func (h Hook) Outbound(ctx context.Context, event OutboundEvent) Outcome {
 	}
 	if outcome := h.sendMarks(entry, event.Text, started); outcome.Result != "" {
 		return outcome
-	}
-	if len(h.lateMarks(event.Text, started)) > 0 {
-		// Метки пропущены как повтор: текст уже отклоняли, второй раз тот же
-		// текст не отклоняется и по другой причине
-		return Outcome{Result: OutcomeRetrySame}
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.Budget)
 	defer cancel()
@@ -733,8 +726,8 @@ func sentenceStops(text string) iter.Seq[int] {
 }
 
 // judgeText судит текст письма или действия наружу: повтор того же текста
-// после отказа проходит (retry_same), отказов за ход — не больше
-// sendDenialLimit. reason — текст отказа по ответу судьи; пусто — пропуск
+// после отказа проходит (retry_same), другой текст судится всегда: отказы
+// соседним текстам хода о нём ничего не говорят. reason — текст отказа по ответу судьи; пусто — пропуск
 func (h Hook) judgeText(ctx context.Context, entry Entry, statePath, session, transcript string, input *Input, started time.Time, reason func(Entry, Verdict) string) Outcome {
 	// Одно письмо судится одним судьёй: тот же текст, пришедший параллельно,
 	// ждёт здесь записи отказа и уходит retry_same (ревью Terra 5ec62fa, п. 3)
@@ -761,11 +754,6 @@ func (h Hook) judgeText(ctx context.Context, entry Entry, statePath, session, tr
 		h.finish(entry, started)
 		return Outcome{Result: OutcomeRetrySame}
 	}
-	if state.Denials >= sendDenialLimit {
-		entry.Outcome = OutcomeRetryLimit
-		h.finish(entry, started)
-		return Outcome{Result: OutcomeRetryLimit}
-	}
 	verdict, err := h.verdict(ctx, &entry, input, started)
 	if err != nil { //nolint:silent-error-handling verdict logs failures through h.fail and records queue timeouts before returning
 		return Outcome{Result: entry.Outcome}
@@ -777,31 +765,21 @@ func (h Hook) judgeText(ctx context.Context, entry Entry, statePath, session, tr
 		return Outcome{Result: OutcomePass}
 	}
 	// Отказ — только с записанным ключом: иначе повтор того же текста снова
-	// попал бы к судье. Предел проверяется под блокировкой: параллельные
-	// письма хода не превышают его. Свой ключ здесь не перепроверяется: его
-	// пишет только держатель блокировки письма, взятой выше
-	outcome := OutcomeDeny
+	// попал бы к судье. Свой ключ здесь не перепроверяется: его пишет только
+	// держатель блокировки письма, взятой выше
 	err = withFileLock(statePath+".lock", func() error {
 		state, err := h.readSendState(statePath, turn)
 		if err != nil {
 			return err
 		}
-		if state.Denials >= sendDenialLimit {
-			outcome = OutcomeRetryLimit
-			return nil
-		}
-		state.Denials++
 		state.Keys = append(state.Keys, entry.Key)
 		return writeJSON(statePath, state)
 	})
 	if err != nil {
 		return h.fail(entry, started, FailState, fmt.Errorf("deny not stored, letter let through: %w", err))
 	}
-	entry.Outcome = outcome
+	entry.Outcome = OutcomeDeny
 	h.finish(entry, started)
-	if outcome != OutcomeDeny {
-		return Outcome{Result: outcome}
-	}
 	return Outcome{Block: true, Reason: text, Result: OutcomeDeny}
 }
 

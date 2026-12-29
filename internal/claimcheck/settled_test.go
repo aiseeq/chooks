@@ -135,12 +135,12 @@ func TestDocumentPassSettlesAllLines(t *testing.T) {
 	}
 }
 
-// Предел отказов и сбой судьи ничего не проверили: строки судятся и дальше
+// Отказ и сбой судьи ничего не подтвердили: строки судятся и дальше
 func TestDocumentUnjudgedVersionSettlesNothing(t *testing.T) {
 	u := newUploads(t, firstOf("Олег согласовал перенос"))
 	u.want(u.newTurn(cardTwo), OutcomeDeny, "Олег")
 	u.want(u.sameTurn(cardTwo+"а\n"), OutcomeDeny, "Олег")
-	u.want(u.sameTurn(cardTwo+"б\n"), OutcomeRetryLimit, "")
+	u.want(u.sameTurn(cardTwo+"б\n"), OutcomeDeny, "Олег")
 	u.want(u.newTurn(cardTwo+"б\n"), OutcomeDeny, "Олег")
 
 	broken := newUploads(t, &outboundJudge{reply: func(string) string { return "не JSON" }})

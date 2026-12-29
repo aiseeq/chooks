@@ -889,6 +889,23 @@ test('рамка называет, чей текст проверен: отве�
   await r.complete()
   assert.match(await r.draw('a', FULL), lineOf('ПРОВЕРЕНО', 'текст для людей'))
 
+  // Запись прежнего мода адресата не хранит
+  const old = session()
+  const draft = DRAFT + '<Маша> два'
+  await old.step(draft)
+  await old.draw('a', draft)
+  await old.complete()
+  old.state.set(keyOf(draft), old.state.get(keyOf(draft)).map(({ to, ...m }) => m))
+  await old.step(CLEAN + '<Маша>' + CHECKED)
+  assert.match(await old.draw('a', draft), lineOf('ПРОВЕРЕНО', 'текст для людей'))
+
+  // Длинное имя не вытесняет соседнее
+  const long = session()
+  const both = READY + '<Александра Константиновна Преображенская-Воскресенская из бухгалтерии> один' + CHECKED + ' ' + READY + '<Олег> два' + CHECKED
+  await long.step(both)
+  await long.complete()
+  assert.match(await long.draw('a', both), /=== ПРОВЕРЕНО: Александра [^=]+, Олег === /)
+
   // Имя остаётся и у красной рамки
   const red = session({ verdict: { kind: 'returned', note: 'факт' } })
   await red.step(text)

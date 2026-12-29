@@ -29,7 +29,7 @@ const WAITING_KEPT = 64
 // Исходы claim-stop, при которых факты сверены; у сбоя исход failed
 const COMPARED = ['passed', 'nofact', 'marked']
 
-// Подпись рамки, когда адресат в пометке не назван
+// Подпись рамки, когда адресат в пометке не назван или её записал прежний мод
 const NAMELESS = 'текст для людей'
 
 const LOOK = {
@@ -61,6 +61,8 @@ export function keyOf(text) {
   }
   return [h1, h2].map((h) => (h >>> 0).toString(16).padStart(8, '0')).join('')
 }
+
+const shortName = (to) => norm(to).slice(0, 60)
 
 const clock = (ms) => {
   const d = new Date(ms)
@@ -336,8 +338,8 @@ async function mark($, answer, step, fresh) {
       const since = await $.clock.now()
       await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, { ...own, since, then, ready, isMixed: draft }))
       // Ниже бывает ответ, который никто не проверял: без адресата «ПРОВЕРЕНО» читалось бы о нём
-      const names = marks.filter((m) => m.kind === (draft ? 'draft' : 'fixed') && m.to).map((m) => m.to)
-      const to = [...new Set(names)].join(', ') || NAMELESS
+      const names = marks.filter((m) => m.kind === (draft ? 'draft' : 'fixed') && m.to).map((m) => shortName(m.to))
+      const to = [...new Set(names)].join(', ')
       await put($, own, { kind: draft ? 'checking' : 'comparing', to, lines }, fresh)
       if (draft) waiting = [...waiting, { ...own, drafts }]
     } else if (lines.length > 0) await put($, own, { lines }, fresh)
@@ -387,13 +389,13 @@ export function register(on) {
     if (look === undefined && lines.length === 0) return drawn
     const { Box, Text } = $.ui.resolve(e)
     const row = ({ kind, at, note, to }) => {
-      const line = '=== ' + LOOK[kind].label + (to ? ': ' + norm(to).slice(0, 60) : '') + ' === ' + at + ' ===' + (note ? ' «' + note + '»' : '')
+      const line = '=== ' + LOOK[kind].label + (to ? ': ' + to : '') + ' === ' + at + ' ===' + (note ? ' «' + note + '»' : '')
       return Text({ color: LOOK[kind].color, bold: kind === 'checking' || kind === 'comparing', wrap: 'truncate-end', children: [line] })
     }
     // Только под текстом: он уже нарисован, и строка над ним сдвинула бы его. Верх
     // длинного текста за экраном не перерисовывается, строка на границе вышла бы дважды
     // или пропала. По той же причине высота рамки постоянна: строка ответа и по
     // строке на итог, все сразу
-    return Box({ flexDirection: 'column', children: [drawn, ...(look ? [row(mark)] : []), ...lines.map(row)] })
+    return Box({ flexDirection: 'column', children: [drawn, ...(look ? [row({ ...mark, to: mark.to || NAMELESS })] : []), ...lines.map((l) => row({ ...l, to: shortName(l.to) }))] })
   })
 }

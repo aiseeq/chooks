@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -961,6 +962,58 @@ func TestOutboundDocumentUploadJudgesNewLines(t *testing.T) {
 	}
 	if len(judge.inputs) != 2 || !strings.Contains(judge.inputs[0], "Олег согласовал") || strings.Contains(judge.inputs[1], "Олег согласовал") || !strings.Contains(judge.inputs[1], "Маша ждёт ответа") {
 		t.Fatalf("judge inputs: %q", judge.inputs)
+	}
+}
+
+// Документ, который читает только пользователь, заливается без судьи, даже
+// если файл меняет та же команда; другой документ и текст в Jira рядом судятся
+func TestOutboundOwnDocumentNotJudged(t *testing.T) {
+	const own, jira = "gdoc-import -u 1own doc.md", `curl -X POST https://jira.example/rest/api/2/issue/SHOP-1/comment -d '{"body":"Маша ждёт ответа."}'`
+	for _, tc := range []struct {
+		name, command string
+		judged        string // пусто — судья не вызван
+	}{
+		{"own", own, ""},
+		{"own edited in the command", "sed -i s/а/б/ doc.md && " + own, ""},
+		{"other", "gdoc-import -u 1other doc.md", "Олег согласовал срок."},
+		{"new", "gdoc-import doc.md Заголовок", "Олег согласовал срок."},
+		{"own and other", own + " && gdoc-import -u 1other other.md", "Пётр одобрил смету."},
+		{"own and jira", own + " && " + jira, "Маша ждёт ответа."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newClaimEnv(t)
+			transcript := filepath.Join(e.root, "t.jsonl")
+			for name, text := range map[string]string{
+				"doc.md":   "Олег согласовал срок.\n",
+				"other.md": "Пётр одобрил смету.\n",
+				"t.jsonl":  `{"type":"user","message":{"role":"user","content":"залей"},"timestamp":"2026-11-23T00:00:00Z","origin":{"kind":"human"}}` + "\n",
+			} {
+				if err := os.WriteFile(filepath.Join(e.root, name), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			config, logger := silentConfig(t)
+			config.Tools = maps.Clone(config.Tools)
+			config.Tools[claimCheckTool] = core.ToolConfig{Enabled: true, OwnDocuments: []string{"1own"}}
+			judge := &recordingAsker{answer: `{"final":"","sourced":true,"marked":false,"evidence":""}`}
+			var stdout bytes.Buffer
+			deps := claimDeps{judge: judge, notify: func(string, string) error { return nil }}
+			ctx := context.WithValue(hookctx.WithRequest(context.Background(), e.request(&stdout)), claimDepsKey{}, deps)
+			input := &core.ToolInput{SessionID: "s1", TranscriptPath: transcript, ToolUseID: "u1", ToolName: "Bash", Command: tc.command, CWD: e.root, ToolInput: json.RawMessage(`{"command":"x"}`)}
+			got := runChecks(ctx, input, input, false, config, logger).claim
+			if got.Block {
+				t.Fatalf("blocked: %+v", got)
+			}
+			if tc.judged == "" {
+				if len(judge.inputs) != 0 || got.Result != claimcheck.OutcomeSkip {
+					t.Fatalf("own document judged: %+v, inputs %q", got, judge.inputs)
+				}
+				return
+			}
+			if len(judge.inputs) != 1 || !strings.Contains(judge.inputs[0], tc.judged) {
+				t.Fatalf("judge inputs: %q", judge.inputs)
+			}
+		})
 	}
 }
 

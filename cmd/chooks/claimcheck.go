@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -261,8 +262,15 @@ func outboundConfig(config *core.Config) *core.Config {
 
 // runClaimOutbound проверяет текст людям из команды Bash: все каналы команды —
 // одним судьёй. Файл тела, который не прочитать до запуска, уходит в журнал,
-// а текст судится без него.
+// а текст судится без него. Документ, который читает только пользователь
+// (own_documents), — не текст людям: остальные отправки команды судятся без него.
 func runClaimOutbound(ctx context.Context, input *core.ToolInput, sends []tools.Outbound, config *core.Config, logger core.Logger) claimcheck.Outcome {
+	own := config.Tools[claimCheckTool].OwnDocuments
+	sends = slices.DeleteFunc(slices.Clone(sends), func(s tools.Outbound) bool { return s.Document != "" && slices.Contains(own, s.Document) })
+	if len(sends) == 0 {
+		logger.Info("claim check outbound", "session", input.SessionID, "outcome", claimcheck.OutcomeSkip, "reason", "own document")
+		return claimcheck.Outcome{Result: claimcheck.OutcomeSkip}
+	}
 	var channels, texts, unreadable []string
 	var rebuilt []tools.Rebuilt
 	for _, s := range sends {

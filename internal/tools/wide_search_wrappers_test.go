@@ -27,7 +27,7 @@ func TestWideSearchWrappedCommandsDoNotPanic(t *testing.T) {
 						t.Fatalf("WideSearch panicked: %v", recovered)
 					}
 				}()
-				_, _ = WideSearch(wrapped, "/tmp", "/home/u")
+				_, _ = WideSearch(wrapped, "/tmp", "/home/u", testCodexRoots)
 			})
 		}
 	}

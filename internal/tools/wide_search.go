@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/aiseeq/akit/v2/shellcmd"
+	"github.com/aiseeq/akit/v2/transcript"
 )
 
 // WideSearchHintText — подсказка на обход большого дерева диска:
@@ -26,7 +27,7 @@ const WideSearchHintText = "обход большого дерева вешае�
 // многих программ; папка одной программы в них — не широкая.
 var wideRoots = sync.OnceValue(func() []string {
 	return []string{"", ".cache", ".cache/claude-tmp", ".cache/claude-tmp/claude-1000", "git", "work",
-		".local/state", ".local/state/worker", transcriptsRoot, codexSessionsRoot, codexPersonalSessionsRoot, ".claude/improve/runs", "sc2", "sc2/demu",
+		".local/state", ".local/state/worker", transcriptsRoot, ".claude/improve/runs", "sc2", "sc2/demu",
 		".config", ".local/share", ".var/app"}
 })
 
@@ -35,11 +36,21 @@ var wideRoots = sync.OnceValue(func() []string {
 // проектов меняется. Глубже (папка сессии, subagents) и файл сессии — нет
 const transcriptsRoot = ".claude/projects"
 
-// codexSessionsRoot, codexPersonalSessionsRoot — транскрипты codex двух учёток.
-const (
-	codexSessionsRoot         = ".codex/sessions"
-	codexPersonalSessionsRoot = ".codex-personal/sessions"
-)
+// CodexRoots — папки записей Codex под домашней папкой, путями от неё: список
+// akit/transcript без шаблонов. Шаблон в нём — папки прогонов бенча, они не
+// широкие. Ошибка — непрочитанный список или его строка; годные папки
+// возвращаются и с ней
+func CodexRoots(home string) ([]string, error) {
+	all, err := transcript.CodexRoots(home)
+	var roots []string
+	for _, root := range all {
+		rel, ok := strings.CutPrefix(root, strings.TrimSuffix(home, "/")+"/")
+		if ok && transcript.CodexRootBase(root) == root {
+			roots = append(roots, rel)
+		}
+	}
+	return roots, err
+}
 
 // shallowSearchMaxDepth — глубина find и rg, до которой обход не считается
 // широким.
@@ -53,8 +64,8 @@ const shallowSearchMaxDepth = 3
 // пути — домой, меняют его для следующих вызовов в порядке shellcmd.Calls;
 // cd в подоболочке тоже, cd - и cd -P путь не меняют — для подсказки это
 // допустимая неточность). Пустая
-// строка — обхода нет
-func WideSearch(command, cwd, home string) (string, error) {
+// строка — обхода нет. codexRoots — папки записей Codex от home (CodexRoots)
+func WideSearch(command, cwd, home string, codexRoots []string) (string, error) {
 	calls, err := shellcmd.Calls(command)
 	if err != nil {
 		return "", fmt.Errorf("wide search: %w", err)
@@ -65,7 +76,7 @@ func WideSearch(command, cwd, home string) (string, error) {
 			cwd = changeDir(c, cwd, home)
 			continue
 		}
-		if root := pythonWideGlob(calls, i, home); root != "" {
+		if root := pythonWideGlob(calls, i, home, codexRoots); root != "" {
 			return c.Name + " glob " + filepath.Join(home, root), nil
 		}
 		if shallowTraversal(c) {
@@ -90,7 +101,7 @@ func WideSearch(command, cwd, home string) (string, error) {
 			if !known {
 				continue
 			}
-			if dir := resolvePath(text, p.tilde, cwd, home); isWideRoot(dir, home) || isTranscriptsDir(dir, home) && !namedGlob(text) {
+			if dir := resolvePath(text, p.tilde, cwd, home); isWideRoot(dir, home, codexRoots) || isTranscriptsDir(dir, home) && !namedGlob(text) {
 				return c.Name + " " + dir, nil
 			}
 		}
@@ -567,12 +578,12 @@ func resolvePath(text string, tilde shellcmd.Tilde, cwd, home string) string {
 	return filepath.Clean(text)
 }
 
-// isWideRoot — dir одно из wideRoots или их предок
-func isWideRoot(dir, home string) bool {
+// isWideRoot — dir одно из wideRoots и codexRoots или их предок
+func isWideRoot(dir, home string, codexRoots []string) bool {
 	if home == "" {
 		return false
 	}
-	for _, r := range wideRoots() {
+	for _, r := range slices.Concat(wideRoots(), codexRoots) {
 		root := filepath.Join(home, r)
 		if dir == root || strings.HasPrefix(root, strings.TrimSuffix(dir, "/")+"/") {
 			return true

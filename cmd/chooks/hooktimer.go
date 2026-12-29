@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 	"github.com/aiseeq/chooks/internal/questioncheck"
@@ -457,7 +458,7 @@ func processStartPID(pid int) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read /proc/uptime: %w", err)
 	}
-	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	stat, err := proc.ReadStat("/proc", pid)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read /proc/%d/stat: %w", pid, err)
 	}
@@ -465,9 +466,9 @@ func processStartPID(pid int) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	ticks, err := parseStartTicks(string(stat))
+	ticks, err := strconv.ParseInt(stat.Start, 10, 64)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, fmt.Errorf("parse starttime: %w", err)
 	}
 	age := uptime - time.Duration(ticks)*time.Second/clockTicks
 	if age < 0 {
@@ -487,24 +488,4 @@ func parseUptime(data string) (time.Duration, error) {
 		return 0, fmt.Errorf("parse /proc/uptime: %w", err)
 	}
 	return time.Duration(seconds * float64(time.Second)), nil
-}
-
-// parseStartTicks — поле 22 /proc/<pid>/stat. Имя процесса в скобках может
-// содержать пробелы, поэтому счёт полей — после последней «)»
-func parseStartTicks(stat string) (int64, error) {
-	end := strings.LastIndexByte(stat, ')')
-	if end < 0 {
-		return 0, fmt.Errorf("unexpected /proc/<pid>/stat: no command name")
-	}
-	// После «)» идут поля с 3-го: state — индекс 0, starttime (22) — индекс 19
-	fields := strings.Fields(stat[end+1:])
-	const startIndex = 22 - 3
-	if len(fields) <= startIndex {
-		return 0, fmt.Errorf("unexpected /proc/<pid>/stat: %d fields after command", len(fields))
-	}
-	ticks, err := strconv.ParseInt(fields[startIndex], 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("parse starttime: %w", err)
-	}
-	return ticks, nil
 }

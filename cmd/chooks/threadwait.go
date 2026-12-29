@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+
+	"github.com/aiseeq/akit/v2/proc"
 )
 
 // threadProbe показывает, чего ждёт в ядре поток проверки скиллов. Запись
@@ -40,14 +42,8 @@ func (p *threadProbe) wait() string {
 	}
 	dir := fmt.Sprintf("/proc/self/task/%d/", tid)
 	state := "?"
-	if stat, err := os.ReadFile(dir + "stat"); err == nil {
-		// Имя потока в скобках может содержать пробелы: состояние — первое
-		// поле после последней «)»
-		if i := strings.LastIndexByte(string(stat), ')'); i >= 0 {
-			if fields := strings.Fields(string(stat[i+1:])); len(fields) > 0 {
-				state = fields[0]
-			}
-		}
+	if stat, err := proc.ReadStat("/proc/self/task", int(tid)); err == nil && stat.State != "" {
+		state = stat.State
 	}
 	wchan := "?"
 	if data, err := os.ReadFile(dir + "wchan"); err == nil && len(data) > 0 {

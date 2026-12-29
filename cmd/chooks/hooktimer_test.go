@@ -369,22 +369,6 @@ func TestHookTimeout_Shortest(t *testing.T) {
 	}
 }
 
-func TestParseStartTicks(t *testing.T) {
-	fields := make([]string, 50)
-	for i := range fields {
-		fields[i] = "0"
-	}
-	fields[19] = "4242" // поле 22 — 20-е после «)»
-	stat := "3542860 (chooks ) x) " + strings.Join(fields, " ")
-	got, err := parseStartTicks(stat)
-	if err != nil || got != 4242 {
-		t.Errorf("получено %d, %v", got, err)
-	}
-	if _, err := parseStartTicks("no command"); err == nil {
-		t.Error("строка без имени процесса — ошибка")
-	}
-}
-
 func TestProcessStart(t *testing.T) {
 	start, err := processStart()
 	if err != nil {

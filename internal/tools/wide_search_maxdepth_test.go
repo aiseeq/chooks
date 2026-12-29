@@ -115,7 +115,7 @@ func TestWideSearchMaxdepth(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			hint, err := WideSearch(tc.command, tc.cwd, home)
+			hint, err := WideSearch(tc.command, tc.cwd, home, testCodexRoots)
 			if err != nil {
 				t.Fatal(err)
 			}

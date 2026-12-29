@@ -28,20 +28,20 @@ const grepRepeatHintTool = "grep_repeat_hint"
 type commandHint struct {
 	tool string // ключ в config.yaml
 	dir  string // каталог отметок: у каждой подсказки свой
-	find func(command, cwd, home string) (string, error)
+	find func(command, cwd, home string, codexRoots []string) (string, error)
 }
 
 // commandHints — подсказки в порядке выдачи
 var commandHints = []commandHint{
-	{wideSearchHintTool, "wide-search-hint", func(command, cwd, home string) (string, error) {
-		walk, err := tools.WideSearch(command, cwd, home)
+	{wideSearchHintTool, "wide-search-hint", func(command, cwd, home string, codexRoots []string) (string, error) {
+		walk, err := tools.WideSearch(command, cwd, home, codexRoots)
 		if err != nil || walk == "" {
 			return "", err
 		}
 		return walk + ": " + tools.WideSearchHintText, nil
 	}},
-	{grepRepeatHintTool, "grep-repeat-hint", func(command, cwd, _ string) (string, error) {
-		return tools.LongGrepRepeat(command, cwd)
+	{grepRepeatHintTool, "grep-repeat-hint", func(command, cwd, _ string, codexRoots []string) (string, error) {
+		return tools.LongGrepRepeat(command, cwd, codexRoots)
 	}},
 }
 
@@ -63,11 +63,16 @@ func commandHintContext(ctx context.Context, input *core.ToolInput, config *core
 	}
 	var texts []string
 	var errs []error
+	// Сбой списка подсказок не гасит: годные папки приходят вместе с ошибкой
+	codexRoots, err := tools.CodexRoots(home)
+	if err != nil {
+		errs = append(errs, err)
+	}
 	for _, h := range commandHints {
 		if tool, exists := config.Tools[h.tool]; exists && !tool.Enabled {
 			continue
 		}
-		text, err := h.find(toolInput.Command, input.CWD, home)
+		text, err := h.find(toolInput.Command, input.CWD, home, codexRoots)
 		if err != nil {
 			errs = append(errs, err)
 			continue

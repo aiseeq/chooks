@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aiseeq/akit/v2/hookstate"
 	"github.com/aiseeq/chooks/internal/core"
 )
 
@@ -234,10 +235,9 @@ func (s Store) Sweep(now time.Time) error {
 // path — файл записи сессии. Имя сессии приходит извне и в путь попадать не
 // должно
 func (s Store) path(sessionID string) (string, error) {
-	// Base пустой строки — «.», пустого имени после неё не бывает
-	name := filepath.Base(strings.TrimSpace(sessionID))
-	if name == "." || name == string(filepath.Separator) {
-		return "", fmt.Errorf("invalid session id %q: %w", sessionID, os.ErrInvalid)
+	path, err := hookstate.StatePath(s.Dir, sessionID)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(s.Dir, name+".json"), nil
+	return path + ".json", nil
 }

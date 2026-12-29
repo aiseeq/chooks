@@ -41,7 +41,7 @@ var (
 // LongGrepRepeat — подсказка на первый в команде grep или egrep, у которого
 // сумма верхних пределов повторов в шаблонах не меньше grepRepeatLimit; пустая
 // строка — таких нет. grep -P и -F повторы разбирают иначе
-func LongGrepRepeat(command, cwd string) (string, error) {
+func LongGrepRepeat(command, cwd string, codexRoots []string) (string, error) {
 	if !strings.Contains(command, "grep") || !strings.Contains(command, "{") {
 		return "", nil
 	}
@@ -54,7 +54,7 @@ func LongGrepRepeat(command, cwd string) (string, error) {
 			continue
 		}
 		if patterns, extended, ok := grepPatterns(&calls[i]); ok && repeatSum(patterns, extended) >= grepRepeatLimit {
-			return grepRepeatHint(namesTranscripts(command) || namesTranscripts(cwd), extended), nil
+			return grepRepeatHint(namesTranscripts(command, codexRoots) || namesTranscripts(cwd, codexRoots), extended), nil
 		}
 	}
 	return "", nil
@@ -75,8 +75,8 @@ func grepRepeatHint(transcript, extended bool) string {
 // namesTranscripts — в тексте назван каталог транскриптов. Путь ищем во всей
 // команде: файл часто стоит в переменной или приходит по конвейеру, а совет
 // сам оговаривает, что tl — для транскрипта
-func namesTranscripts(text string) bool {
-	return slices.ContainsFunc([]string{transcriptsRoot, codexSessionsRoot, codexPersonalSessionsRoot}, func(root string) bool {
+func namesTranscripts(text string, codexRoots []string) bool {
+	return strings.Contains(text, transcriptsRoot) || slices.ContainsFunc(codexRoots, func(root string) bool {
 		return strings.Contains(text, root)
 	})
 }

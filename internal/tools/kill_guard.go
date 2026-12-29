@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	akitproc "github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/akit/v2/shellcmd"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
@@ -571,19 +572,9 @@ func readProc(proc procfs.FS, dir string, pid int) (procInfo, error) {
 	if err != nil {
 		return procInfo{}, fmt.Errorf("read stat: %w", err)
 	}
-	// comm в stat может содержать пробелы и скобки: поля после последней ')'
-	s := string(stat)
-	start, end := strings.IndexByte(s, '('), strings.LastIndexByte(s, ')')
-	if start < 0 || end < start {
-		return procInfo{}, fmt.Errorf("stat без comm: %q", s)
-	}
-	fields := strings.Fields(s[end+1:])
-	if len(fields) < 2 {
-		return procInfo{}, fmt.Errorf("stat без ppid: %q", s)
-	}
-	ppid, err := strconv.Atoi(fields[1])
+	fields, err := akitproc.ParseStatBytes(stat)
 	if err != nil {
-		return procInfo{}, fmt.Errorf("ppid: %w", err)
+		return procInfo{}, fmt.Errorf("parse stat: %w", err)
 	}
 	cmdline, err := proc.ReadFile(filepath.Join(dir, "cmdline"))
 	if err != nil {
@@ -591,8 +582,8 @@ func readProc(proc procfs.FS, dir string, pid int) (procInfo, error) {
 	}
 	return procInfo{
 		pid:     pid,
-		ppid:    ppid,
-		comm:    s[start+1 : end],
+		ppid:    fields.Ppid,
+		comm:    fields.Comm,
 		cmdline: strings.TrimSpace(strings.ReplaceAll(string(cmdline), "\x00", " ")),
 		argv:    processArgs(cmdline),
 	}, nil

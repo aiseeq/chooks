@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	akitproc "github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/chooks/internal/procfs"
 )
 
@@ -70,23 +71,10 @@ func parentPID(proc procfs.FS, pid int) (int, error) {
 		return 0, fmt.Errorf("cannot read %s: %w", statPath, err)
 	}
 
-	// Формат: pid (comm) state ppid ... — comm может содержать пробелы и скобки,
-	// поэтому разбор начинается после последней закрывающей скобки
-	stat := string(data)
-	end := strings.LastIndex(stat, ")")
-	if end == -1 || end+2 >= len(stat) {
-		return 0, fmt.Errorf("unexpected format of %s: %q", statPath, stat)
-	}
-
-	fields := strings.Fields(stat[end+2:])
-	if len(fields) < 2 {
-		return 0, fmt.Errorf("unexpected format of %s: %q", statPath, stat)
-	}
-
-	parent, err := strconv.Atoi(fields[1])
+	stat, err := akitproc.ParseStatBytes(data)
 	if err != nil {
-		return 0, fmt.Errorf("unexpected ppid in %s: %w", statPath, err)
+		return 0, fmt.Errorf("unexpected format of %s: %w", statPath, err)
 	}
 
-	return parent, nil
+	return stat.Ppid, nil
 }

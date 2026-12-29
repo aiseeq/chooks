@@ -25,7 +25,7 @@ E`, "python3 glob /home/u/.claude/projects"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			walk, err := WideSearch(c.command, "/tmp", home)
+			walk, err := WideSearch(c.command, "/tmp", home, testCodexRoots)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -110,7 +110,7 @@ func TestWideSearchPython(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			walk, err := WideSearch(c.command, "/tmp", home)
+			walk, err := WideSearch(c.command, "/tmp", home, testCodexRoots)
 			if err != nil {
 				t.Fatal(err)
 			}

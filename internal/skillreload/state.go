@@ -11,10 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/aiseeq/akit/v2/filelock"
+	"github.com/aiseeq/akit/v2/hookstate"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 )
@@ -130,29 +130,21 @@ func StateDir(request hookctx.Context) (string, error) {
 	return filepath.Join(base, "skill-reload"), nil
 }
 
-// stateFileName — имя записи сессии или её субагента
+// stateFileName — имя записи сессии или её субагента. Идентификаторы пришли
+// извне: разделители пути в имя файла не попадают
 func stateFileName(sessionID, agentID string) (string, error) {
-	session := safeName(sessionID)
-	if session == "" {
-		return "", fmt.Errorf("invalid session id %q: %w", sessionID, os.ErrInvalid)
+	session, err := hookstate.StatePath("", sessionID)
+	if err != nil {
+		return "", err
 	}
 	if agentID == "" {
 		return session + ".json", nil
 	}
-	agent := safeName(agentID)
-	if agent == "" {
-		return "", fmt.Errorf("invalid agent id %q: %w", agentID, os.ErrInvalid)
+	agent, err := hookstate.StatePath("", agentID)
+	if err != nil {
+		return "", fmt.Errorf("agent id: %w", err)
 	}
 	return session + "." + agent + ".json", nil
-}
-
-// safeName не пускает в имя файла разделители пути: идентификатор пришёл извне
-func safeName(id string) string {
-	name := filepath.Base(strings.TrimSpace(id))
-	if name == "." || name == string(filepath.Separator) || strings.ContainsAny(name, "/\\") {
-		return ""
-	}
-	return name
 }
 
 // lockedState — открытая под блокировкой запись сессии

@@ -122,14 +122,7 @@ func (e claimEnv) request(stdout *bytes.Buffer, extra ...string) hookctx.Context
 }
 
 // alive — pid ещё жив и не зомби
-func alive(pid int) bool {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return false
-	}
-	fields := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
-	return len(fields) > 0 && fields[0] != "Z"
-}
+func alive(pid int) bool { return !processExited(pid) }
 
 func processExited(pid int) bool {
 	stat, err := proc.ReadStat("/proc", pid)

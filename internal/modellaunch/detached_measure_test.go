@@ -106,6 +106,17 @@ func TestMeasureReadErrorsFailOpen(t *testing.T) {
 	wantPass(t, f)
 }
 
+// Путь берётся из строки cgroup v2, а не из первой строки файла
+func TestInteractiveScopeUnifiedLine(t *testing.T) {
+	const v2 = "0::/user.slice/user-1000.slice/session-4.scope\n"
+	if !inInteractiveScope("1:name=systemd:/other\n" + v2) {
+		t.Error("строка cgroup v2 после строки другой иерархии не прочитана")
+	}
+	if inInteractiveScope("1:name=systemd:/session-4.scope\n0::/agents.slice\n") {
+		t.Error("путь взят из строки другой иерархии")
+	}
+}
+
 // ProcReader на фикстуре /proc: tty_nr — 7-е поле stat, comm с «) » внутри
 func TestMeasureProcReader(t *testing.T) {
 	root := t.TempDir()
@@ -113,7 +124,7 @@ func TestMeasureProcReader(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte("42 (we) ird) S 7 42 42 34817 42 4194560 0 0\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte("42 (we) ird) S 7 42 42 34817 42 4194560 0 0 0 0 0 0 0 0 0 0 1 0 0\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cg := "0::/user.slice/user-1000.slice/user@1000.service/agents.slice/agent-x-1.scope\n"

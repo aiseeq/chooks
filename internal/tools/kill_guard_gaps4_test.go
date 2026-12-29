@@ -123,7 +123,7 @@ func addFakeProc(t *testing.T, tool *KillGuardTool, pid, ppid, comm, cgroup stri
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		"stat":    pid + " (" + comm + ") S " + ppid + " 1 1 0",
+		"stat":    pid + " (" + comm + ") S " + ppid + fakeStatTail,
 		"cmdline": comm + "\x00",
 		"cgroup":  cgroup + "\n",
 	}

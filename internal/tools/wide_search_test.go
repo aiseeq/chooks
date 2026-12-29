@@ -156,7 +156,7 @@ func TestWideSearch(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			walk, err := WideSearch(c.command, c.cwd, home)
+			walk, err := WideSearch(c.command, c.cwd, home, testCodexRoots)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -335,7 +335,7 @@ func TestWideSearchXargsFileArguments(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := WideSearch(tc.command, home, home)
+			got, err := WideSearch(tc.command, home, home, testCodexRoots)
 			if err != nil {
 				t.Fatal(err)
 			}

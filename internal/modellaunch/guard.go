@@ -15,6 +15,7 @@ import (
 
 	"mvdan.cc/sh/v3/shell"
 
+	"github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/tools"
 )
@@ -314,18 +315,8 @@ func (c *check) classify(claudePID int) (agent bool, basis string, complete bool
 	return true, basis + "parent_outside_interactive_scope", true
 }
 
-func cgroupPath(cgroup string) string {
-	for line := range strings.SplitSeq(cgroup, "\n") {
-		parts := strings.SplitN(line, ":", 3)
-		if len(parts) == 3 {
-			return parts[2]
-		}
-	}
-	return ""
-}
-
 func inInteractiveScope(cgroup string) bool {
-	for part := range strings.SplitSeq(cgroupPath(cgroup), "/") {
+	for part := range strings.SplitSeq(proc.ParseCgroup(cgroup), "/") {
 		if (strings.HasPrefix(part, "session-") && strings.HasSuffix(part, ".scope")) || (strings.HasPrefix(part, "app-") && (strings.HasSuffix(part, ".scope") || strings.HasSuffix(part, ".service"))) {
 			return true
 		}
@@ -776,37 +767,13 @@ func (p ProcReader) root() string {
 }
 
 func (p ProcReader) Parent(pid int) (int, error) {
-	fields, err := p.statFields(pid)
-	if err != nil {
-		return 0, err
-	}
-	if len(fields) < 2 {
-		return 0, fmt.Errorf("malformed stat")
-	}
-	return strconv.Atoi(fields[1])
+	stat, err := proc.ReadStat(p.root(), pid)
+	return stat.Ppid, err
 }
 
 func (p ProcReader) TTYNr(pid int) (int64, error) {
-	fields, err := p.statFields(pid)
-	if err != nil {
-		return 0, err
-	}
-	if len(fields) < 5 {
-		return 0, fmt.Errorf("malformed stat")
-	}
-	return strconv.ParseInt(fields[4], 10, 64)
-}
-
-func (p ProcReader) statFields(pid int) ([]string, error) {
-	data, err := os.ReadFile(filepath.Join(p.root(), strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return nil, fmt.Errorf("read process stat: %w", err)
-	}
-	close := strings.LastIndex(string(data), ")")
-	if close < 0 {
-		return nil, fmt.Errorf("malformed stat")
-	}
-	return strings.Fields(string(data[close+1:])), nil
+	stat, err := proc.ReadStat(p.root(), pid)
+	return stat.TTY, err
 }
 
 func (p ProcReader) Cgroup(pid int) (string, error) {

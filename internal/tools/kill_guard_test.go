@@ -55,6 +55,10 @@ var killGuardCgroups = map[int]string{
 	3500:   "0::/user.slice/user-1000.slice/user@1000.service/session.slice/plasma-kwin_wayland.service",
 }
 
+// fakeStatTail — поля stat после ppid до времени старта: без них строка stat
+// не разбирается
+const fakeStatTail = " 1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0"
+
 func newKillGuard(t *testing.T) *KillGuardTool {
 	t.Helper()
 	root := t.TempDir()
@@ -63,7 +67,7 @@ func newKillGuard(t *testing.T) *KillGuardTool {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		stat := strconv.Itoa(p.pid) + " (" + p.comm + ") S " + strconv.Itoa(p.ppid) + " 1 1 0"
+		stat := strconv.Itoa(p.pid) + " (" + p.comm + ") S " + strconv.Itoa(p.ppid) + fakeStatTail
 		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o600); err != nil {
 			t.Fatal(err)
 		}

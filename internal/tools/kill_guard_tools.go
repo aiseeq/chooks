@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	akitproc "github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
@@ -589,8 +590,7 @@ func (t *KillGuardTool) eachSessionCgroup(procs []procInfo, spare string, fn fun
 			t.Logger().Debug("cgroup не читается", "pid", p.pid, "error", err)
 			continue
 		}
-		for line := range strings.Lines(string(data)) {
-			_, path, _ := strings.Cut(strings.TrimSpace(line), "::")
+		if path := akitproc.ParseCgroup(string(data)); path != "" {
 			fn(p, why, path)
 		}
 	}

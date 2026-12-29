@@ -51,7 +51,7 @@ func TestLongGrepRepeat(t *testing.T) {
 		"связка с -m и числом":            {`grep -om1 'x.\{0,900\}' f`, true, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := LongGrepRepeat(c.command, home+"/git/demo")
+			got, err := LongGrepRepeat(c.command, home+"/git/demo", testCodexRoots)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +67,7 @@ func TestLongGrepRepeat(t *testing.T) {
 
 // Агент стоит в каталоге транскриптов: в команде остаётся одно имя файла
 func TestLongGrepRepeatInTranscriptDir(t *testing.T) {
-	got, err := LongGrepRepeat(`grep -oE 'x.{0,900}' a.jsonl`, "/home/u/.claude/projects/-home-u-git-demo")
+	got, err := LongGrepRepeat(`grep -oE 'x.{0,900}' a.jsonl`, "/home/u/.claude/projects/-home-u-git-demo", testCodexRoots)
 	if err != nil || !strings.Contains(got, "`tl ") {
 		t.Errorf("подсказка %q, ошибка %v", got, err)
 	}

@@ -26,7 +26,7 @@ func fakeProc(t *testing.T, tree map[int]struct {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		stat := fmt.Sprintf("%d (%s) S %d 0 0 0\n", pid, p.comm, p.ppid)
+		stat := fmt.Sprintf("%d (%s) S %d 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0\n", pid, p.comm, p.ppid)
 		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o600); err != nil {
 			t.Fatal(err)
 		}

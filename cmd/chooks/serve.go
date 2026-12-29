@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/pflag"
 	"golang.org/x/sys/unix"
 
+	"github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 	"github.com/aiseeq/chooks/internal/hookproxy"
@@ -804,19 +805,11 @@ func transcriptRefusal(stdin []byte) string {
 
 // procParent — ppid процесса из /proc/<pid>/stat
 func procParent(pid int) (int, error) {
-	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	stat, err := proc.ReadStat("/proc", pid)
 	if err != nil {
 		return 0, fmt.Errorf("read /proc/%d/stat: %w", pid, err)
 	}
-	end := bytes.LastIndexByte(data, ')')
-	if end < 0 {
-		return 0, fmt.Errorf("malformed /proc/%d/stat", pid)
-	}
-	fields := strings.Fields(string(data[end+1:]))
-	if len(fields) < 2 {
-		return 0, fmt.Errorf("malformed /proc/%d/stat", pid)
-	}
-	return strconv.Atoi(fields[1])
+	return stat.Ppid, nil
 }
 
 // peerCred — uid и pid процесса на том конце сокета (SO_PEERCRED)

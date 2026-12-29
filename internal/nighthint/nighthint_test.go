@@ -364,7 +364,7 @@ func TestStoreRecords(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(store.Dir), "s1.json")); !os.IsNotExist(err) {
 		t.Errorf("запись вне каталога: %v", err)
 	}
-	for _, bad := range []string{"", " ", "/", "."} {
+	for _, bad := range []string{"", " ", "/", ".", ".."} {
 		if _, err := store.MarkStop(bad); err == nil {
 			t.Errorf("сессия %q: нет ошибки", bad)
 		}

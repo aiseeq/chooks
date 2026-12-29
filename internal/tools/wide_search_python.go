@@ -18,9 +18,13 @@ type pythonGlobRoot struct {
 	unit int
 }
 
-var pythonGlobRoots = sync.OnceValue(func() []pythonGlobRoot {
-	return []pythonGlobRoot{{transcriptsRoot, 1}, {codexSessionsRoot, 2}, {codexPersonalSessionsRoot, 2}}
-})
+func pythonGlobRoots(codexRoots []string) []pythonGlobRoot {
+	roots := []pythonGlobRoot{{transcriptsRoot, 1}}
+	for _, root := range codexRoots {
+		roots = append(roots, pythonGlobRoot{root, 2})
+	}
+	return roots
+}
 
 // pythonBase — неизвестное начало шаблона: переменная или вызов до первого
 // литерала
@@ -45,11 +49,11 @@ var (
 // скрипт вызова calls[i]: python с -c, с текстом на stdin (heredoc, <<<) или с
 // файлом, записанным раньше в той же команде.
 // Пустая строка — обхода нет
-func pythonWideGlob(calls []shellcmd.Call, i int, home string) string {
+func pythonWideGlob(calls []shellcmd.Call, i int, home string, codexRoots []string) string {
 	if !pythonName().MatchString(calls[i].Name) {
 		return ""
 	}
-	return wideGlobRoot(pythonScript(calls, i), home)
+	return wideGlobRoot(pythonScript(calls, i), home, pythonGlobRoots(codexRoots))
 }
 
 // unquoteScript — слово с подстановкой shellcmd отдаёт исходным текстом:
@@ -167,22 +171,22 @@ func pythonLiterals(script string) (literals []pythonLiteral, code string) {
 // .jsonl. Шаблон в переменной (glob.glob(pat)) — любая строка скрипта с
 // широким шаблоном под корнем. Связь переменных не прослеживается: подсказка
 // ничего не запрещает
-func wideGlobRoot(script, home string) string {
+func wideGlobRoot(script, home string, roots []pythonGlobRoot) string {
 	literals, code := pythonLiterals(script)
-	bare, hasBare := bareGlobRoot(literals, code, home)
+	bare, hasBare := bareGlobRoot(literals, code, home, roots)
 	for _, m := range pythonGlobCall().FindAllStringSubmatchIndex(code, -1) {
 		method := code[m[2]:m[3]] == "."
 		recursive := code[m[4]:m[5]] == "rglob"
 		pattern := globPattern(literals, code, m[1])
 		if pattern == pythonBase {
 			for _, l := range literals {
-				if root, rest, ok := cutGlobRoot(l.text, home); ok && wideGlob(rest, root.unit, recursive) {
+				if root, rest, ok := cutGlobRoot(l.text, home, roots); ok && wideGlob(rest, root.unit, recursive) {
 					return root.path
 				}
 			}
 			continue
 		}
-		if root, rest, ok := cutGlobRoot(pattern, home); ok {
+		if root, rest, ok := cutGlobRoot(pattern, home, roots); ok {
 			if wideGlob(rest, root.unit, recursive) {
 				return root.path
 			}
@@ -212,10 +216,10 @@ func wideGlobRoot(script, home string) string {
 // bareGlobRoot — корень отдельной строкой скрипта: '~/.claude/projects',
 // папка одного проекта под ним или части '.claude', 'projects' через запятую
 // или косую
-func bareGlobRoot(literals []pythonLiteral, code, home string) (pythonGlobRoot, bool) {
+func bareGlobRoot(literals []pythonLiteral, code, home string, roots []pythonGlobRoot) (pythonGlobRoot, bool) {
 	for i, l := range literals {
 		text := strings.TrimSuffix(l.text, "/")
-		for _, root := range pythonGlobRoots() {
+		for _, root := range roots {
 			if before, ok := strings.CutSuffix(text, root.path); ok && ownHome(before, home) {
 				return root, true
 			}
@@ -306,8 +310,8 @@ func ownHome(before, home string) bool {
 	return ok && (dir == home || !strings.HasPrefix(dir, "/") || strings.Contains(dir, "{"))
 }
 
-func cutGlobRoot(pattern, home string) (root pythonGlobRoot, rest string, ok bool) {
-	for _, r := range pythonGlobRoots() {
+func cutGlobRoot(pattern, home string, roots []pythonGlobRoot) (root pythonGlobRoot, rest string, ok bool) {
+	for _, r := range roots {
 		if before, after, found := strings.Cut(pattern, r.path+"/"); found && ownHome(before, home) {
 			return r, after, true
 		}

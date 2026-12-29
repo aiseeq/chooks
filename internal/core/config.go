@@ -215,6 +215,9 @@ func DefaultConfig() *Config {
 			"rsync_guard": {
 				Enabled: true,
 			},
+			"grep_guard": {
+				Enabled: true,
+			},
 			"write_guard": {
 				Enabled: true,
 			},

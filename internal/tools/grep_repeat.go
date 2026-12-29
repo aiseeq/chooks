@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
@@ -8,20 +9,61 @@ import (
 	"strings"
 
 	"github.com/aiseeq/akit/v2/shellcmd"
+	"github.com/aiseeq/chooks/internal/core"
+	"github.com/aiseeq/chooks/internal/hookctx"
 )
 
-// Подсказка на grep с длинным повтором: grep строит на .{0,1500} автомат на
+// GrepGuardTool отклоняет grep с длинным повтором в шаблоне. Разовая подсказка
+// на такую команду число запусков не снизила, поэтому отказ — на каждую
+type GrepGuardTool struct{ *BaseTool }
+
+// NewGrepGuardTool создаёт проверку grep с длинным повтором
+func NewGrepGuardTool(config core.ToolConfig, logger core.Logger) (*GrepGuardTool, error) {
+	return &GrepGuardTool{BaseTool: NewBaseTool("grep_guard", config.Enabled, core.ShellTools, logger)}, nil
+}
+
+// ValidateTool отклоняет команду, в которой есть такой grep. Команду, которую
+// не разобрать, пропускает
+func (t *GrepGuardTool) ValidateTool(ctx context.Context, input *core.ToolInput) (*core.ValidationResult, error) {
+	valid := core.NewValidationResult(true, nil, nil)
+	denial, err := LongGrepRepeat(input.Command, input.CWD, func() []string { return t.codexRoots(ctx) })
+	if err != nil {
+		t.Logger().Warn("grep_guard: команда не разобрана, пропуск", "error", err)
+		return valid, nil
+	}
+	if denial == "" {
+		return valid, nil
+	}
+	return core.NewValidationResult(false, []core.Violation{core.NewViolation("grep_guard", denial, "", core.LevelCritical, 0, 0)}, nil), nil
+}
+
+// codexRoots — папки записей Codex. От них зависит только совет про tl, поэтому
+// сбой списка отказа не отменяет: годные папки приходят вместе с ошибкой
+func (t *GrepGuardTool) codexRoots(ctx context.Context) []string {
+	home, err := hookctx.UserHomeDir(ctx)
+	if err != nil {
+		t.Logger().Warn("grep_guard: домашняя папка неизвестна", "error", err)
+		return nil
+	}
+	roots, err := CodexRoots(home)
+	if err != nil {
+		t.Logger().Warn("grep_guard: список папок Codex неполный", "error", err)
+	}
+	return roots
+}
+
+// Текст отказа на grep с длинным повтором: grep строит на .{0,1500} автомат на
 // гигабайты, на кириллице и при маленьком файле. rg на том же шаблоне занимает
-// 6–16 МБ. grepRepeatBasicHint — для шаблона в записи без -E
+// 6–16 МБ. grepRepeatBasic — для шаблона в записи без -E
 const (
-	grepRepeatHead        = "grep с длинным повтором в шаблоне может занять гигабайты. В следующий раз: "
+	grepRepeatHead        = "Команда не запущена: grep с длинным повтором в шаблоне может занять гигабайты. Вместо него: "
 	grepRepeatTranscript  = "по транскрипту — `tl <сессия или путь к .jsonl> --role all --grep <слово> --around 300`, по другим файлам — "
 	grepRepeatReplacement = "`rg --no-mmap --dfa-size-limit 10M -o '<шаблон>' файл`; шаблон — как для grep -E, ключи -E и -h в rg значат другое, не переноси их"
-	grepRepeatBasicHint   = "; `\\{ \\} \\( \\) \\| \\+ \\?` пиши без обратной косой черты, буквальные `{ } ( ) | + ?` — с ней"
+	grepRepeatBasic       = "; `\\{ \\} \\( \\) \\| \\+ \\?` пиши без обратной косой черты, буквальные `{ } ( ) | + ?` — с ней"
 )
 
 // grepRepeatLimit — сумма верхних пределов повторов в шаблоне, с которой
-// подсказка нужна. grep 3.12, русский текст 3 МБ, один повтор: {0,300} —
+// команда отклоняется. grep 3.12, русский текст 3 МБ, один повтор: {0,300} —
 // 57 МБ и 27 с, {0,500} — 215 МБ и не закончил за минуту, {0,900} — 789 МБ;
 // латиница — в 4–6 раз меньше. Сумма, а не наибольший: .{0,200}слово.{0,250}
 // в живом журнале памяти занял 620 МБ
@@ -38,10 +80,10 @@ var (
 	basicRepeat    = regexp.MustCompile(`\\\\|\\\{\d*,(\d+)\\\}`)
 )
 
-// LongGrepRepeat — подсказка на первый в команде grep или egrep, у которого
+// LongGrepRepeat — текст отказа на первый в команде grep или egrep, у которого
 // сумма верхних пределов повторов в шаблонах не меньше grepRepeatLimit; пустая
 // строка — таких нет. grep -P и -F повторы разбирают иначе
-func LongGrepRepeat(command, cwd string, codexRoots []string) (string, error) {
+func LongGrepRepeat(command, cwd string, codexRoots func() []string) (string, error) {
 	if !strings.Contains(command, "grep") || !strings.Contains(command, "{") {
 		return "", nil
 	}
@@ -54,20 +96,21 @@ func LongGrepRepeat(command, cwd string, codexRoots []string) (string, error) {
 			continue
 		}
 		if patterns, extended, ok := grepPatterns(&calls[i]); ok && repeatSum(patterns, extended) >= grepRepeatLimit {
-			return grepRepeatHint(namesTranscripts(command, codexRoots) || namesTranscripts(cwd, codexRoots), extended), nil
+			roots := codexRoots()
+			return grepRepeatDenial(namesTranscripts(command, roots) || namesTranscripts(cwd, roots), extended), nil
 		}
 	}
 	return "", nil
 }
 
-func grepRepeatHint(transcript, extended bool) string {
+func grepRepeatDenial(transcript, extended bool) string {
 	parts := []string{grepRepeatHead}
 	if transcript {
 		parts = append(parts, grepRepeatTranscript)
 	}
 	parts = append(parts, grepRepeatReplacement)
 	if !extended {
-		parts = append(parts, grepRepeatBasicHint)
+		parts = append(parts, grepRepeatBasic)
 	}
 	return strings.Join(parts, "")
 }

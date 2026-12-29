@@ -216,36 +216,58 @@ func TestWideSearchHintWithoutState(t *testing.T) {
 	}
 }
 
-// У подсказок отметки свои: показанный совет об обходе не гасит совет о grep,
-// и наоборот; вызов при этом не запрещён и не переписан
-func TestCommandHintsMarkedApart(t *testing.T) {
-	const wide, long = `{"command":"rg foo ~/.cache"}`, `{"command":"grep -oE 'x.{0,1500}' f"}`
-	for name, order := range map[string][]string{"сначала обход": {wide, long}, "сначала grep": {long, wide}} {
-		t.Run(name, func(t *testing.T) {
-			config, logger := silentConfig(t)
-			home := t.TempDir()
-			ctx := hookctx.WithRequest(context.Background(), hookctx.New(nil, nil, nil, []string{"HOME=" + home}, home, 1, 2))
-			for i, command := range append(order, order...) {
-				var out bytes.Buffer
-				writeAllowedOutputContext(ctx, &core.ToolInput{SessionID: "s1", ToolName: "Bash", CWD: home, ToolInput: json.RawMessage(command)}, config, logger, &out, "")
-				if i >= len(order) {
-					if out.Len() != 0 {
-						t.Errorf("повтор %s: %s", command, out.String())
-					}
-					continue
-				}
-				var got preToolUseOutput
-				if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-					t.Fatalf("output %q: %v", out.String(), err)
-				}
-				if h := got.HookSpecificOutput; h.UpdatedInput != nil || strings.Contains(h.AdditionalContext, "длинным повтором") != (command == long) || strings.Contains(h.AdditionalContext, tools.WideSearchHintText) != (command == wide) {
-					t.Errorf("%s: %s", command, out.String())
-				}
-			}
-			off := &core.Config{Tools: map[string]core.ToolConfig{grepRepeatHintTool: {Enabled: false}}}
-			if got, err := commandHintContext(ctx, &core.ToolInput{ToolName: "Bash", CWD: home, ToolInput: json.RawMessage(long)}, off, logger); err != nil || got != "" {
-				t.Errorf("выключенная подсказка: %q, %v", got, err)
-			}
-		})
+// Отказ на grep с длинным повтором — на каждую такую команду, и в той же
+// сессии тоже; команда не запускается. Подсказка об обходе остаётся разовой
+func TestGrepGuardDeniesEveryTime(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(config, []byte("logger:\n  level: error\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	off := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(off, []byte("logger:\n  level: error\ntools:\n  grep_guard: {enabled: false}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	run := func(config, tool, agent, command string) (code int, stdout, stderr string) {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"session_id": "s1", "agent_id": agent, "tool_name": tool, "cwd": home, "tool_input": map[string]string{"command": command}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		req := hookctx.New(bytes.NewReader(data), &out, &errOut, []string{"HOME=" + home, "XDG_RUNTIME_DIR=" + home}, home, 123, 45)
+		req.ConfigPath = config
+		code = executeHook(context.Background(), req, hookPreToolUse)
+		return code, out.String(), errOut.String()
+	}
+	const transcript = " ~/.claude/projects/-home-u-git-demo/0b0c.jsonl"
+	extended := `grep -oE '"command":"[^"]{0,1500}corpus-demo[^"]{0,600}'` + transcript
+	basic := `grep -a -o '[^"]\{0,50\}noon.txt[^"]\{0,1500\}'` + transcript + ` | tail -3`
+	for i, c := range []struct{ tool, agent, command string }{
+		{"Bash", "", extended}, {"Bash", "", extended}, {"Bash", "", basic}, {"Bash", "", basic},
+		{"Bash", "a1", extended}, {"Bash", "a1", extended}, {"Monitor", "", extended},
+	} {
+		code, stdout, stderr := run(config, c.tool, c.agent, c.command)
+		if code != exitBlocked || stdout != "" || !strings.HasPrefix(stderr, "Команда не запущена: ") || !strings.Contains(stderr, "`tl ") || !strings.Contains(stderr, "`rg --no-mmap") {
+			t.Errorf("вызов %d %+v: код %d, stdout %q, stderr %q", i, c, code, stdout, stderr)
+		}
+	}
+	for name, c := range map[string]struct{ config, command string }{
+		"короткий повтор": {config, `grep -oE 'x.{0,80}' f`},
+		"-P":              {config, `grep -oP 'x.{0,1500}' f`},
+		"-F":              {config, `grep -F 'x.{0,1500}' f`},
+		"rg":              {config, `rg -o 'x.{0,1500}' f`},
+		"не разобрать":    {config, "grep -oE 'x.{0,1500}' f\nif then"},
+		"выключен":        {off, extended},
+	} {
+		if code, stdout, stderr := run(c.config, "Bash", "", c.command); code != exitAllowed || stdout != "" || stderr != "" {
+			t.Errorf("%s: код %d, stdout %q, stderr %q", name, code, stdout, stderr)
+		}
+	}
+	for i, hint := range []bool{true, false} {
+		code, stdout, _ := run(config, "Bash", "", "rg foo ~/.cache")
+		if code != exitAllowed || strings.Contains(stdout, "additionalContext") != hint {
+			t.Errorf("обход, вызов %d: код %d, stdout %q", i, code, stdout)
+		}
 	}
 }

@@ -6,8 +6,8 @@ package main
 const preToolUseLong = `Проверки перед вызовом инструмента (PreToolUse). Отказ проверки движка — код 2,
 причина и подсказка — в stderr, их читает модель. Проверку включает ключ
 tools.<имя>.enabled в config.yaml. Без ключа включены git_guard,
-rsync_guard, pgrep_ancestors, webfetch_effort,
-wide_search_hint, grep_repeat_hint, master_cap и understand_check, остальные выключены.
+rsync_guard, grep_guard, pgrep_ancestors, webfetch_effort,
+wide_search_hint, master_cap и understand_check, остальные выключены.
 
 Отказывают:
   kill_guard (Bash, Monitor) — kill, pkill, killall, killall5, цель которых до
@@ -28,6 +28,10 @@ wide_search_hint, grep_repeat_hint, master_cap и understand_check, осталь
   rsync_guard (Bash, Monitor) — rsync с --delete, --del или --delete-*, если
     назначение раскрывается при запуске (переменная, подстановка): пустое
     значение удалит не то. "${R:?}" и литеральный путь проходят.
+  grep_guard (Bash, Monitor) — grep или egrep, у которого сумма верхних пределов
+    повторов в шаблоне от 400 ({0,1500}, \{0,1500\}): занимает гигабайты.
+    Взамен rg, по транскрипту — tl. grep -P, grep -F, rg и повтор короче
+    проходят.
   git_guard (Bash, Monitor) — суб-агентам, не основной сессии: git-команды,
     которые стирают незакоммиченную работу или меняют запушенное и общее:
     reset --hard, restore, checkout и switch с потерей правок, clean, stash,
@@ -73,10 +77,7 @@ wide_search_hint, grep_repeat_hint, master_cap и understand_check, осталь
     cd и pushd, $HOME — домой) фризят диск; так же glob и rglob по всем
     транскриптам в скрипте Python внутри команды; взамен git grep, tl, plocate
     или путь уже.
-  grep_repeat_hint (Bash, Monitor) — подсказка модели, вызов не прерывается:
-    grep или egrep, у которого сумма верхних пределов повторов в шаблоне от 400
-    ({0,1500}, \{0,1500\}), занимает гигабайты; взамен rg, по транскрипту — tl.
-    Каждая из двух подсказок — раз за сессию, суб-агенту — раз за его работу.
+    Подсказка — раз за сессию, суб-агенту — раз за его работу.
 
 Отдельной подкомандой, своей строкой хука в settings.json:
   understand-check (ключ understand_check; SendMessage, Edit, Write, Bash) —

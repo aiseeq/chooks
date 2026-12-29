@@ -5,14 +5,16 @@ import (
 	"testing"
 )
 
-// Подсказка на grep с длинным повтором. Команды повторяют по форме живые
+func codexRoots() []string { return testCodexRoots }
+
+// Отказ на grep с длинным повтором. Команды повторяют по форме живые
 // случаи с пиком больше 0,5 ГБ
 func TestLongGrepRepeat(t *testing.T) {
 	const home = "/home/u"
 	const session = home + "/.claude/projects/-home-u-git-demo/0b0c.jsonl"
 	for name, c := range map[string]struct {
-		command                 string
-		hint, transcript, basic bool
+		command                   string
+		denied, transcript, basic bool
 	}{
 		"без -E, транскрипт":       {`grep -o '"command":"[^"]\{0,1500\}' ` + session, true, true, true},
 		"транскрипт через ~":       {`grep -o 'tr.events[^"]\{0,900\}' ~/.claude/projects/-home-u-git-demo/*.jsonl | head -3`, true, true, true},
@@ -51,14 +53,14 @@ func TestLongGrepRepeat(t *testing.T) {
 		"связка с -m и числом":            {`grep -om1 'x.\{0,900\}' f`, true, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := LongGrepRepeat(c.command, home+"/git/demo", testCodexRoots)
+			got, err := LongGrepRepeat(c.command, home+"/git/demo", codexRoots)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (got != "") != c.hint || strings.Contains(got, "`tl ") != c.transcript || strings.Contains(got, "`\\{ \\} \\( \\) \\| \\+ \\?` пиши без обратной косой") != c.basic {
-				t.Errorf("подсказка %q", got)
+			if (got != "") != c.denied || strings.Contains(got, "`tl ") != c.transcript || strings.Contains(got, "`\\{ \\} \\( \\) \\| \\+ \\?` пиши без обратной косой") != c.basic {
+				t.Errorf("отказ %q", got)
 			}
-			if c.hint && !strings.Contains(got, "`rg --no-mmap --dfa-size-limit 10M -o '<шаблон>' файл`") {
+			if c.denied && !strings.Contains(got, "`rg --no-mmap --dfa-size-limit 10M -o '<шаблон>' файл`") {
 				t.Errorf("нет готовой замены: %q", got)
 			}
 		})
@@ -67,8 +69,8 @@ func TestLongGrepRepeat(t *testing.T) {
 
 // Агент стоит в каталоге транскриптов: в команде остаётся одно имя файла
 func TestLongGrepRepeatInTranscriptDir(t *testing.T) {
-	got, err := LongGrepRepeat(`grep -oE 'x.{0,900}' a.jsonl`, "/home/u/.claude/projects/-home-u-git-demo", testCodexRoots)
+	got, err := LongGrepRepeat(`grep -oE 'x.{0,900}' a.jsonl`, "/home/u/.claude/projects/-home-u-git-demo", codexRoots)
 	if err != nil || !strings.Contains(got, "`tl ") {
-		t.Errorf("подсказка %q, ошибка %v", got, err)
+		t.Errorf("отказ %q, ошибка %v", got, err)
 	}
 }

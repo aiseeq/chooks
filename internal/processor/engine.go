@@ -34,7 +34,7 @@ type toolConstructor struct {
 }
 
 var constructors = []toolConstructor{
-	{"git_guard", true}, {"rsync_guard", true}, {"jira_style", false},
+	{"git_guard", true}, {"rsync_guard", true}, {"grep_guard", true}, {"jira_style", false},
 	{"kill_guard", false}, {"model_guard", false}, {"rm_guard", false}, {"write_guard", false},
 	{"jira_create", false},
 }
@@ -80,6 +80,8 @@ func (e *Engine) initToolsForRequest(config *core.Config, request hookctx.Contex
 			tool, err = tools.NewKillGuardToolForRequest(toolConfig, e.logger, request)
 		case "rsync_guard":
 			tool, err = tools.NewRsyncGuardTool(toolConfig, e.logger)
+		case "grep_guard":
+			tool, err = tools.NewGrepGuardTool(toolConfig, e.logger)
 		case "jira_style":
 			tool, err = tools.NewJiraStyleTool(toolConfig, e.logger)
 		case "model_guard":

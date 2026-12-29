@@ -68,6 +68,7 @@ func TestEngine_DisabledToolsAreNotCreated(t *testing.T) {
 			"jira_style":  {Enabled: false},
 			"git_guard":   {Enabled: false},
 			"rsync_guard": {Enabled: false},
+			"grep_guard":  {Enabled: false},
 		},
 	})
 

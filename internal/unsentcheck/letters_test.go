@@ -11,16 +11,18 @@ import (
 
 // Просьба, с которой письмо повторяет прежнее сообщение, и письмо из шести частей
 const (
-	oldRequest = "выбрать краску для забора, без неё бригада не выедет: берём 5 банок зелёной, как у соседей на Садовой и Луговой?"
-	oldMessage = "По даче: чертёж посмотрел, начали копать. Одно меняем против прошлого раза: столбы ставим на бетон, а не на щебень, иначе весной поведёт. От тебя нужно: " +
-		oldRequest + " И ещё пришли, пожалуйста, список растений, которые переживут пересадку, мы сверим его с тем, что есть в питомнике."
-	bigLetter = "`Привет! По даче всё готово с нашей стороны, на сушке 2 доски.`\n\n" +
-		"`Чтобы начать стройку в среду, нужно 4 вещи:`\n" +
-		"`- проверить на участке глубину ямы и уровень воды в ней`\n" +
+	oldRequest = "какого цвета занавес заказывать для спектакля: тёмно-синий бархат или бордовый лён, который висит в актовом зале соседней школы?"
+	oldMessage = "Сценарий второго акта дописан, роли раздали. Декорации красим в субботу после обеда, ключ от мастерской у вахтёра. Осталось решить, " +
+		oldRequest + " Заодно посчитай стулья для родителей: в прошлый раз последний ряд стоял у стены."
+	bigLetter = "`Здравствуй! Репетиции идут по плану, до генеральной осталось две.`\n\n" +
+		"`До пятницы нужно закрыть пять мелочей:`\n" +
+		"`- договориться с электриком о прожекторе над левой кулисой`\n" +
 		"https://example.com/task/1\n" +
-		"`- заправить бензопилу у сторожа, сейчас там пусто`\n" +
-		"`- " + oldRequest + "`\n" +
-		"`- узнать у сторожа, пускают ли они машины тяжелее 5 тонн без пропуска`"
+		"`- купить грим и булавки, прошлогодние закончились`\n" +
+		"`- решить, " + oldRequest + "`\n" +
+		"`- выяснить у вахтёра, до какого часа открыт чёрный ход`"
+	// alien — чужой короткий текст, где почти половина слов из письма
+	alien = "`до пятницы купить новые лампы и договориться с электриком о замене проводки в гараже`"
 )
 
 // showLetters — ответы по порядку в одной памяти; итог — сверка последнего
@@ -45,8 +47,8 @@ func TestRunComparesWholeLetter(t *testing.T) {
 	start := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	marked := "ТЕКСТ ПРОВЕРЕН: Аня\n\n" + bigLetter + "\n\nПроверил: a1234567890abcdef"
 	before, after := start.Add(-6*24*time.Hour), start.Add(30*time.Minute)
-	paragraph := "Чтобы начать стройку в среду, нужно 4 вещи: проверить на участке глубину ямы и уровень воды"
-	fixed := strings.Replace(bigLetter, "в среду", "в четверг", 1)
+	paragraph := "До пятницы нужно закрыть пять мелочей: договориться с электриком о прожекторе над левой кулисой"
+	fixed := strings.Replace(bigLetter, "До пятницы", "До четверга", 1)
 	for _, tc := range []struct {
 		name    string
 		sent    SentMessage
@@ -58,11 +60,13 @@ func TestRunComparesWholeLetter(t *testing.T) {
 		{"та же просьба, письмо показано снова", SentMessage{Chat: "Аня", Date: before, Text: oldRequest}, []string{marked, marked}, ""},
 		{"просьба была своим черновиком", SentMessage{Chat: "Аня", Date: start.Add(10 * time.Minute), Text: oldRequest}, []string{"`" + oldRequest + "`", marked}, ""},
 		{"та же просьба без пометки", SentMessage{Chat: "Аня", Date: before, Text: oldRequest}, []string{"Черновик:\n" + bigLetter}, ""},
-		{"ушло всё письмо до показа", SentMessage{Chat: "Аня", Date: before, Text: strings.NewReplacer("`", "").Replace(bigLetter)}, []string{marked}, "По даче всё готово"},
-		{"ушло всё письмо", SentMessage{Chat: "Аня", Date: after, Text: strings.NewReplacer("`", "").Replace(bigLetter)}, []string{marked, marked}, "По даче всё готово"},
-		{"ушёл один абзац", SentMessage{Chat: "Аня", Date: after, Text: paragraph}, []string{marked, marked}, "нужно 4 вещи"},
-		{"ушёл абзац с правкой", SentMessage{Chat: "Аня", Date: after, Text: strings.Replace(paragraph, "Чтобы начать", "Чтобы открыть", 1)}, []string{marked, marked}, "нужно 4 вещи"},
-		{"ушла первая версия, показана исправленная", SentMessage{Chat: "Аня", Date: after, Text: strings.NewReplacer("`", "").Replace(bigLetter)}, []string{marked, strings.Replace(marked, bigLetter, fixed, 1)}, "нужно 4 вещи"},
+		{"ушло всё письмо до показа", SentMessage{Chat: "Аня", Date: before, Text: strings.NewReplacer("`", "").Replace(bigLetter)}, []string{marked}, "Репетиции идут по плану"},
+		{"ушло всё письмо", SentMessage{Chat: "Аня", Date: after, Text: strings.NewReplacer("`", "").Replace(bigLetter)}, []string{marked, marked}, "Репетиции идут по плану"},
+		{"ушёл один абзац", SentMessage{Chat: "Аня", Date: after, Text: paragraph}, []string{marked, marked}, "нужно закрыть пять мелочей"},
+		{"ушёл абзац с правкой", SentMessage{Chat: "Аня", Date: after, Text: strings.Replace(paragraph, "До пятницы", "К пятнице", 1)}, []string{marked, marked}, "нужно закрыть пять мелочей"},
+		{"ушла первая версия, показана исправленная", SentMessage{Chat: "Аня", Date: after, Text: strings.NewReplacer("`", "").Replace(bigLetter)}, []string{marked, strings.Replace(marked, bigLetter, fixed, 1)}, "нужно закрыть пять мелочей"},
+		{"ушёл абзац первой версии, показана исправленная", SentMessage{Chat: "Аня", Date: after, Text: paragraph}, []string{marked, strings.Replace(marked, bigLetter, fixed, 1)}, "нужно закрыть пять мелочей"},
+		{"между показами был чужой текст", SentMessage{Chat: "Аня", Date: after, Text: paragraph}, []string{marked, alien, marked}, "нужно закрыть пять мелочей"},
 	} {
 		got := showLetters(t, []SentMessage{tc.sent}, start, tc.answers...)
 		if got.Block != (tc.phrase != "") || !strings.Contains(got.Reason, tc.phrase) {
@@ -87,19 +91,28 @@ func TestRunRemembersLetterOnRepeatedStop(t *testing.T) {
 	}
 }
 
-// Испорченная память не держит ход: сбой в Failure, сверка идёт
+// Испорченная память: сбой в Failure, возвращает только совпавшее целиком, а
+// следующий показ пишется в новую
 func TestRunBrokenLetters(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "l.json")
-	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	load := func() ([]SentMessage, error) {
-		return []SentMessage{{Chat: "Аня", Date: now.Add(-time.Hour), Text: draftText}}, nil
-	}
-	got := Run(Event{TranscriptPath: writeTranscript(t), LastMessage: "```\n" + draftText + "\n```", LoadSent: load, Letters: path, Now: now, Location: time.UTC})
-	if !got.Block || got.Failure == nil {
-		t.Fatalf("Run = %+v, ждали остановку и сбой памяти", got)
+	for sent, want := range map[string]bool{strings.ReplaceAll(bigLetter, "`", ""): true, oldRequest: false} {
+		path := filepath.Join(t.TempDir(), "l.json")
+		if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		event := Event{TranscriptPath: writeTranscript(t), LastMessage: "ТЕКСТ ПРОВЕРЕН: Аня\n\n" + bigLetter, Letters: path, Now: now, Location: time.UTC, LoadSent: func() ([]SentMessage, error) {
+			return []SentMessage{{Chat: "Аня", Date: now.Add(-time.Hour), Text: sent}}, nil
+		}}
+		if got := Run(event); got.Block != want || got.Failure == nil {
+			t.Errorf("Run = %+v, ждали остановку %v и сбой памяти", got, want)
+		}
+		if got := Run(event); got.Block != want || got.Failure != nil {
+			t.Errorf("второй показ: %+v, ждали остановку %v без сбоя", got, want)
+		}
+		event.Letters = ""
+		if got := Run(event); got.Block != want || got.Failure != nil {
+			t.Errorf("без памяти: %+v, ждали остановку %v", got, want)
+		}
 	}
 }
 
@@ -134,6 +147,23 @@ func TestRememberLetters(t *testing.T) {
 	}
 }
 
+// Два похожих письма одного ответа — разные: в памяти остаются оба
+func TestRememberLettersOfOneAnswer(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	other := strings.Replace(draftText, "к вечеру", "до утра", 1)
+	for name, before := range map[string][]Text{"первый показ": nil, "письмо уже показано": {{Text: draftText}}} {
+		path := filepath.Join(t.TempDir(), "l.json")
+		for _, drafts := range [][]Text{before, {{Text: draftText}, {Text: other}}} {
+			if err := rememberLetters(path, drafts, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if letters, err := readLetters(path, now); err != nil || len(letters) != 2 {
+			t.Errorf("%s: писем %d, ждали 2 (%v)", name, len(letters), err)
+		}
+	}
+}
+
 func TestDraftsWholeLetter(t *testing.T) {
 	a, b := strings.Repeat("раз ", 20), strings.Repeat("два ", 20)
 	for name, tc := range map[string]struct {
@@ -142,7 +172,7 @@ func TestDraftsWholeLetter(t *testing.T) {
 	}{
 		"абзацы подряд — одно письмо":  {"`" + a + "`\n\n`" + b + "`", []Text{{Text: a + "\n" + b}}},
 		"текст между — два письма":     {"`" + a + "`\nИ Оле:\n`" + b + "`", []Text{{Text: a}, {Text: b}}},
-		"короткие абзацы письма":       {"`Привет! Всё готово.`\n`- проверь глубину ямы и уровень`\n`- заправь бензопилу у сторожа`", []Text{{Text: "Привет! Всё готово.\n- проверь глубину ямы и уровень\n- заправь бензопилу у сторожа"}}},
+		"короткие абзацы письма":       {"`Привет! Всё готово.`\n`- купи грим и булавки на всех`\n`- закажи занавес до пятницы`", []Text{{Text: "Привет! Всё готово.\n- купи грим и булавки на всех\n- закажи занавес до пятницы"}}},
 		"короткая команда — не письмо": {"`go test ./...`", nil},
 	} {
 		if got := Drafts(tc.answer); !slices.Equal(got, tc.want) {
@@ -157,7 +187,7 @@ func TestDraftsWholeLetter(t *testing.T) {
 
 func TestCommonPhrase(t *testing.T) {
 	for _, tc := range []struct{ draft, sent, want string }{
-		{"Да. Берём 5 банок зелёной, как у\nних на Садовой", "берём 5 банок зелёной, как у них. Ок", "Берём 5 банок зелёной, как у них"},
+		{"Да. Берём бордовый лён, как у\nних в школе", "берём бордовый лён, как у них. Ок", "Берём бордовый лён, как у них"},
 		{"Всё https://example.com/a готово", "все готово", "Всё готово"},
 		{"один", "два", ""},
 		{strings.Repeat("слово ", 60), strings.Repeat("слово ", 60), string([]rune(strings.Repeat("слово ", 60))[:phraseLimit]) + "…"},

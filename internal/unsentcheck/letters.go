@@ -22,8 +22,8 @@ import (
 
 // letterVersion — с какой доли слов нового письма, стоявших в прежнем, это его
 // новая версия. Доля — от нового: одна общая просьба не делает короткое прежнее
-// письмо началом длинного, а остаток после отправленного абзаца — то же письмо. От 0,25
-// до 0,4 на декабрьских ответах набор совпадений один, с 0,55 теряются верные
+// письмо началом длинного, а остаток после отправленного абзаца — то же письмо. На
+// декабрьских ответах 0,4 находит все верные; 0,25 добавляет 2 ложных, 0,55 теряет верный
 const letterVersion = 0.4
 
 // lettersKeep — сколько помнить письмо после последнего показа
@@ -40,8 +40,32 @@ type letter struct {
 	Last  time.Time `json:"last"`
 }
 
-// rememberLetters ставит черновикам время первого показа и запоминает их
+// readLetters — память без писем, которым вышел срок
+func readLetters(path string, now time.Time) ([]letter, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read letters: %w", err)
+	}
+	var letters []letter
+	if err := json.Unmarshal(data, &letters); err != nil {
+		return nil, fmt.Errorf("parse letters: %w", err)
+	}
+	return slices.DeleteFunc(letters, func(l letter) bool { return now.Sub(l.Last) > lettersKeep }), nil
+}
+
+// rememberLetters ставит черновикам время первого показа и запоминает их. При сбое
+// первый показ — сейчас: вернёт только сообщение, совпавшее целиком. Нечитаемая
+// память начинается заново
 func rememberLetters(path string, drafts []Text, now time.Time) error {
+	for i := range drafts {
+		drafts[i].First = now
+	}
+	if path == "" {
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("letters dir: %w", err)
 	}
@@ -52,17 +76,21 @@ func rememberLetters(path string, drafts []Text, now time.Time) error {
 		return fmt.Errorf("letters lock: %w", err)
 	}
 	defer filelock.Unlock(lock)
-	var letters []letter
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("read letters: %w", err)
+	letters, readErr := readLetters(path, now)
+	data, err := json.Marshal(addLetters(letters, drafts, now))
+	if err != nil {
+		return errors.Join(readErr, fmt.Errorf("encode letters: %w", err))
 	}
-	if err == nil {
-		if err := json.Unmarshal(data, &letters); err != nil {
-			return fmt.Errorf("parse letters: %w", err)
-		}
+	if err := atomicfile.Write(path, data, 0o600); err != nil {
+		return errors.Join(readErr, fmt.Errorf("write letters: %w", err))
 	}
-	letters = slices.DeleteFunc(letters, func(l letter) bool { return now.Sub(l.Last) > lettersKeep })
+	return readErr
+}
+
+// addLetters ставит черновикам время первого показа по памяти letters и добавляет их к
+// ней. Новая версия заменяет прежнюю, а отрывок письма и чужой короткий текст с его
+// словами встают рядом: само письмо ещё покажут
+func addLetters(letters []letter, drafts []Text, now time.Time) []letter {
 	known := len(letters) // письма этого же ответа — не версии друг друга
 	taken := map[int]bool{}
 	for i := range drafts {
@@ -74,21 +102,17 @@ func rememberLetters(path string, drafts []Text, now time.Time) error {
 				at, best = k, share
 			}
 		}
-		if at < 0 {
-			letters = append(letters, next)
-		} else {
-			next.First, taken[at] = letters[at].First, true
-			letters[at] = next
+		if at >= 0 {
+			next.First = letters[at].First
 		}
 		d.First = next.First
+		if at >= 0 && versionShare(letters[at], next) >= letterVersion {
+			letters[at], taken[at] = next, true
+		} else {
+			letters = append(letters, next)
+		}
 	}
-	if data, err = json.Marshal(letters); err != nil {
-		return fmt.Errorf("encode letters: %w", err)
-	}
-	if err := atomicfile.Write(path, data, 0o600); err != nil {
-		return fmt.Errorf("write letters: %w", err)
-	}
-	return nil
+	return letters
 }
 
 // versionShare — доля слов письма next, стоявших в prev; письма двум разным

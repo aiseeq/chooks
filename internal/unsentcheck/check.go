@@ -249,7 +249,8 @@ type Event struct {
 	// LoadSent — отправленное пользователем за SentWindow до Now (кэш Reddy);
 	// nil — сверки черновиков нет
 	LoadSent func() ([]SentMessage, error)
-	// Letters — файл памяти о показанных письмах (rememberLetters); пусто — без неё
+	// Letters — файл памяти о показанных письмах (rememberLetters); пусто — первым
+	// показом считается этот
 	Letters  string
 	Now      time.Time
 	Location *time.Location
@@ -264,9 +265,8 @@ func Run(event Event) Result {
 	}
 	var errs []error
 	drafts := Drafts(event.LastMessage)
-	if len(drafts) > 0 && event.Letters != "" {
+	if len(drafts) > 0 {
 		if err := rememberLetters(event.Letters, drafts, event.Now); err != nil {
-			// Первый показ не известен: сверка идёт без него
 			errs = append(errs, err)
 		}
 	}

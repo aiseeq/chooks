@@ -103,11 +103,11 @@ export function factOf(verdict) {
   return { kind: verdict.kind, note: norm(verdict.note).slice(0, 120) }
 }
 
-// Утверждения возврата в тексте адресату to: их номера, сколько их всего и сверены ли
-// тексты до конца
+// Утверждения возврата в тексте адресату to: их номера, сколько их всего, сверены ли
+// тексты до конца и есть ли утверждение, чей текст не нашёлся
 export function factsOf(verdict, to) {
   const all = verdict?.facts ?? []
-  return { facts: all.flatMap((f, i) => (f.to?.includes(to) ? [i + 1] : [])), factsTotal: all.length, isPartial: verdict?.partial === true }
+  return { facts: all.flatMap((f, i) => (f.to?.includes(to) ? [i + 1] : [])), factsTotal: all.length, isPartial: verdict?.partial === true, isUnplaced: all.some((f) => !f.to?.length) }
 }
 
 const nameOf = (to) => norm((to ?? '').toLowerCase().replaceAll('ё', 'е').replace(/[^\p{L}\p{N}]+/gu, ' '))
@@ -168,8 +168,8 @@ const isCovered = (d, numbers) => !(d.factsTotal > 1) || d.facts.every((n) => nu
 const isFactFree = (d) => d.factsTotal > 0 && d.facts.length === 0 && !d.isPartial
 
 // Сверка оборвалась раньше, чем нашла что-нибудь в этом тексте: он не сверен, но и
-// сомнительного факта в нём нет
-const isUnseen = (d) => d.factsTotal > 0 && d.facts.length === 0 && d.isPartial
+// сомнительного факта в нём нет. Чей факт, не узнать — он может быть и в этом тексте
+const isUnseen = (d) => d.factsTotal > 0 && d.facts.length === 0 && d.isPartial && !d.isUnplaced
 
 // Возвращённые тексты, вместо которых в ответе на возврат дан новый или итог «снят»: в
 // них ошибка. Адресат у нового не назван — это тексты с неподтверждёнными фактами

@@ -1159,3 +1159,11 @@ test('сверка оборвалась: без подтверждения кр�
   assert.match(shown, lineOf('НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', 'Маша'))
   assert.match(shown, lineOf('ИТОГ СВЕРКИ ФАКТОВ НЕ ПОЛУЧЕН', 'Олег, Пётр'))
 })
+
+test('чей факт, не нашлось: без подтверждения красные все', async () => {
+  const s = session({ verdict: { kind: 'returned', note: 'факт', partial: true, facts: [{ claim: 'а' }] } })
+  await s.step(THREE, { turnId: 't' })
+  await s.draw('a', THREE)
+  await s.step('Проверить нечем.', { turnId: 't' })
+  assert.match(await s.draw('b', 'Проверить нечем.'), lineOf('НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', 'Маша, Олег, Пётр'))
+})

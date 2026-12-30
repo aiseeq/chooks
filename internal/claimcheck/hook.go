@@ -123,9 +123,11 @@ type Entry struct {
 	Marked   *bool   `json:"marked,omitempty"`
 	Evidence *string `json:"evidence,omitempty"`
 	// Facts — все утверждения возврата Stop, Final — первое из них. Partial —
-	// остальное в текстах судья не сверил
+	// остальное в текстах судья не сверил. Beside — источник Final стоит в тексте
+	// рядом с ним, других утверждений без проверки не нашлось
 	Facts      []Fact `json:"facts,omitempty"`
 	Partial    bool   `json:"partial,omitempty"`
+	Beside     bool   `json:"beside,omitempty"`
 	Time       string `json:"time"`
 	Session    string `json:"session,omitempty"`
 	SessionID  string `json:"session_id"`
@@ -348,7 +350,7 @@ func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, sta
 		return "", err
 	}
 	if len(facts) == 0 {
-		entry.Partial = isPartial
+		entry.Partial, entry.Beside = isPartial, entry.openFinal()
 		if !isPartial {
 			if err := settleDraft(texts); err != nil {
 				h.warn("claim check draft state not written", "error", err)
@@ -429,12 +431,13 @@ func (h Hook) findFacts(ctx context.Context, event StopEvent, found Draft, texts
 		if !judged.openFinal() {
 			return facts, false, nil
 		}
+		isOpen := unsourced(judged, open) || slices.ContainsFunc(texts, func(t draftText) bool { return t.lacksSource(*judged.Final) })
 		to := cutClaim(texts, *judged.Final)
 		if len(to) == 0 && len(facts) > 0 {
 			// Слов судьи в остатке нет: он повторил уже вырезанное
 			return facts, true, nil
 		}
-		if unsourced(judged, open) {
+		if isOpen {
 			facts = append(facts, Fact{Claim: strings.TrimSpace(*judged.Final), To: to,
 				Evidence: strings.TrimRight(strings.TrimSpace(*judged.Evidence), ".")})
 		}

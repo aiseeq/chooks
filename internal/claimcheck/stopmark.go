@@ -67,12 +67,12 @@ func ReadStopMark(stateDir, session string, since time.Time) (StopMark, error) {
 }
 
 func (e Entry) stopMark() StopMark {
-	if e.Outcome != OutcomeBlock || e.openFinal() && !e.Second {
+	if e.Outcome != OutcomeBlock || e.flagged() && !e.Second {
 		return e.judgedMark()
 	}
 	// Вернули только из-за времени. Факт второго ответа в причину не входит
 	for _, m := range e.TimeMarks {
-		if m.InDraft && !e.openFinal() {
+		if m.InDraft && !e.flagged() {
 			return StopMark{Kind: MarkReturned, Note: "время «" + m.Text + "» позже отправки"}
 		}
 	}
@@ -82,19 +82,21 @@ func (e Entry) stopMark() StopMark {
 	return mark
 }
 
+// flagged — в тексте есть утверждение без проверки, и источника рядом с ним нет
+func (e Entry) flagged() bool { return e.openFinal() && !e.Beside }
+
 // judgedMark — пометка по исходу судьи
 func (e Entry) judgedMark() StopMark {
 	switch {
-	case e.Outcome == OutcomePass && e.Partial:
+	case e.Outcome != OutcomeBlock && e.Partial && !e.flagged():
 		return StopMark{Kind: MarkFailed}
 	case e.Outcome == OutcomeBlock:
 		return StopMark{Kind: MarkReturned, Note: strings.TrimSpace(*e.Final), Facts: e.Facts, Partial: e.Partial}
 	case e.Outcome != OutcomePass && e.Outcome != OutcomeSecondAnswer, e.Final == nil:
 		return StopMark{Kind: MarkFailed}
-	case e.openFinal() && e.Outcome == OutcomePass && !e.Second:
-		// Хук пропустил ответ сам: источник стоит в тексте рядом с утверждением
+	case e.Beside:
 		return StopMark{Kind: MarkMarked}
-	case e.openFinal():
+	case e.flagged():
 		return StopMark{Kind: MarkUnchecked, Note: strings.TrimSpace(*e.Final)}
 	case strings.TrimSpace(*e.Final) == "":
 		return StopMark{Kind: MarkNoFact}

@@ -3,7 +3,9 @@ package claimcheck
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,12 +61,78 @@ func TestReadStopMark(t *testing.T) {
 // Источник назван в самом тексте: хук ответ пропустил, и рамка не красная
 func TestReadStopMarkSourceInText(t *testing.T) {
 	const text = "Олег подтвердил встречу: https://example.com/meeting/7."
-	s := newTalk(t, firstOf("Олег подтвердил встречу"))
-	if got := s.stop(pendingTo, "Маша", text, false); got.Block {
-		t.Fatalf("source beside the claim, but blocked: %+v", got)
+	for _, second := range []bool{false, true} {
+		s := newTalk(t, firstOf("Олег подтвердил встречу", "Пётр уже уволился"))
+		if got := s.stop(pendingTo, "Маша", text, second); got.Block {
+			t.Fatalf("second %v: source beside the claim, but blocked: %+v", second, got)
+		}
+		s.frame(MarkMarked)
+		// Источник у одного утверждения не покрывает соседнее
+		s.stop(pendingTo, "Маша", text+" Пётр уже уволился.", second)
+		s.frame(map[bool]string{false: MarkReturned, true: MarkUnchecked}[second])
 	}
-	if mark, err := ReadStopMark(s.hook.StateDir, "s1", time.Time{}); err != nil || mark.Kind != MarkMarked {
-		t.Fatalf("mark %+v, err %v, want %s", mark, err, MarkMarked)
+}
+
+// Одна фраза в текстах двум людям: ссылка в одном не закрывает её в другом, а
+// посторонний текст рядом ничего не меняет
+func TestReadStopMarkSourceInOtherText(t *testing.T) {
+	const claim = "Олег подтвердил встречу"
+	for other, want := range map[string]map[bool]string{
+		claim + ".":     {false: MarkReturned, true: MarkUnchecked},
+		"Релиз завтра.": {false: MarkMarked, true: MarkMarked},
+	} {
+		answer := pendingTo + "Маша**\n\n`" + claim + ": https://example.com/meeting/7.`\n\n" + pendingTo + "Иван**\n\n`" + other + "`"
+		for second, kind := range want {
+			s := newTalk(t, firstOf(claim))
+			got := s.hook.Stop(context.Background(), StopEvent{SessionID: "s1", LastMessage: answer, Draft: FindDraft(answer).Text, StopHookActive: second,
+				TranscriptPath: fixture(t, ev("user", "2026-01-01T00:00:00Z", "напиши"), ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "text", "text": answer}}))})
+			if got.Block != (kind == MarkReturned) {
+				t.Fatalf("%q, second %v: %+v", other, second, got)
+			}
+			s.frame(kind)
+		}
+	}
+}
+
+// Время позже отправки рядом с источником: рамка называет время, а не утверждение
+func TestStopMarkOfLateSourcedAnswer(t *testing.T) {
+	const text = "Олег подтвердил встречу: https://example.com/meeting/7."
+	for late, want := range map[string]StopMark{
+		"на 11:12": {Kind: MarkMarked, Late: true},
+		"Олег":     {Kind: MarkReturned, Note: "время «Олег» позже отправки"},
+	} {
+		for _, second := range []bool{false, true} {
+			s := newTalk(t, firstOf("Олег подтвердил встречу"))
+			s.hook.LateMarks = lateAt(late)
+			answer := pendingTo + "Маша**\n\n`" + text + "`\n\n⏳ Прогон идёт, на 11:12"
+			got := s.hook.Stop(context.Background(), StopEvent{SessionID: "s1", LastMessage: answer, Draft: FindDraft(answer).Text, StopHookActive: second,
+				TranscriptPath: fixture(t, ev("user", "2026-01-01T00:00:00Z", "напиши"), ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "text", "text": answer}}))})
+			if !got.Block {
+				t.Fatalf("%s, second %v: %+v", late, second, got)
+			}
+			if mark, err := ReadStopMark(s.hook.StateDir, "s1", time.Time{}); err != nil || !reflect.DeepEqual(mark, want) {
+				t.Errorf("%s, second %v: mark %+v, err %v, want %+v", late, second, mark, err, want)
+			}
+		}
+	}
+}
+
+// Источник рядом есть, а остаток судья не сверил: ответ не выдаётся за проверенный
+func TestReadStopMarkSourceInTextPartial(t *testing.T) {
+	for _, second := range []bool{false, true} {
+		calls := 0
+		s := newTalk(t, &outboundJudge{reply: func(answer string) string {
+			calls++
+			return firstOf(fmt.Sprintf("Встреча %d назначена", calls)).reply(answer)
+		}})
+		var text strings.Builder
+		for n := range factsLimit + 1 {
+			fmt.Fprintf(&text, "Встреча %d назначена: https://example.com/meeting/%d. ", n+1, n+1)
+		}
+		if got := s.stop(pendingTo, "Маша", strings.TrimSpace(text.String()), second); got.Block || calls != factsLimit {
+			t.Fatalf("second %v: %d calls, %+v", second, calls, got)
+		}
+		s.frame(MarkFailed)
 	}
 }
 

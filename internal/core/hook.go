@@ -33,9 +33,11 @@ const (
 
 // ToolInput представляет входные данные от Claude Code
 type ToolInput struct {
-	SessionID string          `json:"session_id"`
-	ToolName  string          `json:"tool_name"`
-	ToolInput json.RawMessage `json:"tool_input"`
+	SessionID string `json:"session_id"`
+	// HookEventName — событие, по которому запущен хук
+	HookEventName string          `json:"hook_event_name,omitempty"`
+	ToolName      string          `json:"tool_name"`
+	ToolInput     json.RawMessage `json:"tool_input"`
 	// ToolUseID — id вызова в PreToolUse: по нему находится строка вызова в
 	// транскрипте
 	ToolUseID      string `json:"tool_use_id,omitempty"`

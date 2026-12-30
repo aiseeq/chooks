@@ -405,13 +405,14 @@ func runHook(ctx context.Context, hookType string) (code int, err error) {
 	timer.setLogger(logger)
 	timer.setDurations(config.Logger)
 	noteCLIFallback(ctx, config, request, hookType, logger)
-	handled, lostCode, lostErr := handleLostHook(ctx, hookType, lost, data, request, logger)
-	if handled {
-		return lostCode, lostErr
-	}
-
-	timer.stage("work")
-	return dispatchHook(ctx, hookType, data, config, logger, timer, request)
+	return runInStopRound(ctx, hookType, data, lost, config, logger, request, terminated, func(ctx context.Context, request hookctx.Context) (int, error) {
+		handled, lostCode, lostErr := handleLostHook(ctx, hookType, lost, data, request, logger)
+		if handled {
+			return lostCode, lostErr
+		}
+		timer.stage("work")
+		return dispatchHook(ctx, hookType, data, config, logger, timer, request)
+	})
 }
 
 // daemonQueue — очередь строк демона; nil у CLI
@@ -564,6 +565,11 @@ func runUserPromptSubmit(ctx context.Context, hookType string, data []byte, conf
 		return exitBlocked, fmt.Errorf("%s", message)
 	}
 	timer.stage("state")
+	if input.SessionID != "" {
+		if err := core.DropStop(ctx, request.RuntimeDir(), input.SessionID); err != nil {
+			logger.Warn("stop round not dropped", "session", input.SessionID, "error", err)
+		}
+	}
 	saveStateIn(ctx, logger, request.RuntimeDir(), input.SessionID, core.StateWorking)
 	timer.stage("skills")
 	remindStaleSkills(ctx, eventUserPromptSubmit, input, config, logger, timer.deadline(optionalBudget), timer, request)

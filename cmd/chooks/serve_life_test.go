@@ -420,8 +420,12 @@ func TestServeUpdateAfterInstall(t *testing.T) {
 	if !sv.waitLog(t, 20*time.Second, `msg="daemon: serving"`, "version=v3") {
 		t.Fatalf("v3 not serving; starts:\n%s\nlog:\n%s", readFile(t, sv.starts), readFile(t, sv.log))
 	}
+	// Демон пишет лог через очередь: ответ C приходит раньше строки о нём
+	if !sv.waitLog(t, 20*time.Second, `msg="daemon: request done" hook=`+hookPreToolUse+" ", "version=v3") {
+		t.Fatalf("no record of C served by v3; log:\n%s", readFile(t, sv.log))
+	}
 	log := readFile(t, sv.log)
-	if got := servedBy(log, hookPreToolUse); !slices.Equal(got[len(got)-1:], []string{"v3"}) || slices.Contains(got, "v1") || slices.Contains(got, "v2") {
+	if got := servedBy(log, hookPreToolUse); slices.Contains(got, "v1") || slices.Contains(got, "v2") {
 		t.Errorf("pre-tool-use served by %v, want only v3 (B not by v1 or v2); log:\n%s", got, log)
 	}
 	if got := servedBy(log, hookWebFetchFallback); !slices.Equal(got, []string{"v1"}) {

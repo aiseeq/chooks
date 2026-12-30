@@ -19,6 +19,12 @@
 // Рамку, ушедшую за верх экрана, терминал не перерисовывает, поэтому итог стоит и
 // строкой с адресатом под тем ответом, который его принёс, а пока на возврат не
 // ответили, рамка не красная: запрет остался бы на экране и у проверенного текста.
+//
+// Текст, вместо которого вышла новая версия или который сняли, с экрана исчезает вместе
+// с пометкой (oldOf): остаются те, что можно отправить или ждут проверки. Журнал сессии
+// и то, что видит модель, не меняются. Не ясно, версия это или отдельное сообщение тому
+// же человеку либо где текст кончается, — он остаётся. Ушедшее за верх экрана терминал не
+// перерисовывает, поэтому такой текст виден в прокрутке.
 // Зелёная бывает только после прошедшей сверки фактов. Строка «Проверил: <id>» без
 // пометки рамку не меняет: с ней пишут и «не отправляй».
 //
@@ -32,6 +38,20 @@ const TIMEOUT_MS = 5000
 // черновиков ждут свежего агента
 const MARKS_KEPT = 8
 const WAITING_KEPT = 64
+// Сколько ответов с текстами помнить, чтобы убрать прежние версии
+const SHOWN_KEPT = 32
+
+// Доля общих слов двух текстов, с которой новый — версия прежнего. Пометка одна и та же,
+// и прежний ещё ждал итога — LIKE; прежний уже проверен, и под той же пометкой бывает
+// отдельное сообщение, — LIKE_READY; уточнения в пометках разные — LIKE_OTHER.
+// Доля — от короткого текста: его слова легко находятся в длинном, поэтому у проверенного
+// и от длинного нужна LIKE_LONG. Короче WORDS_ENOUGH слов доля случайна: LIKE_SHORT от длинного
+const LIKE = 0.4
+const LIKE_READY = 0.65
+const LIKE_OTHER = 0.8
+const LIKE_LONG = 0.6
+const LIKE_SHORT = 0.75
+const WORDS_ENOUGH = 6
 
 // Исходы claim-stop, при которых факты сверены; у сбоя исход failed
 const COMPARED = ['passed', 'nofact', 'marked']
@@ -110,6 +130,12 @@ export function factsOf(verdict, to) {
   return { facts: all.flatMap((f, i) => (f.to?.includes(to) ? [i + 1] : [])), factsTotal: all.length, isPartial: verdict?.partial === true, isUnplaced: all.some((f) => !f.to?.length) }
 }
 
+// Чьи в возвращённом ответе тексты с непроверенными фактами; undefined — фактов нет или чей-то текст не нашёлся
+function guiltyOf(verdict) {
+  const all = verdict?.facts ?? []
+  return all.length > 0 && all.every((f) => f.to?.length > 0) ? all.flatMap((f) => f.to) : undefined
+}
+
 const nameOf = (to) => norm((to ?? '').toLowerCase().replaceAll('ё', 'е').replace(/[^\p{L}\p{N}]+/gu, ' '))
 
 // Адресат без уточнения: «Маша** (версия 2)» и «Маша, личный чат» — «Маша»
@@ -121,18 +147,66 @@ function isSame(a, b) {
   return baseOf(a) !== '' && baseOf(a) === baseOf(b) && [a, b].some((to) => nameOf(to) === baseOf(to))
 }
 
+const isNamesake = (a, b) => nameOf(a) !== '' && nameOf(a) === nameOf(b)
+
+// Слова текста без повторов; короткие есть в любом тексте и нужны, только когда других нет
+export function wordsOf(text) {
+  const all = [...new Set(nameOf(text).split(' '))].filter(Boolean)
+  const long = all.filter((w) => w.length >= 3)
+  return long.length > 0 ? long : all
+}
+
+// Доля слов короткого текста, которые есть и в другом; undefined — сравнить нечего
+export function likeness(a, b) {
+  if (!a?.length || !b?.length) return undefined
+  const [short, long] = a.length <= b.length ? [a, new Set(b)] : [b, new Set(a)]
+  return short.filter((w) => long.has(w)).length / short.length
+}
+
+// «Маша, вторым сообщением»: уточнение само говорит, что текст отдельный
+const isSeparate = (to) => /(^| )(втор|трет|четверт|следующ|отдельн)\S* сообщени/.test(nameOf(to))
+
+// Пометка m относится к тексту d. «Маша, вторым сообщением» — не версия текста «Маша»,
+// если слова разные; под той же пометкой они значения не имеют: итоги не различить
+function isAboutText(m, d) {
+  if (isSeparate(m.to) && !isSeparate(d.to)) return false
+  return isSame(m.to, d.to) && (isNamesake(m.to, d.to) || !(likeness(m.words, d.words) < LIKE))
+}
+
+// Слова нового текста m похожи на c, который ждёт итога
+function isAlike(m, c) {
+  const share = likeness(m.words, c.words)
+  const [short, long] = [m.words.length, c.words.length].sort((a, b) => a - b)
+  return short < WORDS_ENOUGH ? (share * short) / long >= LIKE_SHORT : share >= LIKE
+}
+
+// Новый текст m — версия текста c, который на экране: c можно убрать
+export function isVersion(m, c) {
+  const share = likeness(m.words, c.words)
+  if (share === undefined || !isAboutText(m, c)) return false
+  const [short, long] = [m.words.length, c.words.length].sort((a, b) => a - b)
+  const ofLong = (share * short) / long
+  const isNamed = isNamesake(m.to, c.to)
+  if (short < WORDS_ENOUGH || (isNamed && c.isOpen)) return isNamed && isAlike(m, c)
+  return share >= (isNamed ? LIKE_READY : LIKE_OTHER) && ofLong >= LIKE_LONG
+}
+
 // Раздаёт итоги агента черновикам: result у черновика — вид пометки. Итог
 // относится к своему адресату; адресата нет у итога или у черновика — только
 // когда ждёт один черновик и пришёл один такой итог. waiting меняется на месте,
-// draft у итога — черновик, которому он достался
-export function resolve(waiting, results) {
+// draft у итога — черновик, которому он достался. live — тексты на экране: итог без
+// текста с тем же именем, что у одного из них, — о нём, а не о «втором сообщении»
+export function resolve(waiting, results, live = []) {
   const pending = () => waiting.flatMap((w) => w.drafts).filter((d) => d.result === undefined)
   // Снят в том же ответе — снят, что бы ни говорил итог
   const byWeight = [...results].sort((a, b) => (b.kind === 'dropped') - (a.kind === 'dropped'))
   const rest = byWeight.filter((r) => {
     // Подошёл нескольким по имени без уточнения — чей он, не узнать
-    const alike = pending().filter((d) => isSame(d.to, r.to))
-    const own = alike.findLast((d) => nameOf(d.to) === nameOf(r.to)) ?? (alike.length === 1 ? alike[0] : undefined)
+    const alike = pending().filter((d) => isAboutText(r, d))
+    const shares = alike.map((d) => likeness(r.words, d.words) ?? 0)
+    const best = Math.max(0, ...shares)
+    const isTaken = !r.words && live.some((c) => isNamesake(c.to, r.to))
+    const own = (best >= LIKE ? alike[shares.lastIndexOf(best)] : undefined) ?? alike.findLast((d) => isNamesake(d.to, r.to)) ?? (alike.length === 1 && !isTaken ? alike[0] : undefined)
     if (own) {
       own.result = r.kind
       r.draft = own
@@ -175,7 +249,7 @@ const isUnseen = (d) => d.factsTotal > 0 && d.facts.length === 0 && d.isPartial 
 // них ошибка. Адресат у нового не назван — это тексты с неподтверждёнными фактами
 export function wrongOf(waiting, turn, last, named, numbers) {
   const isUpheld = (d) => numbers !== undefined && d.factsTotal > 1 && isCovered(d, numbers)
-  const isAbout = (m, d) => (nameOf(m.to) && nameOf(d.to) ? isSame(m.to, d.to) : !isFactFree(d) && !isUpheld(d))
+  const isAbout = (m, d) => (nameOf(m.to) && nameOf(d.to) ? isAboutText(m, d) : !isFactFree(d) && !isUpheld(d))
   return unnamedOf(waiting, turn, last, []).filter((d) => d.isReturned && named.some((m) => isAbout(m, d)))
 }
 
@@ -244,6 +318,58 @@ function joined(lines) {
   return out.map(({ names, ...l }) => ({ ...l, to: names.filter(Boolean).join(', ') || NAMELESS, isJoined: true }))
 }
 
+// Тексты на экране, которые больше не нужны, парами { s, c }: ответ и его текст. results —
+// итоги этого ответа, у исправленного draft — его черновик; texts — его новые тексты
+export function oldOf(shown, results, texts) {
+  const live = shown.flatMap((s) => s.copies.filter((c) => !c.isHidden).map((c) => ({ s, c })))
+  const isFixed = (m, s, c) => m.draft?.step === s.step && m.draft.n === c.n && isAlike(m, c)
+  const old = live.filter(({ s, c }) => texts.some((m) => isVersion(m, c) || isFixed(m, s, c)))
+  for (const r of results.filter((r) => r.kind === 'dropped')) {
+    // Снят тот, кто назван; из нескольких — тот, что ждал итога. И таких несколько —
+    // чей это итог, не узнать
+    const exact = live.filter(({ c }) => isNamesake(c.to, r.to))
+    const named = exact.length > 0 ? exact : live.filter(({ c }) => isSame(c.to, r.to))
+    const open = named.filter(({ c }) => c.isOpen)
+    const [only, ...others] = open.length > 0 ? open : named
+    if (only && others.length === 0) old.push(only)
+  }
+  // Где текст кончается, не ясно — он остаётся
+  return old.filter(({ c }) => c.block)
+}
+
+// Рамка ответа, часть текстов которого убрана: только об оставшихся
+export function frameOfRest(own, copies) {
+  const rest = copies.filter((c) => !c.isHidden)
+  const framed = rest.filter((c) => !c.line)
+  const isReturned = framed.some((c) => c.isReturned)
+  // Эти пометки могли быть об убранном тексте
+  const isStuck = ['replaced', 'stale', 'refused'].includes(own.kind)
+  // Ответ вернули, но непроверенные факты нашлись только в убранных: оставшиеся сверены
+  const isFree = own.guilty !== undefined && !own.isPartial && !framed.some((c) => own.guilty.includes(c.to))
+  const isFreed = isFree && !isReturned && (own.kind === 'returned' || isStuck)
+  const before = isReturned && isStuck ? 'returned' : isFreed || isStuck ? 'checking' : own.kind
+  const facts = own.facts || isFreed
+  const kind = frameOf(framed, { kind: before, facts, isPartial: own.isPartial }) ?? before
+  const to = [...new Set(framed.map((c) => shortName(c.to)))].filter(Boolean).join(', ')
+  const { at, note, ...kept } = own
+  return {
+    ...kept, ...(kind === own.kind && { at, note }), kind, to, all: to, facts,
+    hidden: copies.filter((c) => c.isHidden).map((c) => c.block),
+    isGone: framed.length === 0,
+    lines: own.lines?.filter((l) => !l.isOwn || rest.some((c) => c.line && c.to === l.to)),
+  }
+}
+
+// Текст ответа без убранных строк; undefined — они в нём не нашлись
+export function without(text, blocks) {
+  for (const block of blocks) {
+    const [before, after, ...more] = text.split(block)
+    if (after === undefined || more.length > 0) return undefined
+    text = [before.trimEnd(), after.replace(/^\s*\n/, '').trimEnd()].filter(Boolean).join('\n\n')
+  }
+  return text
+}
+
 export function withMark(marks, mark) {
   return [...(marks ?? []).filter((m) => m.step !== mark.step), mark].slice(-MARKS_KEPT)
 }
@@ -273,7 +399,7 @@ async function read($, { id, step }, fresh) {
 async function put($, { id, step }, mark, fresh) {
   const at = clock(await $.clock.now())
   const { marks: before, own } = await read($, { id, step }, fresh)
-  const marks = withMark(before, { step, at, note: '', lines: own?.lines, ...mark })
+  const marks = withMark(before, { step, at, note: '', lines: own?.lines, hidden: own?.hidden, isGone: own?.isGone, guilty: own?.guilty, ...mark })
   await twice(() => $.state.set({ plugin: 'answer-draft', key: 'frame', id }, marks))
   fresh.set(id, marks)
 }
@@ -305,6 +431,17 @@ async function putDone($, texts, news, fresh) {
   const done = [...kept, ...news.filter((n) => nameOf(n.to))].slice(-WAITING_KEPT)
   await twice(() => $.state.set({ plugin: 'answer-draft', key: 'done' }, done))
   fresh.set('done', done)
+}
+
+// Ответы с текстами на экране: { id, step, copies }, у текста n — номер пометки в ответе,
+// { to, words, block }, итог черновика и isHidden — уже убран
+async function readShown($) {
+  const { value } = await $.state.get({ plugin: 'answer-draft', key: 'shown' })
+  return value ?? []
+}
+
+async function putShown($, list) {
+  await twice(() => $.state.set({ plugin: 'answer-draft', key: 'shown' }, list.slice(-SHOWN_KEPT)))
 }
 
 async function putWaiting($, list, fresh) {
@@ -340,14 +477,14 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     const at = clock(await $.clock.now())
     const lines = open.isMixed ? own?.lines?.map((l) => (l.isOwn && ready.some((r) => r.to === l.to) ? { ...l, at, note: '', ...text } : l)) : own?.lines
     // Черновик ждёт свежего агента, а прошла ли сверка фактов, понадобится его итогу
-    await put($, open, { ...(mark ?? own), to: own?.to, facts: isCompared, isPartial: verdict?.partial === true, lines }, fresh)
+    await put($, open, { ...(mark ?? own), to: own?.to, facts: isCompared, isPartial: verdict?.partial === true, guilty: guiltyOf(verdict), lines }, fresh)
     if (ready.length > 0) {
       const waiting = await readWaiting($, fresh)
       const isWaiting = text.kind !== 'passed'
       // Проверенный текст вернули: он, как черновик, ждёт подтверждения
       const drafts = [
         ...(waiting.find((w) => w.step === open.step)?.drafts ?? []).filter((d) => !ready.some((r) => r.to === d.to)),
-        ...(isWaiting ? ready.map(({ to, isNumbered }) => ({ to, isNumbered, line: open.isMixed, isReturned: text.kind === 'returned', ...factsOf(verdict, to) })) : []),
+        ...(isWaiting ? ready.map(({ to, isNumbered, n, words }) => ({ to, isNumbered, n, words, line: open.isMixed, isReturned: text.kind === 'returned', ...factsOf(verdict, to) })) : []),
       ]
       const others = waiting.filter((w) => w.step !== open.step)
       await putWaiting($, drafts.length > 0 ? [...others, { id: open.id, step: open.step, drafts }] : others, fresh)
@@ -417,7 +554,8 @@ async function putLast($, step) {
 // черновикам, новый черновик этого же ответа ждёт своего
 async function mark($, answer, step, fresh) {
   // Прежний chooks marks не отдаёт: черновик ждёт без адресата, итоги не видны
-  const { draft, verified, checked, marks = draft ? [{ kind: 'draft', to: '' }] : [] } = await marksOf($, answer)
+  const { draft, verified, checked, marks = draft ? [{ kind: 'draft', to: '' }] : [], texts = [] } = await marksOf($, answer)
+  for (const t of texts) Object.assign(marks[t.mark], { n: t.mark, words: wordsOf(t.text), block: answer.split(t.block).length === 2 ? t.block : '' })
   const isConfirmed = marks.some((m) => m.kind === 'confirmed')
   const numbers = isConfirmed ? marks.flatMap((m) => m.facts ?? []) : undefined
   const results = marks.filter((m) => m.kind !== 'draft' && m.kind !== 'confirmed' && m.checked)
@@ -432,12 +570,17 @@ async function mark($, answer, step, fresh) {
     for (const w of prior) w.drafts ??= [{ to: '' }]
     // Возвращённый текст, вместо которого дан новый черновик или итог «снят»: в нём ошибка
     const wrong = wrongOf(prior, turnId, last, marks.filter((m) => m.kind === 'draft' || (m.kind === 'dropped' && m.checked)), numbers)
-    resolve(prior, results)
-    const drafts = marks.filter((m) => m.kind === 'draft').map(({ to }) => ({ to }))
+    const shown = structuredClone(await readShown($))
+    const copyOf = (w, d) => shown.find((s) => s.step === w.step)?.copies.find((c) => c.n === d.n)
+    for (const w of prior) for (const d of w.drafts) d.step = w.step
+    // Ждал итога до этого ответа
+    for (const s of shown) for (const c of s.copies) c.isOpen = prior.some((w) => w.step === s.step && w.drafts.some((d) => d.n === c.n && d.result === undefined))
+    resolve(prior, results, shown.flatMap((s) => s.copies.filter((c) => !c.isHidden)))
+    const drafts = marks.filter((m) => m.kind === 'draft').map(({ to, n, words }) => ({ to, n, words }))
     for (const d of wrong) d.result = d.result ?? 'dropped'
     const confirmed = confirm(prior, turnId, last, marks.filter((m) => m.kind !== 'confirmed'), numbers)
     // Новый текст тому же адресату: прежнему итога уже не будет
-    for (const d of prior.flatMap((w) => w.drafts)) if (d.result === undefined && drafts.some((n) => isSame(n.to, d.to))) d.result = 'stale'
+    for (const d of prior.flatMap((w) => w.drafts)) if (d.result === undefined && drafts.some((n) => isAboutText(n, d))) d.result = 'stale'
     const refused = refuse(prior, turnId, last, marks.filter((m) => m.kind !== 'confirmed'), numbers)
     const at = clock(await $.clock.now())
     let waiting = []
@@ -458,15 +601,30 @@ async function mark($, answer, step, fresh) {
         $.ui.log('draft result not shown: ' + err, { to: 'debug' })
         isWritten = false
       }
-      if (!isWritten || w.drafts.some((d) => d.result === undefined)) waiting.push({ ...w, drafts: w.drafts.map(({ shown, ...d }) => d) })
+      for (const d of w.drafts) Object.assign(copyOf(w, d) ?? {}, { result: d.result, refusal: d.refusal, isReturned: d.isReturned })
+      if (!isWritten || w.drafts.some((d) => d.result === undefined)) waiting.push({ ...w, drafts: w.drafts.map(({ shown, step, ...d }) => d) })
     }
+    const old = oldOf(shown, results, marks.filter((m) => m.words))
+    for (const s of new Set(old.map((o) => o.s))) {
+      const gone = s.copies.filter((c) => old.some((o) => o.c === c))
+      for (const c of gone) c.isHidden = true
+      try {
+        const { own } = await read($, s, fresh)
+        await put($, s, frameOfRest(own ?? {}, s.copies), fresh)
+      } catch (err) {
+        $.ui.log('old text not hidden: ' + err, { to: 'debug' })
+        for (const c of gone) c.isHidden = false
+      }
+    }
+    // Убранный текст итога не ждёт
+    waiting = waiting.map((w) => ({ ...w, drafts: w.drafts.filter((d) => !copyOf(w, d)?.isHidden) })).filter((w) => w.drafts.length > 0)
     const done = await readDone($, fresh)
     const isPending = (to) => waiting.some((w) => w.drafts.some((d) => d.result === undefined && isSame(d.to, to)))
     const said = results.filter((r) => r.kind === 'clean').map(({ to, draft: d }) => {
       const known = d ? d.shown : isPending(to) ? undefined : done.findLast((n) => isSame(n.to, to))
       return { to: d?.to || to, at, kind: known?.kind ?? 'unmatched', note: known?.note ?? '' }
     })
-    const ready = marks.filter((m) => m.kind === 'fixed' && (!draft || m.checked)).map(({ to, checked }) => ({ to, isNumbered: checked }))
+    const ready = marks.filter((m) => m.kind === 'fixed' && (!draft || m.checked)).map(({ to, checked, n, words }) => ({ to, isNumbered: checked, n, words }))
     const beside = draft ? marks.filter((m) => m.kind === 'fixed').map((m) => ({ to: m.to, at, kind: m.checked ? 'comparing' : 'unnumbered', note: '', isOwn: true })) : []
     // Рядом с новым текстом тому же адресату «ПРОВЕРЕНО» читалось бы о новом
     const has = (l, ...kinds) => marks.some((m) => kinds.includes(m.kind) && isSame(m.to, l.to))
@@ -490,6 +648,8 @@ async function mark($, answer, step, fresh) {
       if (draft) waiting = [...waiting, { ...own, drafts }]
     } else if (lines.length > 0) await put($, own, { lines }, fresh)
     await putWaiting($, waiting, fresh)
+    const copies = marks.filter((m) => m.words).map(({ n, to, kind, words, block }) => ({ n, to, words, block, line: draft && kind === 'fixed' }))
+    if (shown.length + copies.length > 0) await putShown($, copies.length > 0 ? [...shown, { ...own, copies }] : shown)
   } catch (err) {
     // Рамка не важнее ответа: сбой записи ход не срывает
     $.ui.log('answer not marked: ' + err, { to: 'debug' })
@@ -535,10 +695,13 @@ export function register(on) {
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     const { value } = await $.state.get({ plugin: 'answer-draft', key: 'frame', id: keyOf(e.props.text) })
     if (!firstDrawn.has(e.requestId)) firstDrawn.set(e.requestId, step ?? (value?.length === 1 ? value[0].step : null))
-    const drawn = await next(e)
     const own = firstDrawn.get(e.requestId)
     const mark = value?.find((m) => m.step === own) ?? (value?.length === 1 && !seen.has(value[0].step) ? value[0] : undefined)
-    const look = LOOK[mark?.kind]
+    const rest = mark?.hidden?.length > 0 ? without(e.props.text, mark.hidden) : undefined
+    const drawn = await next(rest === undefined ? e : { ...e, props: { ...e.props, text: rest } })
+    // Текст убран — его рамки нет; строки в ответе не нашлись — он на экране, и есть новый
+    const isLeft = mark?.hidden?.length > 0 && rest === undefined
+    const look = isLeft ? LOOK.stale : mark?.isGone ? undefined : LOOK[mark?.kind]
     const lines = (mark?.lines ?? []).filter((l) => LOOK[l.kind])
     if (look === undefined && lines.length === 0) return drawn
     const { Box, Text } = $.ui.resolve(e)
@@ -550,6 +713,6 @@ export function register(on) {
     // длинного текста за экраном не перерисовывается, строка на границе вышла бы дважды
     // или пропала. По той же причине высота рамки постоянна: строка ответа и по
     // строке на итог, все сразу
-    return Box({ flexDirection: 'column', children: [drawn, ...(look ? [row({ ...mark, to: mark.to || NAMELESS })] : []), ...lines.map((l) => row({ ...l, to: l.isJoined ? l.to : shortName(l.to) }))] })
+    return Box({ flexDirection: 'column', children: [drawn, ...(look ? [row({ ...mark, ...(isLeft && { kind: 'stale', note: '' }), to: mark.to || NAMELESS })] : []), ...lines.map((l) => row({ ...l, to: l.isJoined ? l.to : shortName(l.to) }))] })
   })
 }

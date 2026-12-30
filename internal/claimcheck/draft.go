@@ -53,6 +53,28 @@ type Draft struct {
 type markedText struct {
 	mark int
 	text string
+	// block — строки ответа с пометкой и текстом; пусто — где он кончается, не ясно
+	block string
+}
+
+// Copy — текст для людей, как он стоит в ответе: мод answer-draft убирает с экрана
+// тот, вместо которого вышел новый
+type Copy struct {
+	// Mark — номер его пометки в Draft.Marks
+	Mark int    `json:"mark"`
+	Text string `json:"text"`
+	// Block — строки ответа как есть: пометка, текст в коде под ней и её «Проверил».
+	// Пусто — границы не ясны: текст не в коде или за разбором под ним снова код
+	Block string `json:"block"`
+}
+
+// Copies — тексты ответа по порядку
+func (d Draft) Copies() []Copy {
+	copies := make([]Copy, 0, len(d.texts))
+	for _, t := range d.texts {
+		copies = append(copies, Copy{Mark: t.mark, Text: t.text, Block: t.block})
+	}
+	return copies
 }
 
 // Mark — пометка о тексте для людей
@@ -77,6 +99,8 @@ func FindDraft(answer string) Draft {
 	var found Draft
 	var texts []string
 	var part *draftPart
+	raw := strings.Split(answer, "\n")
+	number := -1 // номер строки в raw: draftLines отдаёт их все по одной
 	finish := func() {
 		if part == nil || part.mark == cleanMark || part.mark == droppedMark || part.mark == confirmMark {
 			return
@@ -87,15 +111,16 @@ func FindDraft(answer string) Draft {
 			return
 		}
 		texts = append(texts, text)
-		found.texts = append(found.texts, markedText{mark: len(found.Marks) - 1, text: text})
+		found.texts = append(found.texts, markedText{mark: len(found.Marks) - 1, text: text, block: part.block(raw)})
 		found.Pending = found.Pending || part.mark == draftMark
 		found.Verified = found.Verified || part.mark == verifiedMark
 	}
 	for line, inCode := range draftLines(answer) {
+		number++
 		if !inCode {
 			if rest, mark := afterMark(line); mark != "" {
 				finish()
-				part = &draftPart{mark: mark}
+				part = &draftPart{mark: mark, from: number, end: number + 1}
 				part.add(rest, false)
 				found.Marks = append(found.Marks, Mark{Kind: markKinds[mark], To: addressee(line, mark, rest)})
 				if mark == confirmMark {
@@ -106,6 +131,9 @@ func FindDraft(answer string) Draft {
 			if m := checkedLine().FindStringSubmatch(line); m != nil {
 				found.Checked = true
 				found.Reviews = append(found.Reviews, m[1])
+				if last := len(found.Marks) - 1; part != nil && (last == 0 || found.Marks[last-1].Kind != found.Marks[last].Kind || found.Marks[last-1].Checked) {
+					part.addReview(number)
+				}
 				for i := len(found.Marks) - 1; i >= 0 && found.Marks[i].Kind == found.Marks[len(found.Marks)-1].Kind; i-- {
 					found.Marks[i].Checked = true
 				}
@@ -113,6 +141,7 @@ func FindDraft(answer string) Draft {
 		}
 		if part != nil {
 			part.add(line, inCode)
+			part.extend(number, line, inCode)
 		}
 	}
 	finish()
@@ -213,6 +242,38 @@ type draftPart struct {
 	// draftEnd: у второго адресата своей пометки часто нет
 	all, code, after []string
 	ended            bool
+	// from и end — строки ответа с пометкой и текстом, без end. isLeft — после текста
+	// началось другое, isTorn — и за ним снова код: чей он, не ясно
+	from, end      int
+	isLeft, isTorn bool
+	review         int // номер строки «Проверил», которая только об этом тексте; 0 — нет
+}
+
+// addReview — строка number — «Проверил» одного этого текста
+func (p *draftPart) addReview(number int) { p.review = number }
+
+// extend доводит границу текста до строки number
+func (p *draftPart) extend(number int, line string, inCode bool) {
+	switch {
+	case !inCode && strings.Trim(line, draftDecor) == draftEnd:
+		p.end, p.isLeft, p.isTorn = number+1, false, false
+	case number == p.review && !p.isLeft:
+		p.end = number + 1
+	case p.isLeft:
+		p.isTorn = p.isTorn || inCode && (cyrillic(line) || strings.HasPrefix(line, "http"))
+	case inCode && !p.ended:
+		p.end = number + 1
+	case line != "":
+		p.isLeft = true
+	}
+}
+
+// block — строки ответа с пометкой и текстом; пусто — границы не ясны
+func (p *draftPart) block(raw []string) string {
+	if p.isTorn || len(p.after) > 0 || !p.ended && !slices.ContainsFunc(p.code, cyrillic) {
+		return ""
+	}
+	return strings.Join(raw[p.from:p.end], "\n")
 }
 
 func (p *draftPart) add(line string, inCode bool) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { frameOf, keyOf, factOf, register, resolve, withMark } from './register.js'
+import { frameOf, isVersion, keyOf, factOf, register, resolve, withMark, without, wordsOf } from './register.js'
 
 const DRAFT = 'ЧЕРНОВИК, НА ПРОВЕРКЕ: '
 const READY = 'ТЕКСТ ПРОВЕРЕН: '
@@ -13,6 +13,7 @@ const CHECKED = ' Проверил: a1234567'
 // Ответ chooks answer-marks; адресата тесты пишут в угловых скобках: DRAFT + '<Маша> текст'
 function answerMarks(answer) {
   const kinds = { [DRAFT]: 'draft', [READY]: 'fixed', [CLEAN]: 'clean', [DROPPED]: 'dropped', [UPHELD]: 'confirmed' }
+  if (/\n(`|Проверил)/.test(answer)) return blockMarks(answer)
   const parts = answer.split(/(ЧЕРНОВИК, НА ПРОВЕРКЕ: |ТЕКСТ ПРОВЕРЕН: |ПРОВЕРЕНО БЕЗ ПРАВОК: |ЧЕРНОВИК СНЯТ: |ПОДТВЕРДИЛОСЬ: )/)
   const marks = []
   for (let i = 1; i < parts.length; i += 2) {
@@ -20,6 +21,20 @@ function answerMarks(answer) {
   }
   const has = (kind) => marks.some((m) => m.kind === kind)
   return { draft: has('draft'), verified: has('fixed'), checked: answer.includes(CHECKED), marks }
+}
+
+// То же для ответа, как его пишет агент: пометка с адресатом своей строкой, под ней
+// абзацы текста в коде. За словом «неясно» границы текста chooks не отдаёт
+function blockMarks(answer) {
+  const kinds = { 'ЧЕРНОВИК, НА ПРОВЕРКЕ': 'draft', 'ТЕКСТ ПРОВЕРЕН': 'fixed', 'ПРОВЕРЕНО БЕЗ ПРАВОК': 'clean', 'ЧЕРНОВИК СНЯТ': 'dropped' }
+  const marks = []
+  const texts = []
+  for (const [block, kind, to, code = '', review] of answer.matchAll(/^(ЧЕРНОВИК, НА ПРОВЕРКЕ|ТЕКСТ ПРОВЕРЕН|ПРОВЕРЕНО БЕЗ ПРАВОК|ЧЕРНОВИК СНЯТ): (.*)((?:\n`.*`)+)?(\nПроверил: a1234567)?/gm)) {
+    if (code) texts.push({ mark: marks.length, text: code.replaceAll('`', '').trim(), block: answer.includes('неясно') ? '' : block })
+    marks.push({ kind: kinds[kind], to, checked: review !== undefined })
+  }
+  const has = (kind) => marks.some((m) => m.kind === kind)
+  return { draft: has('draft'), verified: has('fixed'), checked: marks.some((m) => m.checked), marks, texts }
 }
 
 function session({ verdict = { kind: 'passed' }, marksFail = false, isOldChooks = false } = {}) {
@@ -69,7 +84,7 @@ function session({ verdict = { kind: 'passed' }, marksFail = false, isOldChooks 
     ui: { log() {}, resolve: () => ({ Box: (p) => p.children.join('\n'), Text: (p) => { colors.push(p.color); wraps.push(p.wrap); return p.children[0] } }) },
   }
   const draw = (requestId, text) => { colors.length = 0; return drawing(requestId, text) }
-  const drawing = (requestId, text) => hooks['ui.render']($, { requestId, props: { text } }, async () => text)
+  const drawing = (requestId, text) => hooks['ui.render']($, { requestId, props: { text } }, async (e) => e.props.text)
   return {
     draw,
     color: () => [...new Set(colors)].join(),
@@ -1166,4 +1181,274 @@ test('чей факт, не нашлось: без подтверждения к
   await s.draw('a', THREE)
   await s.step('Проверить нечем.', { turnId: 't' })
   assert.match(await s.draw('b', 'Проверить нечем.'), lineOf('НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', 'Маша, Олег, Пётр'))
+})
+
+// Тексты на экране: остаются те, что можно отправить или ждут проверки
+const ID = '\nПроверил: a1234567'
+const draftOf = (to, text) => 'ЧЕРНОВИК, НА ПРОВЕРКЕ: ' + to + '\n`' + text + '`'
+const readyOf = (to, text) => 'ТЕКСТ ПРОВЕРЕН: ' + to + '\n`' + text + '`' + ID
+const cleanOf = (to) => 'ПРОВЕРЕНО БЕЗ ПРАВОК: ' + to + ID
+const REPORT = 'Привет. Отчёт за ноябрь готов, таблица во вложении, итоговая сумма внизу'
+const REPORT2 = 'Привет. Отчёт за ноябрь готов, таблица во вложении, итоговая сумма наверху'
+const KEYS = 'Ключи от склада лежат у охраны, пропуск закажу завтра утром'
+const KEYS2 = 'Ключи от склада лежат у охраны, пропуск уже заказан, забирай завтра утром'
+
+// Ход из одного ответа: шаг, отрисовка, конец
+async function say(s, id, answer) {
+  await s.step(answer)
+  await s.draw(id, answer)
+  await s.complete()
+}
+
+test('исправленный черновик: прежнего текста на экране нет, новый есть', async () => {
+  for (const next of [readyOf('Маша', REPORT2), draftOf('Маша', REPORT2)]) {
+    const s = session()
+    await say(s, 'a', draftOf('Маша', REPORT))
+    await say(s, 'b', next)
+    assert.equal(await s.draw('a', draftOf('Маша', REPORT)), '')
+    assert.match(await s.draw('b', next), /итоговая сумма наверху/)
+  }
+})
+
+test('черновик, исправление, снова проверка, итог: остаётся один текст, зелёный', async () => {
+  const s = session()
+  const answers = [draftOf('Маша', REPORT), 'Поправил.\n\n' + draftOf('Маша', REPORT2), cleanOf('Маша')]
+  for (const [i, a] of answers.entries()) await say(s, 'r' + i, a)
+  assert.equal(await s.draw('r0', answers[0]), '')
+  assert.match(await s.draw('r1', answers[1]), /^Поправил\.\n\nЧЕРНОВИК[^]*наверху`\n=== ПРОВЕРЕНО: Маша === [\d:]+ ===$/)
+  assert.equal(s.color(), 'green')
+  // Прошедший без правок второй раз не печатается
+  assert.doesNotMatch(await s.draw('r2', answers[2]), /Отчёт/)
+})
+
+test('в ответе два текста, отменён один: второй и разбор на месте, рамка о втором', async () => {
+  const both = 'Нашёл причину.\n\n' + draftOf('Маша', REPORT) + '\n\nЭто для Олега.\n\n' + draftOf('Олег', KEYS) + '\n\nТест зелёный.'
+  const rest = 'Нашёл причину.\n\nЭто для Олега.\n\n' + draftOf('Олег', KEYS) + '\n\nТест зелёный.'
+  for (const order of [['fix', 'clean'], ['clean', 'fix']]) {
+    const s = session()
+    await say(s, 'a', both)
+    for (const what of order) {
+      await say(s, what, what === 'fix' ? readyOf('Маша', REPORT2) : cleanOf('Олег'))
+      if (what === 'fix' && order[0] === 'fix') {
+        assert.match(await s.draw('a', both), /ЧЕРНОВИК === НА ПРОВЕРКЕ: Олег === [\d:]+ ===$/)
+        assert.equal(s.color(), 'yellow')
+      }
+    }
+    const shown = await s.draw('a', both)
+    assert.ok(shown.startsWith(rest + '\n'), shown)
+    assert.match(shown.slice(rest.length), /^\n=== ПРОВЕРЕНО: Олег === [\d:]+ ===$/)
+    assert.equal(s.color(), 'green')
+  }
+})
+
+test('второе сообщение тому же человеку прежнего не трогает', async () => {
+  const s = session()
+  const [first, second] = [draftOf('Маша', REPORT), draftOf('Маша, вторым сообщением', KEYS)]
+  await say(s, 'a', first)
+  await say(s, 'b', second)
+  assert.match(await s.draw('a', first), /внизу`\n=== ЧЕРНОВИК === НА ПРОВЕРКЕ: Маша ===/)
+  await say(s, 'c', cleanOf('Маша'))
+  assert.match(await s.draw('a', first), GREEN)
+  assert.match(await s.draw('b', second), /утром`\n=== ЧЕРНОВИК === НА ПРОВЕРКЕ: Маша, вторым сообщением ===/)
+  // Повтор итога о первом второму не достаётся
+  await say(s, 'd', 'Повторяю.\n' + cleanOf('Маша'))
+  assert.match(await s.draw('b', second), /=== ЧЕРНОВИК === НА ПРОВЕРКЕ/)
+})
+
+test('второе сообщение исправлено под пометкой первого: первое остаётся зелёным', async () => {
+  const s = session()
+  const answers = [readyOf('Маша', REPORT), draftOf('Маша, вторым сообщением', KEYS), readyOf('Маша', KEYS2)]
+  for (const [i, a] of answers.entries()) await say(s, 'r' + i, a)
+  const first = await s.draw('r0', answers[0])
+  assert.ok(first.startsWith(answers[0]), first)
+  assert.match(first, GREEN)
+  assert.equal(await s.draw('r1', answers[1]), '')
+  assert.match(await s.draw('r2', answers[2]), GREEN)
+})
+
+test('оба сообщения ещё на проверке: исправленное закрывает то, на которое похоже', async () => {
+  const s = session()
+  const [first, second] = [draftOf('Маша', REPORT), draftOf('Маша, вторым сообщением', KEYS)]
+  await say(s, 'a', first)
+  await say(s, 'b', second)
+  await say(s, 'c', readyOf('Маша', KEYS2))
+  assert.match(await s.draw('a', first), /внизу`\n=== ЧЕРНОВИК === НА ПРОВЕРКЕ: Маша ===/)
+  assert.equal(await s.draw('b', second), '')
+})
+
+test('снятый черновик исчезает; чей итог, не ясно — остаются оба', async () => {
+  const dropped = 'ЧЕРНОВИК СНЯТ: Маша' + ID
+  const s = session()
+  await say(s, 'a', 'Разбор.\n\n' + draftOf('Маша', REPORT))
+  await say(s, 'b', dropped)
+  assert.equal(await s.draw('a', 'Разбор.\n\n' + draftOf('Маша', REPORT)), 'Разбор.')
+  // Снят и уже проверенный текст
+  const r = session()
+  await say(r, 'a', readyOf('Маша', REPORT))
+  await say(r, 'b', dropped)
+  assert.equal(await r.draw('a', readyOf('Маша', REPORT)), '')
+  const two = session()
+  const texts = [draftOf('Маша, чат', REPORT), draftOf('Маша, почта', KEYS)]
+  for (const [i, a] of texts.entries()) await say(two, 'r' + i, a)
+  await say(two, 'c', dropped)
+  for (const [i, a] of texts.entries()) assert.ok((await two.draw('r' + i, a)).startsWith(a))
+})
+
+test('снят новый черновик, а выше проверенный текст тому же адресату: исчезает черновик', async () => {
+  const s = session()
+  await say(s, 'a', readyOf('Маша', REPORT))
+  await say(s, 'b', draftOf('Маша', KEYS))
+  await say(s, 'c', 'ЧЕРНОВИК СНЯТ: Маша' + ID)
+  assert.match(await s.draw('a', readyOf('Маша', REPORT)), GREEN)
+  assert.equal(await s.draw('b', draftOf('Маша', KEYS)), '')
+})
+
+test('вернули из-за убранного текста: сосед сверен и зеленеет по своему итогу', async () => {
+  const both = draftOf('Маша', REPORT) + '\n\n' + draftOf('Олег', KEYS)
+  for (const [to, partial, frame] of [['Маша', false, GREEN], ['Олег', false, /ИТОГ СВЕРКИ/], ['Маша', true, /ИТОГ СВЕРКИ/]]) {
+    const s = session({ verdict: { kind: 'returned', note: 'факт', facts: [{ to: [to] }], partial } })
+    await s.step(both, { turnId: 't' })
+    await s.draw('a', both)
+    await s.step(draftOf('Маша', REPORT2), { turnId: 't' })
+    s.verdict({ kind: 'passed' })
+    await s.complete()
+    assert.match(await s.draw('a', both), /\n=== ЧЕРНОВИК === НА ПРОВЕРКЕ: Олег ===/)
+    await say(s, 'c', cleanOf('Олег'))
+    assert.match(await s.draw('a', both), frame, to + partial)
+    assert.doesNotMatch(await s.draw('a', both), /Отчёт/)
+  }
+})
+
+test('снят один из двух ждущих под одной пометкой: чей итог, не ясно, остаются оба', async () => {
+  const s = session()
+  const both = draftOf('Маша', REPORT) + '\n\n' + draftOf('Маша', KEYS)
+  await say(s, 'a', both)
+  await say(s, 'b', 'ЧЕРНОВИК СНЯТ: Маша' + ID)
+  assert.ok((await s.draw('a', both)).startsWith(both))
+})
+
+test('короткий черновик исправлен другими словами: остаётся с красной рамкой', async () => {
+  const s = session()
+  await say(s, 'a', draftOf('Маша', 'Да, завтра удобно'))
+  await say(s, 'b', readyOf('Маша', 'Завтра выходной, пришли мне список гостей и адрес'))
+  assert.match(await s.draw('a', draftOf('Маша', 'Да, завтра удобно')), /удобно`\n=== ВОЗВРАЩЁН, ИТОГ НИЖЕ/)
+})
+
+test('тот же текст показан ещё раз: прежняя копия исчезает', async () => {
+  const s = session()
+  await say(s, 'a', readyOf('Маша', KEYS))
+  await say(s, 'b', 'Ещё не отправлено.\n' + readyOf('Маша', KEYS))
+  assert.equal(await s.draw('a', readyOf('Маша', KEYS)), '')
+  assert.match(await s.draw('b', 'Ещё не отправлено.\n' + readyOf('Маша', KEYS)), GREEN)
+})
+
+test('границы не ясны или строки в ответе не нашлись: текст на экране', async () => {
+  const unclear = 'Тут неясно.\n' + draftOf('Маша', REPORT)
+  const s = session()
+  await say(s, 'a', unclear)
+  await say(s, 'b', readyOf('Маша', REPORT2))
+  assert.ok((await s.draw('a', unclear)).startsWith(unclear))
+  assert.match(await s.draw('a', unclear), REPLACED)
+  // Тот же текст, но с другими отступами: ключ прежний, а строк таких нет
+  const r = session()
+  const first = draftOf('Маша', REPORT)
+  await say(r, 'a', first)
+  await say(r, 'b', readyOf('Маша', REPORT2))
+  const spaced = first.replace('\n', '\n\n')
+  assert.match(await r.draw('a', spaced), /внизу`\n=== ЕСТЬ НОВАЯ ВЕРСИЯ, СМОТРИ НИЖЕ: /)
+})
+
+test('возврат сам текст не прячет, прячет новый', async () => {
+  const s = session({ verdict: { kind: 'returned', note: 'факт', facts: [{ to: ['Маша'] }] } })
+  const first = readyOf('Маша', REPORT)
+  await s.step(first, { turnId: 't' })
+  await s.draw('a', first)
+  await s.step('Смотрю.', { turnId: 't', toolUses: [{}] })
+  assert.match(await s.draw('a', first), /внизу`[^]*СВЕРЯЮ ФАКТ/)
+  s.verdict({ kind: 'passed' })
+  await s.step(draftOf('Маша', REPORT2), { turnId: 't' })
+  assert.equal(await s.draw('a', first), '')
+})
+
+test('уточнение в пометке другое, слова во многом новые: черновик закрывает только его итог', async () => {
+  const [old, fresh] = ['Ключи от склада лежат у охраны, пропуск закажу завтра утром', 'Ключи от склада забери сегодня, пропуск у охраны оформлен на твоё имя']
+  for (const [kind, isGone] of [[readyOf, true], [draftOf, false]]) {
+    const s = session()
+    await say(s, 'a', draftOf('Маша, личный чат', old))
+    await say(s, 'b', kind('Маша', fresh))
+    assert.equal(await s.draw('a', draftOf('Маша, личный чат', old)) === '', isGone)
+  }
+})
+
+test('проверенный текст рядом с черновиком убран: его строки под ответом нет', async () => {
+  const s = session()
+  const both = readyOf('Маша', REPORT) + '\n\n' + draftOf('Олег', KEYS)
+  await say(s, 'a', both)
+  assert.match(await s.draw('a', both), /\n=== ПРОВЕРЕНО: Маша ===/)
+  await say(s, 'b', readyOf('Маша', REPORT2))
+  assert.match(await s.draw('a', both), /^ЧЕРНОВИК, НА ПРОВЕРКЕ: Олег\n.*\n=== ЧЕРНОВИК === НА ПРОВЕРКЕ: Олег === [\d:]+ ===$/)
+})
+
+test('прошёл проверку, а сосед по ответу ещё ждёт: отдельное сообщение его не закрывает', async () => {
+  const s = session()
+  const both = draftOf('Маша', 'Ключи от склада лежат у охраны, пропуск закажу завтра утром') + '\n\n' + draftOf('Олег', REPORT)
+  await say(s, 'a', both)
+  await say(s, 'b', cleanOf('Маша'))
+  await say(s, 'c', draftOf('Маша', 'Ключи от склада забери сегодня, пропуск у охраны оформлен на твоё имя'))
+  assert.ok((await s.draw('a', both)).startsWith(both))
+})
+
+test('рамку не удалось записать: текст уберёт следующая версия', async () => {
+  const s = session()
+  const first = draftOf('Маша', REPORT)
+  await say(s, 'a', first)
+  // Две попытки сменить рамку и две — убрать текст
+  s.failSet.left = 4
+  await s.step(draftOf('Маша', REPORT2))
+  assert.ok((await s.draw('a', first)).startsWith(first))
+  await s.step(readyOf('Маша', REPORT2))
+  assert.equal(await s.draw('a', first), '')
+})
+
+test('рамку убрать не удалось записать: текст остаётся и ответ не срывается', async () => {
+  const s = session()
+  await say(s, 'a', draftOf('Маша', REPORT))
+  s.failSet.left = 99
+  await s.step(readyOf('Маша', REPORT2))
+  s.failSet.left = 0
+  assert.ok((await s.draw('a', draftOf('Маша', REPORT))).startsWith(draftOf('Маша', REPORT)))
+})
+
+test('isVersion: одинаковая пометка ещё не новая версия', () => {
+  const text = (to, words, isOpen) => ({ to, words: wordsOf(words), isOpen })
+  const cases = [
+    ['Маша', REPORT2, 'Маша', REPORT, false, true],
+    ['Маша', KEYS, 'Маша', REPORT, true, false],
+    ['Маша', KEYS, 'Маша', REPORT, false, false],
+    ['Маша, чат', REPORT2, 'Маша', REPORT, true, true],
+    ['Маша, чат', REPORT2, 'Маша, почта', REPORT, true, false],
+    ['Олег', REPORT, 'Маша', REPORT, true, false],
+    ['', REPORT, '', REPORT, true, false],
+    // Короткое новое сообщение словами из длинного проверенного его не убирает
+    ['Маша', 'Готово, заходи: пропуск на складе, ключи у охраны', 'Маша', 'Всё готово, чтобы забрать коробки. Заходи завтра утром: пропуск оформлен, лежит на складе у входа, ключи от второго этажа у охраны, спроси старшего смены и распишись в журнале за каждую коробку', false, false],
+    // «Вторым сообщением» — отдельный текст при любых словах, обратное ещё не сказано
+    ['Маша, вторым сообщением', REPORT2, 'Маша', REPORT, false, false],
+    ['Маша, вторым сообщением', REPORT2, 'Маша', REPORT, true, false],
+    ['Маша', REPORT2, 'Маша, вторым сообщением', REPORT, true, true],
+    ['Маша', 'Завтра выходной, пришли мне список гостей и адрес', 'Маша', 'Да, завтра удобно', true, false],
+    ['Маша', 'Встреча завтра в десять вечера', 'Маша', 'Встреча завтра в десять утра', false, true],
+    ['Маша', 'Ок', 'Маша', 'Ок', true, true],
+    ['Маша', 'Встреча завтра ровно в десять вечера', 'Маша', 'Встреча завтра ровно в десять', false, true],
+    // Коротких слов мало: совпадение случайно, если это не тот же текст
+    ['Маша', 'Готово, стенд обновил', 'Маша', 'Готово, стенд обновил вчера вечером', false, false],
+    ['Маша', 'Готово, стенд обновил', 'Маша', 'Готово, стенд обновил', false, true],
+  ]
+  for (const [to, words, oldTo, old, isOpen, want] of cases) assert.equal(isVersion(text(to, words), text(oldTo, old, isOpen)), want, to + ' ' + words + ' | ' + oldTo + ' ' + old)
+})
+
+test('without: убирает строки, соседние абзацы целы', () => {
+  assert.equal(without('А\n\nX\n\n  - Б', ['X']), 'А\n\n  - Б')
+  assert.equal(without('X\nY', ['X', 'Y']), '')
+  assert.equal(without('X X', ['X']), undefined)
+  assert.equal(without('А', ['X']), undefined)
 })

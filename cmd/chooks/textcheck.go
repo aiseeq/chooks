@@ -89,6 +89,7 @@ func runTextCheck(ctx context.Context, configPath, answer string, confirmed []st
 	if err != nil {
 		return textcheck.Report{}, fmt.Errorf("failed to create logger: %w", err)
 	}
+	defer logger.Close()
 	budget := claimStopBudget
 	if deps := claimDepsOf(ctx); deps.stopBudget > 0 {
 		budget = deps.stopBudget

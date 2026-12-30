@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ func (a onceAsker) Ask(_ context.Context, _, body string) (string, questioncheck
 		Answer string `json:"answer"`
 	}
 	if err := json.Unmarshal([]byte(body), &in); err != nil {
-		return "", questioncheck.Usage{}, err
+		return "", questioncheck.Usage{}, fmt.Errorf("judge input: %w", err)
 	}
 	if strings.Contains(in.Answer, "тест прошёл") {
 		return claimAnswerFlag, questioncheck.Usage{}, nil

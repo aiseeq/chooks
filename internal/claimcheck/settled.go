@@ -228,11 +228,16 @@ func settleDraft(texts []draftText) error {
 	return failed
 }
 
-// lacksSource — утверждение стоит в этом тексте, а источника рядом нет: ссылка в
+// lacksSource — утверждение стоит в одном из текстов, а источника рядом нет: ссылка в
 // тексте другому человеку его не заменяет
-func (d document) lacksSource(claim string) bool {
-	_, size := locate(d.open, claim)
-	return size > 0 && !sourceBeside(d.open, claim)
+func lacksSource(texts []draftText, claim string) bool {
+	for i := range texts {
+		open := texts[i].open
+		if _, size := locate(open, claim); size > 0 && !sourceBeside(open, claim) {
+			return true
+		}
+	}
+	return false
 }
 
 // cutClaim вырезает утверждение судьи из текстов, где оно стоит, и отдаёт их

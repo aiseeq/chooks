@@ -47,7 +47,7 @@ type Report struct {
 	// Partial — судья сверил не всё: после подтверждения остаток проверяется снова
 	Partial bool `json:"partial,omitempty"`
 	// Warnings — что сверить не удалось
-	Warnings []string `json:"-"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // IsPassed — замечаний нет, и проверено всё
@@ -82,6 +82,7 @@ func (c Check) Run(ctx context.Context, answer string, confirmed []string) (Repo
 				return Report{}, err
 			}
 		}
+		report.Warnings = open.Warnings
 	} else if report, err = c.all(ctx, answer, found); err != nil {
 		return Report{}, err
 	}

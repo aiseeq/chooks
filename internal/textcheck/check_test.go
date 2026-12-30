@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +36,7 @@ func (j *stubJudge) Ask(_ context.Context, _, body string) (string, questionchec
 		Answer string `json:"answer"`
 	}
 	if err := json.Unmarshal([]byte(body), &in); err != nil {
-		return "", questioncheck.Usage{}, err
+		return "", questioncheck.Usage{}, fmt.Errorf("judge input: %w", err)
 	}
 	final := ""
 	if strings.Contains(in.Answer, claim) {
@@ -155,6 +156,9 @@ func TestSentFailureIsSaid(t *testing.T) {
 	c.Sent = func(string) (string, error) { return "", errors.New("нет кэша") }
 	if r := c.must(t, letter); !strings.Contains(r.Message(), "нет кэша") {
 		t.Fatalf("%s", r.Message())
+	}
+	if r := c.must(t, letter, "1 — запись встречи"); !r.IsPassed() || !strings.Contains(r.Message(), "нет кэша") {
+		t.Fatalf("the warning is lost after the confirmation: %s", r.Message())
 	}
 }
 

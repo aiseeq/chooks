@@ -433,7 +433,7 @@ func (h Hook) findFacts(ctx context.Context, event StopEvent, found Draft, texts
 		if !judged.openFinal() {
 			return facts, false, nil
 		}
-		isOpen := unsourced(judged, open) || slices.ContainsFunc(texts, func(t draftText) bool { return t.lacksSource(*judged.Final) })
+		isOpen := unsourced(judged, open) || lacksSource(texts, *judged.Final)
 		to := cutClaim(texts, *judged.Final)
 		if len(to) == 0 && len(facts) > 0 {
 			// Слов судьи в остатке нет: он повторил уже вырезанное

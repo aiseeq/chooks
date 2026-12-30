@@ -140,10 +140,12 @@ type draftText struct {
 
 // openDraft — то же для текстов людям в ответе (Stop). Память у каждого своя, у
 // пары «сессия и адресат»: пропущенный текст под «ТЕКСТ ПРОВЕРЕН» заново не
-// судится. Новый черновик тому же адресату — новый текст: судится он весь, а
-// память прежнего стирается сразу, чтобы не пережить сбой проверки. Адресат не
-// назван или у него в ответе несколько текстов — памяти нет. answer — весь текст
-// людям: судится целиком, когда пометок в found нет
+// судится, а прошедший проверку до показа (Passed) не судится совсем. Новый
+// черновик тому же адресату — новый текст: судится он весь, а память прежнего
+// стирается сразу, чтобы не пережить сбой проверки. Адресат не назван или у него в
+// ответе несколько черновиков — памяти нет, а у нескольких проверенных она у
+// каждого своя, по самому тексту. answer — весь текст людям: судится целиком, когда
+// пометок в found нет
 func (h Hook) openDraft(session, answer string, found Draft) []draftText {
 	if len(found.texts) == 0 {
 		return []draftText{{document: h.newDocument(answer, "")}}
@@ -153,6 +155,7 @@ func (h Hook) openDraft(session, answer string, found Draft) []draftText {
 		perPerson[found.Marks[t.mark].person()]++
 	}
 	texts := make([]draftText, 0, len(found.texts))
+	passed := h.passed(session)
 	for _, t := range found.texts {
 		mark := found.Marks[t.mark]
 		person := mark.person()
@@ -162,8 +165,12 @@ func (h Hook) openDraft(session, answer string, found Draft) []draftText {
 				h.warn("claim check draft memory not cleared", "error", err)
 			}
 		}
-		if person == "" || perPerson[person] > 1 {
+		isVerified := mark.Kind == markKinds[verifiedMark]
+		switch {
+		case person == "" || perPerson[person] > 1 && !isVerified:
 			id = ""
+		case perPerson[person] > 1:
+			id += "\n" + passedKey(t.text)
 		}
 		doc := h.newDocument(t.text, id)
 		doc.to = mark.To
@@ -171,8 +178,11 @@ func (h Hook) openDraft(session, answer string, found Draft) []draftText {
 			doc.phrases = splitPhrases(t.text)
 		}
 		doc.chainKeys()
-		if mark.Kind == markKinds[verifiedMark] {
+		if isVerified {
 			h.hideSettled(&doc)
+			if !passed.At(mark.To, t.text).IsZero() {
+				doc.open = ""
+			}
 		}
 		texts = append(texts, draftText{document: doc, mark: mark})
 	}

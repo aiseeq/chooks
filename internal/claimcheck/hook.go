@@ -197,6 +197,8 @@ type StopEvent struct {
 	// Draft — текст для людей из ответа (FindDraft): судится только он. Пусто —
 	// судить нечего
 	Draft string
+	// beforeShow — текста в транскрипте ещё нет: его проверяют до показа
+	beforeShow bool
 }
 
 // SendEvent — письмо из входа PreToolUse SendMessage
@@ -454,7 +456,11 @@ func (h Hook) findFacts(ctx context.Context, event StopEvent, found Draft, texts
 
 // draftInput — вход судьи о текстах event.Draft
 func (h Hook) draftInput(ctx context.Context, event StopEvent, found Draft) (*Input, error) {
-	input, err := h.stopInput(ctx, event)
+	build := h.stopInput
+	if event.beforeShow {
+		build = h.textInput
+	}
+	input, err := build(ctx, event)
 	if err != nil {
 		return nil, err
 	}
@@ -509,6 +515,16 @@ func (h Hook) stopLateMarks(event StopEvent, sent time.Time) []TimeMark {
 		if !slices.ContainsFunc(late, func(m TimeMark) bool { return m.Text == mark.Text }) {
 			late = append(late, mark)
 		}
+	}
+	if len(late) == 0 {
+		return nil
+	}
+	// Время в тексте, прошедшем проверку до показа, агент уже сверил
+	for _, c := range h.passed(event.SessionID).passedOf(FindDraft(event.LastMessage)) {
+		known := h.lateMarks(c.Text, sent)
+		late = slices.DeleteFunc(late, func(m TimeMark) bool {
+			return slices.ContainsFunc(known, func(k TimeMark) bool { return k.Text == m.Text })
+		})
 	}
 	return late
 }
@@ -754,9 +770,9 @@ func draftReason(facts []Fact, isPartial bool, found Draft) string {
 	}
 	return "Проверка утверждений (claim-check): в тексте для людей " + named +
 		"Пользователь этот текст уже видит и может отправить: " + check + " и ответь сразу, до другой работы. " + confirm +
-		fmt.Sprintf("Неверно — одной фразой назови, что было неверно, и дай исправленный текст целиком под пометкой «%s: <адресат>»: его проверяют заново. "+
-			"Когда свежий агент его пропустит, снова дай весь текст, над ним «%s: <адресат>», под ним «Проверил: <id>»: по одной строке «%s» рамка может не позеленеть. "+
-			"Проверить нечем — назови источник в самом тексте или скажи одной строкой, что именно не проверено.", draftMark, verifiedMark, cleanMark)
+		fmt.Sprintf("Неверно — одной фразой назови, что было неверно, и напиши «Текст <кому> на проверке», а сам исправленный текст пока не показывай. "+
+			"Когда свежий агент его пропустит, прогони `%s` и дай весь текст, над ним «%s: <адресат>», под ним «Проверил: <id>». "+
+			"Проверить нечем — назови источник в самом тексте или скажи одной строкой, что именно не проверено.", CheckCommand, verifiedMark)
 }
 
 // hasVerified — в ответе есть текст, который пропустил свежий агент: после
@@ -1089,6 +1105,10 @@ func (h Hook) waitLine(ctx context.Context, path string, options Options, outbou
 	wait, err := lineWait(ctx, outbound != nil)
 	if err != nil {
 		return nil, err
+	}
+	if outbound != nil && outbound.ToolUseID == "" {
+		// Текст проверяют до показа: записи о нём не будет, ждать её незачем
+		wait = 0
 	}
 	deadline := time.Now().Add(wait)
 	cursor := transcriptCursor{}

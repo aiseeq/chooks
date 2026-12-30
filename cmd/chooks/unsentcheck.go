@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/aiseeq/chooks/internal/claimcheck"
 	"github.com/aiseeq/chooks/internal/core"
 	"github.com/aiseeq/chooks/internal/hookctx"
 	"github.com/aiseeq/chooks/internal/unsentcheck"
@@ -22,6 +23,11 @@ const unsentCheckTool = "unsent_check"
 // хука всего 5 с
 const reddySentBudget = 2 * time.Second
 
+// lettersPath — память о показанных письмах
+func lettersPath(stateDir string) string {
+	return filepath.Join(stateDir, "unsent-check", "letters.json")
+}
+
 // runUnsentCheck — Stop-хук unsent-check: ответ «текст человеку не
 // отправлен» без проверки отправленного в ходе не выпускается,
 // а черновик, который пользователь уже отправил,
@@ -30,10 +36,14 @@ const reddySentBudget = 2 * time.Second
 // непроверенного статуса, сбой остаётся в логе
 func runUnsentCheck(ctx context.Context, input *core.ToolInput, config *core.Config, request hookctx.Context, logger core.Logger) {
 	letters := ""
+	var passed claimcheck.Passed
 	if dir, err := request.StateDir(); err != nil {
 		logger.Error("unsent check runs without shown letters", "session", input.SessionID, "error", err)
 	} else {
-		letters = filepath.Join(dir, "unsent-check", "letters.json")
+		letters = lettersPath(dir)
+		if passed, err = claimcheck.ReadPassed(dir, input.SessionID); err != nil {
+			logger.Error("unsent check runs without passed texts", "session", input.SessionID, "error", err)
+		}
 	}
 	result := unsentcheck.Run(unsentcheck.Event{
 		TranscriptPath: input.TranscriptPath,
@@ -43,6 +53,7 @@ func runUnsentCheck(ctx context.Context, input *core.ToolInput, config *core.Con
 		SentOnly:       config.Tools[unsentCheckTool].SentOnly,
 		LoadSent:       func() ([]unsentcheck.SentMessage, error) { return reddySent(ctx, request) },
 		Letters:        letters,
+		Passed:         passed,
 		Now:            request.Now(),
 		Location:       request.Location(),
 	})
@@ -78,7 +89,9 @@ func reddySent(ctx context.Context, request hookctx.Context) ([]unsentcheck.Sent
 	}
 	return reddySentCache.load(time.Now,
 		func() (sentKey, error) { return reddySentKey(request, path) },
-		func() ([]unsentcheck.SentMessage, error) { return runReddySent(ctx, request, path) })
+		func() ([]unsentcheck.SentMessage, error) {
+			return runReddySent(ctx, request, path, reddySentBudget, "--offline")
+		})
 }
 
 // prewarmReddySent — в демоне после пакета инструментов: кэш reddy sent
@@ -102,7 +115,9 @@ func prewarmReddySent(ctx context.Context, request hookctx.Context, logger core.
 		started := time.Now()
 		ran, err := reddySentCache.prewarm(time.Now,
 			func() (sentKey, error) { return reddySentKey(request, path) },
-			func() ([]unsentcheck.SentMessage, error) { return runReddySent(background, request, path) })
+			func() ([]unsentcheck.SentMessage, error) {
+				return runReddySent(background, request, path, reddySentBudget, "--offline")
+			})
 		switch {
 		case err != nil:
 			logger.Warn("reddy sent prewarm failed", "error", err)
@@ -114,11 +129,12 @@ func prewarmReddySent(ctx context.Context, request hookctx.Context, logger core.
 	return task
 }
 
-// runReddySent — сам вызов reddy sent из кэша Reddy
-func runReddySent(ctx context.Context, request hookctx.Context, path string) ([]unsentcheck.SentMessage, error) {
-	ctx, cancel := context.WithTimeout(ctx, reddySentBudget)
+// runReddySent — сам вызов reddy sent; с --offline — из кэша Reddy
+func runReddySent(ctx context.Context, request hookctx.Context, path string, budget time.Duration, flags ...string) ([]unsentcheck.SentMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "sent", "--json", "--offline", "--since", fmt.Sprintf("%dh", int(unsentcheck.SentWindow.Hours())))
+	args := append([]string{"sent", "--json"}, flags...)
+	cmd := exec.CommandContext(ctx, path, append(args, "--since", fmt.Sprintf("%dh", int(unsentcheck.SentWindow.Hours())))...)
 	cmd.Env = append([]string{}, request.Env...)
 	cmd.Dir = request.ChildDir()
 	cmd.WaitDelay = time.Second

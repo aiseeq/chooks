@@ -251,7 +251,10 @@ type Event struct {
 	LoadSent func() ([]SentMessage, error)
 	// Letters — файл памяти о показанных письмах (rememberLetters); пусто — первым
 	// показом считается этот
-	Letters  string
+	Letters string
+	// Passed — тексты, прошедшие проверку до показа: о более ранних сообщениях агент уже
+	// ответил там
+	Passed   claimcheck.Passed
 	Now      time.Time
 	Location *time.Location
 }
@@ -289,12 +292,12 @@ func Run(event Event) Result {
 		}
 	}
 	if len(drafts) > 0 && event.LoadSent != nil {
-		sent, err := event.LoadSent()
+		m, err := event.match(drafts)
 		if err != nil {
 			errs = append(errs, err)
-		} else if m, ok := MatchSent(drafts, sent, event.Now.Add(-SentWindow), SentThreshold); ok {
-			result.Sent = &m
-			reasons = append(reasons, sentReason(m, event.Location))
+		} else if m != nil {
+			result.Sent = m
+			reasons = append(reasons, sentReason(*m, event.Location)+" "+sentRepeat)
 		}
 	}
 	// Обе причины — одной остановкой: повторный Stop пропускается
@@ -306,6 +309,35 @@ func Run(event Event) Result {
 	}
 	result.Failure = errors.Join(errs...)
 	return result
+}
+
+// match — отправленное сообщение, на которое похож один из drafts; nil — такого нет
+func (event Event) match(drafts []Text) (*DraftMatch, error) {
+	sent, err := event.LoadSent()
+	if err != nil {
+		return nil, err
+	}
+	for i := range drafts {
+		drafts[i].Passed = event.Passed.At(drafts[i].To, drafts[i].Text)
+	}
+	m, ok := MatchSent(drafts, sent, event.Now.Add(-SentWindow), SentThreshold)
+	if !ok {
+		return nil, nil
+	}
+	return &m, nil
+}
+
+// SentBefore — та же сверка до показа ответа: показанным он не запоминается. Пусто —
+// ни на что не похож
+func SentBefore(event Event) (string, error) {
+	drafts := Drafts(event.LastMessage)
+	letters, memoryErr := readLetters(event.Letters, event.Now)
+	addLetters(letters, drafts, event.Now)
+	m, err := event.match(drafts)
+	if err != nil || m == nil {
+		return "", errors.Join(memoryErr, err)
+	}
+	return sentReason(*m, event.Location) + " Если это другое письмо или повтор нарочно, подтверди.", memoryErr
 }
 
 func blockReason(phrase string, sentOnly bool) string {

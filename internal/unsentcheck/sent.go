@@ -59,6 +59,8 @@ type Text struct {
 	To, Text string
 	// First — когда письмо показали впервые; нулевое — не известно
 	First time.Time
+	// Passed — когда этот самый текст прошёл проверку до показа; нулевое — не проходил
+	Passed time.Time
 }
 
 // DraftMatch — черновик ответа, совпавший с отправленным
@@ -129,14 +131,15 @@ func Drafts(answer string) []Text {
 // после since (от меньшего из двух наборов) не ниже threshold и общих не
 // меньше minShared; доля от меньшего ловит и отправку части черновика. Часть
 // уходит только после показа письма, более раннее сообщение — его отправка, лишь
-// когда совпало целиком. Письмо по тому же образцу в личный чат другого человека —
+// когда совпало целиком. О сообщениях до проверки текста перед показом агент уже
+// ответил. Письмо по тому же образцу в личный чат другого человека —
 // не отправка этого
 func MatchSent(drafts []Text, sent []SentMessage, since time.Time, threshold float64) (DraftMatch, bool) {
 	best, from := DraftMatch{}, ""
 	for _, d := range drafts {
 		ds := shingles(d.Text)
 		for _, s := range sent {
-			if s.Date.Before(since) || len([]rune(s.Text)) < minDraft || isOtherPerson(d.To, s.Chat) {
+			if s.Date.Before(since) || !s.Date.After(d.Passed) || len([]rune(s.Text)) < minDraft || isOtherPerson(d.To, s.Chat) {
 				continue
 			}
 			ss := shingles(s.Text)
@@ -202,6 +205,9 @@ func commonPhrase(draft, sent string) string {
 	return phrase
 }
 
+// sentRepeat — что делать с ответом, который совпал не по делу
+const sentRepeat = "Если это другое письмо или ответ нарочно цитирует отправленное, повтори его как есть."
+
 func shingles(text string) map[string]struct{} {
 	words := textWords(text)
 	out := map[string]struct{}{}
@@ -238,7 +244,6 @@ func ParseSent(data []byte) ([]SentMessage, error) {
 // «уже отправлен»
 func sentReason(m DraftMatch, loc *time.Location) string {
 	return fmt.Sprintf("Письмо в ответе похоже на сообщение, которое пользователь отправил в «%s» в %s: общих фраз %.0f%%, самая длинная — «%s». "+
-		"Возможно, ушло всё письмо или его часть. Сверь с `reddy sent` и не показывай отправленное как неотправленное; "+
-		"если это другое письмо или ответ нарочно цитирует отправленное, повтори его как есть.",
+		"Возможно, ушло всё письмо или его часть. Сверь с `reddy sent` и не показывай отправленное как неотправленное.",
 		m.Sent.Chat, m.Sent.Date.In(loc).Format("02.01 15:04"), m.Share*100, m.Phrase)
 }

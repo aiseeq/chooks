@@ -110,6 +110,7 @@ func execute(ctx context.Context, request hookctx.Context) int {
 		newClaimCheckInputCmd(),
 		newClaimVerdictCmd(),
 		newAnswerMarksCmd(),
+		newTextCheckCmd(&exitCode),
 		newClaimCheckBenchCmd(),
 		newUnderstandCasesCmd(),
 		newUnderstandBenchCmd(),

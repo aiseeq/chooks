@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aiseeq/chooks/internal/claimcheck"
 )
 
 // Просьба, с которой письмо повторяет прежнее сообщение, и письмо из шести частей
@@ -195,5 +197,49 @@ func TestCommonPhrase(t *testing.T) {
 		if got := commonPhrase(tc.draft, tc.sent); got != tc.want {
 			t.Errorf("commonPhrase(%.40q) = %q, ждали %q", tc.draft, got, tc.want)
 		}
+	}
+}
+
+// Сообщение, о котором агент ответил при проверке текста до показа, показанный текст не
+// возвращает; ушедшее после неё — возвращает
+func TestRunPassedLetter(t *testing.T) {
+	passed := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	answer := "ТЕКСТ ПРОВЕРЕН: Аня\n\n" + bigLetter + "\n\nПроверил: a1234567890abcdef"
+	hook := claimcheck.Hook{StateDir: t.TempDir()}
+	found, err := claimcheck.ReadyDraft(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hook.PassTexts("s1", found, passed); err != nil {
+		t.Fatal(err)
+	}
+	memory, err := claimcheck.ReadPassed(hook.StateDir, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sentAt, want := range map[time.Duration]bool{-time.Hour: false, time.Hour: true} {
+		event := Event{TranscriptPath: writeTranscript(t), LastMessage: answer, Passed: memory, Now: passed.Add(2 * time.Hour), Location: time.UTC,
+			LoadSent: func() ([]SentMessage, error) {
+				return []SentMessage{{Chat: "Аня", Date: passed.Add(sentAt), Text: strings.ReplaceAll(bigLetter, "`", "")}}, nil
+			}}
+		if got := Run(event); got.Block != want || got.Failure != nil {
+			t.Errorf("отправлено через %v после проверки: %+v", sentAt, got)
+		}
+	}
+}
+
+// До показа письмо называется похожим, но показанным не запоминается
+func TestSentBefore(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "l.json")
+	event := Event{LastMessage: "ТЕКСТ ПРОВЕРЕН: Аня\n\n" + bigLetter, Letters: path, Now: now, Location: time.UTC, LoadSent: func() ([]SentMessage, error) {
+		return []SentMessage{{Chat: "Аня", Date: now.Add(-time.Hour), Text: strings.ReplaceAll(bigLetter, "`", "")}}, nil
+	}}
+	reason, err := SentBefore(event)
+	if err != nil || !strings.Contains(reason, "подтверди") || strings.Contains(reason, sentRepeat) {
+		t.Fatalf("%q %v", reason, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("непоказанное письмо запомнено: %v", err)
 	}
 }

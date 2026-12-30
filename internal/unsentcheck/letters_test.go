@@ -205,6 +205,7 @@ func TestCommonPhrase(t *testing.T) {
 func TestRunPassedLetter(t *testing.T) {
 	passed := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	answer := "ТЕКСТ ПРОВЕРЕН: Аня\n\n" + bigLetter + "\n\nПроверил: a1234567890abcdef"
+	shown := answer + "\n\n`/srv/Документы/смета.pdf`"
 	hook := claimcheck.Hook{StateDir: t.TempDir()}
 	found, err := claimcheck.ReadyDraft(answer)
 	if err != nil {
@@ -218,7 +219,7 @@ func TestRunPassedLetter(t *testing.T) {
 		t.Fatal(err)
 	}
 	for sentAt, want := range map[time.Duration]bool{-time.Hour: false, time.Hour: true} {
-		event := Event{TranscriptPath: writeTranscript(t), LastMessage: answer, Passed: memory, Now: passed.Add(2 * time.Hour), Location: time.UTC,
+		event := Event{TranscriptPath: writeTranscript(t), LastMessage: shown, Passed: memory, Now: passed.Add(2 * time.Hour), Location: time.UTC,
 			LoadSent: func() ([]SentMessage, error) {
 				return []SentMessage{{Chat: "Аня", Date: passed.Add(sentAt), Text: strings.ReplaceAll(bigLetter, "`", "")}}, nil
 			}}
@@ -228,16 +229,20 @@ func TestRunPassedLetter(t *testing.T) {
 	}
 }
 
-// До показа письмо называется похожим, но показанным не запоминается
+// До показа похожим называется каждое письмо, но показанным не запоминается
 func TestSentBefore(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	path := filepath.Join(t.TempDir(), "l.json")
-	event := Event{LastMessage: "ТЕКСТ ПРОВЕРЕН: Аня\n\n" + bigLetter, Letters: path, Now: now, Location: time.UTC, LoadSent: func() ([]SentMessage, error) {
-		return []SentMessage{{Chat: "Аня", Date: now.Add(-time.Hour), Text: strings.ReplaceAll(bigLetter, "`", "")}}, nil
-	}}
-	reason, err := SentBefore(event)
-	if err != nil || !strings.Contains(reason, "подтверди") || strings.Contains(reason, sentRepeat) {
-		t.Fatalf("%q %v", reason, err)
+	message := func(to, text string) SentMessage {
+		return SentMessage{Chat: to, Date: now.Add(-time.Hour), Text: strings.ReplaceAll(text, "`", "")}
+	}
+	event := Event{LastMessage: "ТЕКСТ ПРОВЕРЕН: Аня\n\n" + bigLetter + "\n\nПроверил: a1234567890abcdef\n\nТЕКСТ ПРОВЕРЕН: Олег\n\n`" + oldMessage + "`\n\nПроверил: a1234567890abcdef",
+		Letters: path, Now: now, Location: time.UTC, LoadSent: func() ([]SentMessage, error) {
+			return []SentMessage{message("Аня", bigLetter), message("Олег", oldMessage)}, nil
+		}}
+	reasons, err := SentBefore(event)
+	if err != nil || len(reasons) != 2 || !strings.Contains(reasons[0], "«Аня»") || !strings.Contains(reasons[1], "«Олег»") || !strings.Contains(reasons[1], "подтверди") {
+		t.Fatalf("%q %v", reasons, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("непоказанное письмо запомнено: %v", err)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -64,6 +65,7 @@ func TestTextCheckThenStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(filepath.Join(project, "s1", "subagents", "agent-"+review+".jsonl"), string(record)+"\n", 0o600)
+	write(filepath.Join(e.bin, "reddy-stale"), "#!/bin/sh\ncase \" $* \" in *' --offline '*) printf '%s\\n' '"+string(sent)+"';; *) echo 'нет сети' >&2; exit 1;; esac\n", 0o700)
 	config := write(filepath.Join(e.root, "config.yaml"), serveConfig, 0o600)
 	draft := write(filepath.Join(e.root, "draft.md"), answer, 0o600)
 
@@ -105,6 +107,16 @@ func TestTextCheckThenStop(t *testing.T) {
 		return stdout.String()
 	}
 
+	online, stale := filepath.Join(e.bin, "reddy"), filepath.Join(e.bin, "reddy-stale")
+	if err := errors.Join(os.Rename(online, online+"-ok"), os.Rename(stale, online)); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := check(); code != exitTextFindings || !strings.Contains(out, "сверено по кэшу") || !strings.Contains(out, "3. Письмо в ответе похоже") {
+		t.Fatalf("no network: code %d: %s", code, out)
+	}
+	if err := os.Rename(online+"-ok", online); err != nil {
+		t.Fatal(err)
+	}
 	out, code := check()
 	if code != exitTextFindings || !strings.Contains(out, "1. Утверждение без проверки") || !strings.Contains(out, "2. Письмо в ответе похоже") {
 		t.Fatalf("code %d: %s", code, out)

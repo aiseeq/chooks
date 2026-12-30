@@ -172,17 +172,21 @@ func (h Hook) openDraft(session, answer string, found Draft) []draftText {
 		case perPerson[person] > 1:
 			id += "\n" + passedKey(t.text)
 		}
-		doc := h.newDocument(t.text, id)
+		text := t.text
+		if isVerified && !passed.At(mark.To, t.own).IsZero() {
+			// Судится только код под «Проверил»: он может быть другим текстом
+			if text, id = t.rest, ""; text != "" {
+				id = "stop\n" + session + "\n" + person + "\n" + passedKey(text)
+			}
+		}
+		doc := h.newDocument(text, id)
 		doc.to = mark.To
 		if doc.path == "" {
-			doc.phrases = splitPhrases(t.text)
+			doc.phrases = splitPhrases(text)
 		}
 		doc.chainKeys()
 		if isVerified {
 			h.hideSettled(&doc)
-			if !passed.At(mark.To, t.text).IsZero() {
-				doc.open = ""
-			}
 		}
 		texts = append(texts, draftText{document: doc, mark: mark})
 	}

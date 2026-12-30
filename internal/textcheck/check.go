@@ -30,9 +30,9 @@ type Check struct {
 	// Name — имя сессии, только для журнала
 	Name string
 	Now  time.Time
-	// Sent — причина, по которой текст похож на уже отправленный; пусто — не похож.
-	// Ошибка — сверено не полностью
-	Sent func(answer string) (string, error)
+	// Sent — у каждого текста, похожего на уже отправленный, своя причина. Ошибка —
+	// сверено не полностью
+	Sent func(answer string) ([]string, error)
 }
 
 // Finding — замечание к тексту. Факт подтверждается и судье: он знает о нём дальше
@@ -46,8 +46,6 @@ type Report struct {
 	Findings []Finding `json:"findings,omitempty"`
 	// Partial — судья сверил не всё: после подтверждения остаток проверяется снова
 	Partial bool `json:"partial,omitempty"`
-	// Warnings — что сверить не удалось
-	Warnings []string `json:"warnings,omitempty"`
 }
 
 // IsPassed — замечаний нет, и проверено всё
@@ -82,7 +80,6 @@ func (c Check) Run(ctx context.Context, answer string, confirmed []string) (Repo
 				return Report{}, err
 			}
 		}
-		report.Warnings = open.Warnings
 	} else if report, err = c.all(ctx, answer, found); err != nil {
 		return Report{}, err
 	}
@@ -97,12 +94,12 @@ func (c Check) Run(ctx context.Context, answer string, confirmed []string) (Repo
 
 func (c Check) all(ctx context.Context, answer string, found claimcheck.Draft) (Report, error) {
 	// Переписка с сетью читается полминуты, судья думает до полутора
-	var reason string
+	var reasons []string
 	var sentErr error
 	sent := make(chan struct{})
 	go func() {
 		defer close(sent)
-		reason, sentErr = c.Sent(answer)
+		reasons, sentErr = c.Sent(answer)
 	}()
 	report, err := c.facts(ctx, answer)
 	<-sent
@@ -112,18 +109,20 @@ func (c Check) all(ctx context.Context, answer string, found claimcheck.Draft) (
 	add := func(format string, args ...any) {
 		report.Findings = append(report.Findings, Finding{Text: fmt.Sprintf(format, args...)})
 	}
-	for _, m := range c.Hook.LateIn(found, c.Now) {
-		add("Время «%s» позже текущего, сейчас %s. Время проверки исправь по `date`; срок или будущее событие подтверди.", m.Text, c.Now.Format("15:04"))
+	late, now := c.Hook.LateIn(found, c.Now)
+	for _, m := range late {
+		add("Время «%s» позже текущего, сейчас %s. Время проверки исправь по `date`; срок или будущее событие подтверди.", m.Text, now.Format("15:04"))
 	}
 	if sentErr != nil {
-		report.Warnings = append(report.Warnings, "сверка с отправленным: "+sentErr.Error())
+		// Допуск снимает вопрос о прежних сообщениях, поэтому агент сверяет их сам
+		add("С отправленным сверено не полностью: %v. Проверь `reddy sent` сам и подтверди, что текст не ушёл.", sentErr)
 	}
-	if reason != "" {
+	for _, reason := range reasons {
 		add("%s", reason)
 	}
 	unseen, missing, err := c.Hook.UnseenLines(ctx, c.Transcript, found)
 	if err != nil {
-		report.Warnings = append(report.Warnings, "версия текста с проверенной агентом не сверена: "+err.Error())
+		add("Записи агентов из «Проверил» не прочитались: %v. Сверь сам, что агент видел именно этот текст, и подтверди.", err)
 	}
 	for _, id := range missing {
 		add("Записи агента `%s` из строки «Проверил» нет: проверь номер.", id)
@@ -249,14 +248,10 @@ func (c Check) store(open *pending) error {
 
 // Message — итог словами для агента
 func (r Report) Message() string {
-	var b strings.Builder
-	for _, w := range r.Warnings {
-		fmt.Fprintf(&b, "⚠️ %s\n", w)
-	}
 	if r.IsPassed() {
-		b.WriteString("Замечаний нет: показывай текст из файла без изменений.\n")
-		return b.String()
+		return "Замечаний нет: показывай текст из файла без изменений.\n"
 	}
+	var b strings.Builder
 	b.WriteString("Текст пока не показывай.\n")
 	for i, f := range r.Findings {
 		fmt.Fprintf(&b, "%d. %s\n", i+1, f.Text)

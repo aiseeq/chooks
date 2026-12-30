@@ -85,7 +85,7 @@ func (h Hook) passed(session string) Passed {
 func (p Passed) passedOf(found Draft) []Copy {
 	return slices.DeleteFunc(found.Copies(), func(c Copy) bool {
 		mark := found.Marks[c.Mark]
-		return mark.Kind != markKinds[verifiedMark] || p.At(mark.To, c.Text).IsZero()
+		return mark.Kind != markKinds[verifiedMark] || p.At(mark.To, c.Own).IsZero()
 	})
 }
 
@@ -102,7 +102,7 @@ func (h Hook) PassTexts(session string, found Draft, at time.Time) error {
 			return err
 		}
 		for _, c := range found.Copies() {
-			passed = append(passed, passedText{To: found.Marks[c.Mark].To, Key: passedKey(c.Text), At: at})
+			passed = append(passed, passedText{To: found.Marks[c.Mark].To, Key: passedKey(c.Own), At: at})
 		}
 		return writeJSON(path, passed[max(0, len(passed)-passedKeep):])
 	})
@@ -116,6 +116,11 @@ func ReadyDraft(answer string) (Draft, error) {
 	copies := found.Copies()
 	if len(copies) == 0 || slices.ContainsFunc(copies, func(c Copy) bool { return !isReady(c) }) {
 		return found, fmt.Errorf("в файле нужен текст, каким его увидит пользователь: над ним «%s: <адресат>», каждый абзац отдельной строкой в `коде`, под ним «Проверил: <id агента>»", verifiedMark)
+	}
+	for _, c := range copies {
+		if c.Rest != "" {
+			return found, fmt.Errorf("под «Проверил» в файле ещё текст: «%s». Дай ему свою пометку или убери", c.Rest)
+		}
 	}
 	return found, nil
 }
@@ -154,11 +159,11 @@ func (h Hook) textInput(ctx context.Context, event StopEvent) (*Input, error) {
 	return h.waitLine(ctx, event.TranscriptPath, Options{Answer: event.Draft}, call, false, func(*row) bool { return false })
 }
 
-// LateIn — метки времени в текстах found позже now
-func (h Hook) LateIn(found Draft, now time.Time) []TimeMark { return h.lateMarks(found.Text, now) }
-
-// versionWords — короче строка (приветствие, пункт из двух слов) версию не различает
-const versionWords = 4
+// LateIn — метки времени в текстах found позже now и now в поясе этих текстов
+func (h Hook) LateIn(found Draft, now time.Time) ([]TimeMark, time.Time) {
+	now = h.answerClock(found.Text, now)
+	return h.lateMarks(found.Text, now), now
+}
 
 // UnseenLines — строки текстов found, которых нет в записях агентов из «Проверил»:
 // им дали другую версию. missing — номера, чьей записи не нашлось
@@ -183,7 +188,7 @@ func (h Hook) UnseenLines(ctx context.Context, transcriptPath string, found Draf
 	}
 	all := seen.String()
 	for line := range strings.Lines(found.Text) {
-		if words := plainWords(line); strings.Count(words, " ") > versionWords && !strings.Contains(all, words) {
+		if words := plainWords(line); strings.TrimSpace(words) != "" && !strings.Contains(all, words) {
 			unseen = append(unseen, strings.TrimSpace(line))
 		}
 	}

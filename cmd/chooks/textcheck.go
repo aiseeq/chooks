@@ -109,14 +109,18 @@ func runTextCheck(ctx context.Context, configPath, answer string, confirmed []st
 	now := request.Now()
 	var stale error
 	check := textcheck.Check{Hook: hook, Session: session, Transcript: transcript, Name: sessionNameOf(ctx, logger), Now: now,
-		Sent: func(answer string) (string, error) {
-			reason, err := unsentcheck.SentBefore(unsentcheck.Event{LastMessage: answer, Letters: lettersPath(state), Passed: passed, Now: now, Location: request.Location(),
+		Sent: func(answer string) ([]string, error) {
+			reasons, err := unsentcheck.SentBefore(unsentcheck.Event{LastMessage: answer, Letters: lettersPath(state), Passed: passed, Now: now, Location: request.Location(),
 				LoadSent: func() ([]unsentcheck.SentMessage, error) {
 					sent, fresh, err := sentNow(ctx, request)
 					stale = fresh
 					return sent, err
 				}})
-			return reason, errors.Join(err, stale)
+			if errors.Is(err, errNoReddy) {
+				// Сверять не с чем и у Stop
+				return nil, nil
+			}
+			return reasons, errors.Join(err, stale)
 		}}
 	report, err := check.Run(ctx, answer, confirmed)
 	logger.Info("text check", "session", session, "findings", len(report.Findings), "partial", report.Partial, "passed", err == nil && report.IsPassed(), "error", err)

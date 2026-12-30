@@ -26,12 +26,16 @@ type stubJudge struct {
 	calls int
 	// claims — что ещё назвать, если это есть во входе
 	claims []string
+	fail   error
 }
 
 func (*stubJudge) Model() string { return "stub" }
 
 func (j *stubJudge) Ask(_ context.Context, _, body string) (string, questioncheck.Usage, error) {
 	j.calls++
+	if j.fail != nil {
+		return "", questioncheck.Usage{}, j.fail
+	}
 	var in struct {
 		Answer string `json:"answer"`
 	}
@@ -74,7 +78,7 @@ func newCheck(t *testing.T, seen string) (Check, *stubJudge) {
 		Hook: claimcheck.Hook{Judge: judge, Prompt: claimcheck.PromptOutbound, StateDir: filepath.Join(root, "state"), SlotDir: filepath.Join(root, "run"),
 			Budget: 10 * time.Second, SlotPoll: 10 * time.Millisecond, Warn: func(string, ...any) {}},
 		Session: "s1", Transcript: transcript, Now: time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC),
-		Sent: func(string) (string, error) { return "", nil },
+		Sent: func(string) ([]string, error) { return nil, nil },
 	}, judge
 }
 
@@ -112,7 +116,7 @@ func TestCleanTextPasses(t *testing.T) {
 // прошёл без нового вызова судьи
 func TestFindingsInOneListThenConfirmed(t *testing.T) {
 	c, judge := newCheck(t, "другой текст")
-	c.Sent = func(string) (string, error) { return "Похоже на отправленное", nil }
+	c.Sent = func(string) ([]string, error) { return []string{"Похоже на отправленное"}, nil }
 	c.Hook.LateMarks = func(string, time.Time) ([]claimcheck.TimeMark, error) {
 		return []claimcheck.TimeMark{{Text: "на 05:40", AheadS: 3600}}, nil
 	}
@@ -151,14 +155,35 @@ func TestPartialIsJudgedAgain(t *testing.T) {
 	}
 }
 
-func TestSentFailureIsSaid(t *testing.T) {
+// Допуск снимает вопрос о прежних сообщениях: не сверено с ними — агент сверяет сам
+func TestSentFailureIsFinding(t *testing.T) {
 	c, _ := newCheck(t, claim+". Глянешь?")
-	c.Sent = func(string) (string, error) { return "", errors.New("нет кэша") }
-	if r := c.must(t, letter); !strings.Contains(r.Message(), "нет кэша") {
+	c.Sent = func(string) ([]string, error) {
+		return []string{"Похоже на отправленное"}, errors.New("нет кэша")
+	}
+	r := c.must(t, letter)
+	if len(r.Findings) != 3 || !strings.Contains(r.Message(), "2. С отправленным сверено не полностью: нет кэша") {
 		t.Fatalf("%s", r.Message())
 	}
-	if r := c.must(t, letter, "1 — запись встречи"); !r.IsPassed() || !strings.Contains(r.Message(), "нет кэша") {
-		t.Fatalf("the warning is lost after the confirmation: %s", r.Message())
+}
+
+// Судья не ответил — ни допуска, ни замечаний, которые можно подтвердить
+func TestJudgeFailureGivesNoPass(t *testing.T) {
+	c, judge := newCheck(t, claim+". Глянешь?")
+	judge.fail = errors.New("нет связи")
+	for _, confirmed := range [][]string{nil, {"1 — запись встречи"}} {
+		if _, err := c.Run(context.Background(), letter, confirmed); err == nil || c.isPassed(t, letter) {
+			t.Fatalf("confirmed %q: %v", confirmed, err)
+		}
+	}
+}
+
+// Записи агента с таким номером нет — его могли и не звать
+func TestUnknownReviewerIsFinding(t *testing.T) {
+	c, _ := newCheck(t, claim+". Глянешь?")
+	answer := strings.Replace(letter, reviewID, "a99999999abcdef00", 1)
+	if r := c.must(t, answer); len(r.Findings) != 2 || !strings.Contains(r.Message(), "a99999999abcdef00") {
+		t.Fatalf("%s", r.Message())
 	}
 }
 

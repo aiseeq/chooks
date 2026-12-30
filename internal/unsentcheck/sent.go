@@ -79,7 +79,12 @@ func Drafts(answer string) []Text {
 	var letters, blocks, inline []Text
 	marked := map[string]bool{} // строки писем под пометками
 	for _, c := range found.Copies() {
-		letters = append(letters, Text{To: found.Marks[c.Mark].To, Text: c.Text})
+		to := found.Marks[c.Mark].To
+		letters = append(letters, Text{To: to, Text: c.Own})
+		if c.Rest != "" {
+			// Код под «Проверил» бывает другим письмом
+			letters = append(letters, Text{To: to, Text: c.Rest})
+		}
 		for line := range strings.SplitSeq(c.Text, "\n") {
 			marked[strings.TrimSpace(line)] = true
 		}

@@ -521,7 +521,7 @@ func (h Hook) stopLateMarks(event StopEvent, sent time.Time) []TimeMark {
 	}
 	// Время в тексте, прошедшем проверку до показа, агент уже сверил
 	for _, c := range h.passed(event.SessionID).passedOf(FindDraft(event.LastMessage)) {
-		known := h.lateMarks(c.Text, sent)
+		known := h.lateMarks(c.Own, sent)
 		late = slices.DeleteFunc(late, func(m TimeMark) bool {
 			return slices.ContainsFunc(known, func(k TimeMark) bool { return k.Text == m.Text })
 		})
@@ -762,9 +762,9 @@ func draftReason(facts []Fact, isPartial bool, found Draft) string {
 	}
 	switch {
 	case isPartial && hasVerified(found):
-		confirm += "Остальное в текстах ещё не сверено, поэтому под этим дай проверенные тексты ещё раз целиком, с адресатами и номерами проверок. "
+		confirm += "Остальное в текстах ещё не сверено: сначала прогони `" + CheckCommand + "`, а под этой строкой дай проверенные тексты ещё раз целиком, с адресатами и номерами проверок. "
 	case isPartial:
-		confirm += "Остальное в тексте ещё не сверено, поэтому после свежего агента дай его целиком под пометкой «" + verifiedMark + "». "
+		confirm += "Остальное в тексте ещё не сверено, поэтому после свежего агента прогони `" + CheckCommand + "` и только потом дай его целиком под пометкой «" + verifiedMark + "». "
 	case hasVerified(found):
 		confirm += confirmAsk + " "
 	}

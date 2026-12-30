@@ -317,27 +317,36 @@ func (event Event) match(drafts []Text) (*DraftMatch, error) {
 	if err != nil {
 		return nil, err
 	}
+	return event.matchIn(drafts, sent), nil
+}
+
+func (event Event) matchIn(drafts []Text, sent []SentMessage) *DraftMatch {
 	for i := range drafts {
 		drafts[i].Passed = event.Passed.At(drafts[i].To, drafts[i].Text)
 	}
-	m, ok := MatchSent(drafts, sent, event.Now.Add(-SentWindow), SentThreshold)
-	if !ok {
-		return nil, nil
+	if m, ok := MatchSent(drafts, sent, event.Now.Add(-SentWindow), SentThreshold); ok {
+		return &m
 	}
-	return &m, nil
+	return nil
 }
 
-// SentBefore — та же сверка до показа ответа: показанным он не запоминается. Пусто —
-// ни на что не похож
-func SentBefore(event Event) (string, error) {
+// SentBefore — та же сверка до показа ответа: причина у каждого текста своя, а
+// показанным он не запоминается
+func SentBefore(event Event) ([]string, error) {
 	drafts := Drafts(event.LastMessage)
 	letters, memoryErr := readLetters(event.Letters, event.Now)
 	addLetters(letters, drafts, event.Now)
-	m, err := event.match(drafts)
-	if err != nil || m == nil {
-		return "", errors.Join(memoryErr, err)
+	sent, err := event.LoadSent()
+	if err != nil {
+		return nil, errors.Join(memoryErr, err)
 	}
-	return sentReason(*m, event.Location) + " Если это другое письмо или повтор нарочно, подтверди.", memoryErr
+	var reasons []string
+	for i := range drafts {
+		if m := event.matchIn(drafts[i:i+1], sent); m != nil {
+			reasons = append(reasons, sentReason(*m, event.Location)+" Если это другое письмо или повтор нарочно, подтверди.")
+		}
+	}
+	return reasons, memoryErr
 }
 
 func blockReason(phrase string, sentOnly bool) string {

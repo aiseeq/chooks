@@ -36,6 +36,38 @@ func TestStopSkipsTextPassedBeforeShow(t *testing.T) {
 	s.frame(MarkNoFact)
 }
 
+// Команда, путь и другое письмо под «Проверил» — не этот текст: допуск он не теряет, а
+// письмо судится
+func TestStopPassedTextWithCodeBelow(t *testing.T) {
+	const serbian = "Proba je u petak, donesite kostime."
+	for name, c := range map[string]struct {
+		text, below string
+		want        bool
+	}{
+		"nothing":       {callClaim, "", false},
+		"command":       {callClaim, "```\nmake deploy\n```", false},
+		"russian path":  {callClaim, "`/srv/Документы/форма.pdf`", false},
+		"latin letter":  {serbian, "Перевод: проба в пятницу.\n\n`Проба в пятницу`", false},
+		"other message": {serbian, "`" + callClaim + "`", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTalk(t, firstOf(callClaim, serbian))
+			answer := "Готово.\n\n" + ready("Маша", c.text)
+			s.pass(ready("Маша", c.text))
+			answer += "\n\n" + c.below
+			got := s.hook.Stop(context.Background(), StopEvent{SessionID: s.session, LastMessage: answer, Draft: FindDraft(answer).Text,
+				TranscriptPath: fixture(t, ev("user", "2026-01-01T00:01:00Z", "дай текст"),
+					ev("assistant", "2026-01-01T00:01:01Z", []any{map[string]any{"type": "text", "text": answer}}))})
+			if got.Block != c.want {
+				t.Fatalf("%+v, want block %v", got, c.want)
+			}
+		})
+	}
+	if _, err := ReadyDraft(ready("Маша", callClaim) + "\n\n`Другой текст`"); err == nil {
+		t.Fatal("a file with a text below the review line is accepted")
+	}
+}
+
 // Допуск — на этот текст, этого адресата и эту сессию
 func TestStopJudgesTextThatDidNotPass(t *testing.T) {
 	text := callClaim + ". Глянешь?"
@@ -106,6 +138,14 @@ func TestDraftReasonHidesUncheckedText(t *testing.T) {
 	if !got.Block || strings.Contains(got.Reason, draftMark) || !strings.Contains(got.Reason, CheckCommand) {
 		t.Fatalf("%+v", got)
 	}
+	for _, mark := range []string{pendingTo, readyTo} {
+		reason := draftReason([]Fact{{Claim: callClaim}}, true, FindDraft(mark+"Маша**\n\n`"+callClaim+"`\n\nПроверил: `"+reviewID+"`"))
+		_, left, ok := strings.Cut(reason, "ещё не сверено")
+		left, _, _ = strings.Cut(left, "Неверно — ")
+		if at := strings.Index(left, CheckCommand); !ok || at < 0 || strings.Index(left, "целиком") < at {
+			t.Fatalf("shows the text before the check: %s", reason)
+		}
+	}
 }
 
 func TestJudgeTextsNamesFactsAndRemembersReply(t *testing.T) {
@@ -162,6 +202,9 @@ func TestUnseenLines(t *testing.T) {
 	}
 	if unseen, _ := check(ready("Маша", "Форма готова, глянь её на боевой среде.")); len(unseen) != 1 {
 		t.Fatalf("changed word: %q", unseen)
+	}
+	if unseen, _ := check(ready("Маша", "срок: 30 дней")); len(unseen) != 1 {
+		t.Fatalf("a short line: %q", unseen)
 	}
 	other := strings.Replace(ready("Маша", "Форма готова, глянь её на боевой среде."), reviewID, "a99999999abcdef00", 1)
 	if unseen, missing := check(other); !slices.Equal(missing, []string{"a99999999abcdef00"}) || len(unseen) != 0 {

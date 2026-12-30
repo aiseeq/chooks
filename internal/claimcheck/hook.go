@@ -117,19 +117,23 @@ type Hook struct {
 
 // Entry — строка журнала
 type Entry struct {
-	Prompt     string  `json:"prompt,omitempty"`
-	Final      *string `json:"final,omitempty"`
-	Sourced    *bool   `json:"sourced,omitempty"`
-	Marked     *bool   `json:"marked,omitempty"`
-	Evidence   *string `json:"evidence,omitempty"`
-	Time       string  `json:"time"`
-	Session    string  `json:"session,omitempty"`
-	SessionID  string  `json:"session_id"`
-	Transcript string  `json:"transcript,omitempty"`
-	Event      string  `json:"event"`
-	Outcome    string  `json:"outcome"`
-	Reason     string  `json:"reason,omitempty"`
-	Error      string  `json:"error,omitempty"`
+	Prompt   string  `json:"prompt,omitempty"`
+	Final    *string `json:"final,omitempty"`
+	Sourced  *bool   `json:"sourced,omitempty"`
+	Marked   *bool   `json:"marked,omitempty"`
+	Evidence *string `json:"evidence,omitempty"`
+	// Facts — все утверждения возврата Stop, Final — первое из них. Partial —
+	// остальное в текстах судья не сверил
+	Facts      []Fact `json:"facts,omitempty"`
+	Partial    bool   `json:"partial,omitempty"`
+	Time       string `json:"time"`
+	Session    string `json:"session,omitempty"`
+	SessionID  string `json:"session_id"`
+	Transcript string `json:"transcript,omitempty"`
+	Event      string `json:"event"`
+	Outcome    string `json:"outcome"`
+	Reason     string `json:"reason,omitempty"`
+	Error      string `json:"error,omitempty"`
 	// LatencyMS — от начала хука до исхода; SlotWaitMS — из них ожидание места
 	LatencyMS  int64 `json:"latency_ms"`
 	SlotWaitMS int64 `json:"slot_wait_ms"`
@@ -249,6 +253,11 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 		Transcript: event.TranscriptPath, Event: EventStop, Prompt: h.Prompt}
 	started = h.answerClock(event.LastMessage, started)
 	late := h.stopLateMarks(event, started)
+	if !event.StopHookActive {
+		if err := h.dropReturn(event.SessionID); err != nil {
+			h.warn("claim check return not dropped", "error", err)
+		}
+	}
 	if event.Draft == "" {
 		return h.stopPlain(entry, event, late, started)
 	}
@@ -279,11 +288,6 @@ func (h Hook) Stop(ctx context.Context, event StopEvent) Outcome {
 		}
 		h.finish(entry, started)
 		return Outcome{Result: entry.Outcome}
-	}
-	if reason != "" {
-		if err := h.expectReply(event.SessionID, *entry.Final); err != nil {
-			h.warn("claim check return not stored", "error", err)
-		}
 	}
 	return h.stopBlock(entry, reason, FindDraft(event.LastMessage), late, started)
 }
@@ -328,22 +332,131 @@ func (h Hook) stopBlock(entry Entry, reason string, found Draft, late []TimeMark
 // Ошибка — сбой судьи или входа: она уже в журнале, исход — в entry.Outcome
 func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, started time.Time) (string, error) {
 	found := FindDraft(event.LastMessage)
-	doc := h.openDraft(event.SessionID, event.Draft, found)
-	entry.Settled = doc.hidden()
-	if doc.open == "" {
+	texts := h.openDraft(event.SessionID, event.Draft, found)
+	for i := range texts {
+		entry.Settled += texts[i].hidden()
+	}
+	if openText(texts) == "" {
 		// Весь текст судья пропустил раньше: утверждений без проверки в нём нет
 		none, yes, no := "", true, false
 		entry.Final, entry.Evidence, entry.Sourced, entry.Marked = &none, &none, &yes, &no
 		return "", nil
 	}
-	event.Draft = doc.open
-	input, err := h.stopInput(ctx, event)
+	event.Draft = openText(texts)
+	facts, isPartial, err := h.findFacts(ctx, event, found, texts, entry, started)
 	if err != nil {
-		entry.Outcome = h.fail(*entry, started, FailInput, err).Result
 		return "", err
 	}
+	if len(facts) == 0 {
+		entry.Partial = isPartial
+		if !isPartial {
+			if err := settleDraft(texts); err != nil {
+				h.warn("claim check draft state not written", "error", err)
+			}
+		}
+		return "", nil
+	}
+	if !event.StopHookActive {
+		entry.Facts, entry.Partial = facts, isPartial
+		if err := h.expectReply(event.SessionID, facts, isPartial, texts); err != nil {
+			h.warn("claim check return not stored", "error", err)
+		}
+	}
+	return draftReason(facts, isPartial, found), nil
+}
+
+// Fact — утверждение текста для людей без проверки, источника и пометки
+type Fact struct {
+	Claim string `json:"claim"`
+	// To — адресаты текстов, где оно стоит
+	To []string `json:"to,omitempty"`
+	// Evidence — чем его проверить
+	Evidence string `json:"evidence,omitempty"`
+}
+
+// factsLimit — сколько раз судья смотрит тексты ответа: одного вызова хватает на одно
+// утверждение
+const factsLimit = 5
+
+// findFacts — утверждения без проверки в текстах texts. Судья называет одно, поэтому
+// его зовут снова, уже без названного: после подтверждения и после «без правок»
+// текст зеленеет, и сверен он должен быть весь. Второй ответ не возвращают, ему
+// хватает первого утверждения. isPartial — часть текстов не сверена. Запись entry —
+// о первом утверждении, а если их нет — о последнем с источником рядом с ним
+func (h Hook) findFacts(ctx context.Context, event StopEvent, found Draft, texts []draftText, entry *Entry, started time.Time) (facts []Fact, isPartial bool, err error) {
+	// Повторные вызовы не съедают весь срок хука: найденное надо успеть вернуть
+	again, cancel := context.WithTimeout(ctx, h.Budget*9/10)
+	defer cancel()
+	judged := *entry
+	var usage questioncheck.Usage
+	defer func() {
+		if usage != (questioncheck.Usage{}) {
+			entry.Usage = &usage
+		}
+	}()
+	// Вход собирают один раз: длинный транскрипт читается секундами, а у повторных
+	// вызовов другой в нём только текст
+	input, err := h.draftInput(ctx, event, found)
+	if err != nil {
+		entry.Outcome = h.fail(*entry, started, FailInput, err).Result
+		return nil, true, err
+	}
+	for range factsLimit {
+		open := openText(texts)
+		if open == "" {
+			return facts, false, nil
+		}
+		asked := *input
+		asked.Answer = mask(open)
+		judged.Usage = nil
+		_, err := h.verdict(ctx, &judged, &asked, started)
+		if judged.Usage != nil {
+			usage = usage.Add(*judged.Usage)
+		}
+		// Дальше замечаний нет — в записи остаётся утверждение с источником рядом
+		if len(facts) == 0 && (err != nil || entry.Final == nil || judged.openFinal()) {
+			*entry = judged
+		}
+		//nolint:error-masking // найденное уже возвращается агенту, а о сбое говорит isPartial: остаток не считается сверенным
+		if err != nil {
+			if len(facts) == 0 {
+				return nil, true, err
+			}
+			h.warn("claim check draft judged in part", "error", err)
+			return facts, true, nil
+		}
+		ctx = again
+		if !judged.openFinal() {
+			return facts, false, nil
+		}
+		to := cutClaim(texts, *judged.Final)
+		if len(to) == 0 && len(facts) > 0 {
+			// Слов судьи в остатке нет: он повторил уже вырезанное
+			return facts, true, nil
+		}
+		if unsourced(judged, open) {
+			facts = append(facts, Fact{Claim: strings.TrimSpace(*judged.Final), To: to,
+				Evidence: strings.TrimRight(strings.TrimSpace(*judged.Evidence), ".")})
+		}
+		if event.StopHookActive && len(facts) > 0 {
+			return facts, true, nil
+		}
+		if len(to) == 0 {
+			// Слов судьи в текстах нет: не вырезать, и он назвал бы их снова
+			return facts, true, nil
+		}
+	}
+	return facts, openText(texts) != "", nil
+}
+
+// draftInput — вход судьи о текстах event.Draft
+func (h Hook) draftInput(ctx context.Context, event StopEvent, found Draft) (*Input, error) {
+	input, err := h.stopInput(ctx, event)
+	if err != nil {
+		return nil, err
+	}
 	input.Channel = draftChannel
-	if input.Reviews, err = h.reviewReports(ctx, event.TranscriptPath, found.Reviews, answerWords(event.Draft)); err != nil {
+	if input.Reviews, err = h.reviewReports(ctx, event.TranscriptPath, found, answerWords(event.Draft)); err != nil {
 		// Без отчётов судья строже, но проверка идёт
 		h.warn("claim check reviews not read", "error", err)
 	}
@@ -351,14 +464,7 @@ func (h Hook) stopReason(ctx context.Context, event StopEvent, entry *Entry, sta
 		// Без прошлых ответов судья строже, но проверка идёт
 		h.warn("claim check replies not read", "error", err)
 	}
-	_, judgeErr := h.verdict(ctx, entry, input, started)
-	if err := settleDraft(doc, *entry); err != nil {
-		h.warn("claim check draft state not written", "error", err)
-	}
-	if judgeErr != nil {
-		return "", judgeErr
-	}
-	return draftReason(*entry, event.Draft, found), nil
+	return input, nil
 }
 
 // cyprusZone — пояс пометки «по Кипру»
@@ -610,35 +716,59 @@ func OutboundReason(e Entry, channel, text string) string {
 // unsourced — судья нашёл в тексте людям утверждение без источника и пометки
 func unsourced(e Entry, text string) bool { return e.openFinal() && !sourceBeside(text, *e.Final) }
 
-// draftReason — причина возврата ответа с черновиком; пусто — замечаний нет.
-// Черновик пользователь уже видит и может отправить: возврат просит
-// исправленный текст, а не молчаливую замену
-func draftReason(e Entry, text string, found Draft) string {
-	if !unsourced(e, text) {
-		return ""
+// draftReason — причина возврата ответа с утверждениями facts без проверки.
+// Черновик пользователь уже видит и может отправить: возврат просит исправленный
+// текст, а не молчаливую замену. isPartial — остальное в текстах ещё не сверено
+func draftReason(facts []Fact, isPartial bool, found Draft) string {
+	named := fmt.Sprintf("есть утверждение без проверки в этой сессии: «%s». Чем проверить: %s. ", facts[0].Claim, facts[0].Evidence)
+	check, line, number := "проверь утверждение", "одна короткая строка", ""
+	if len(facts) > 1 {
+		var list strings.Builder
+		for i, fact := range facts {
+			fmt.Fprintf(&list, "%d. «%s». Чем проверить: %s.\n", i+1, fact.Claim, fact.Evidence)
+		}
+		named = "есть утверждения без проверки в этой сессии:\n" + list.String()
+		check, line, number = "проверь каждое", "на каждое своя короткая строка с его номером", "1 — "
 	}
-	confirm := "Подтвердилось — одна короткая строка: чем и когда проверено; текст не повторяй."
+	confirm := "Подтвердилось — " + line + ": " + number + "чем и когда проверено"
+	if !isPartial {
+		confirm += "; текст не повторяй"
+	}
+	confirm += ". "
 	if hasVerified(found) {
-		confirm = "Подтвердилось — одна короткая строка «" + confirmMark + ": <чем и когда проверено>». " + confirmAsk
+		confirm = "Подтвердилось — " + line + " «" + confirmMark + ": " + number + "<чем и когда проверено>». "
+		if len(facts) > 1 {
+			confirm += "Текст, у которого подтверждено не всё, зелёным не станет. "
+		}
 	}
-	return fmt.Sprintf("Проверка утверждений (claim-check): в тексте для людей есть утверждение без проверки в этой сессии: «%s». Чем проверить: %s. "+
-		"Пользователь этот текст уже видит и может отправить: проверь утверждение и ответь сразу, до другой работы. "+
-		"%s "+
-		"Неверно — одной фразой назови, что было неверно, и дай исправленный текст целиком под пометкой «%s»: его проверяют заново. "+
-		"Когда свежий агент его пропустит, снова дай весь текст, над ним «%s: <адресат>», под ним «Проверил: <id>»: от одной строки «%s» рамка может остаться красной. "+
-		"Проверить нечем — назови источник в самом тексте или скажи одной строкой, что именно не проверено.",
-		*e.Final, strings.TrimRight(strings.TrimSpace(*e.Evidence), "."), confirm, draftMark, verifiedMark, cleanMark)
+	switch {
+	case isPartial && hasVerified(found):
+		confirm += "Остальное в текстах ещё не сверено, поэтому под этим дай проверенные тексты ещё раз целиком, с адресатами и номерами проверок. "
+	case isPartial:
+		confirm += "Остальное в тексте ещё не сверено, поэтому после свежего агента дай его целиком под пометкой «" + verifiedMark + "». "
+	case hasVerified(found):
+		confirm += confirmAsk + " "
+	}
+	return "Проверка утверждений (claim-check): в тексте для людей " + named +
+		"Пользователь этот текст уже видит и может отправить: " + check + " и ответь сразу, до другой работы. " + confirm +
+		fmt.Sprintf("Неверно — одной фразой назови, что было неверно, и дай исправленный текст целиком под пометкой «%s: <адресат>»: его проверяют заново. "+
+			"Когда свежий агент его пропустит, снова дай весь текст, над ним «%s: <адресат>», под ним «Проверил: <id>»: по одной строке «%s» рамка может не позеленеть. "+
+			"Проверить нечем — назови источник в самом тексте или скажи одной строкой, что именно не проверено.", draftMark, verifiedMark, cleanMark)
 }
 
 // hasVerified — в ответе есть текст, который пропустил свежий агент: после
 // возврата его рамка зеленеет по строке confirmMark
 func hasVerified(found Draft) bool {
-	return slices.ContainsFunc(found.Marks, func(m Mark) bool { return m.Kind == markKinds[verifiedMark] && m.Checked })
+	return slices.ContainsFunc(found.Marks, Mark.isVerified)
 }
 
-// confirmAsk — о чём не писать рядом с confirmMark: последним на экране
-// остаётся этот ответ, и лишние строки вытесняют прежний
-const confirmAsk = "Тексты, адресатов и номера проверок не повторяй: они в прежнем ответе, и его рамка станет зелёной сама."
+// isVerified — «ТЕКСТ ПРОВЕРЕН» с номером проверки
+func (m Mark) isVerified() bool { return m.Kind == markKinds[verifiedMark] && m.Checked }
+
+// confirmAsk — о чём не писать рядом с confirmMark: итог с адресатами рисует под
+// этой строкой мод answer-draft. Прежняя рамка к тому времени бывает за верхом
+// экрана и там не меняется
+const confirmAsk = "Тексты, адресатов и номера проверок не повторяй: под этой строкой встанет зелёная «ПРОВЕРЕНО» с адресатами."
 
 // GreenAsk — просьба подтвердить тексты после возврата не из-за фактов: агент
 // сверил замечание, и они остаются в силе
@@ -673,14 +803,14 @@ func sourceBeside(text, final string) bool {
 	// Ссылка отдельной строкой сразу после фразы — её источник
 	text = strings.ReplaceAll(text, "\nhttp", " http")
 	final = strings.ReplaceAll(strings.TrimSpace(final), "\nhttp", " http")
-	at := strings.Index(text, final)
-	if at < 0 {
+	at, size := locate(text, final)
+	if size == 0 {
 		return false
 	}
 	// Концы предложений — по всему тексту: заглавная буква после точки бывает
 	// первой буквой самого утверждения
 	start, end := 0, len(text)
-	after := at + len(strings.TrimRight(final, ".!? \n"))
+	after := at + len(strings.TrimRight(text[at:at+size], ".!? \n"))
 	for stop := range sentenceStops(text) {
 		switch {
 		case stop < at:

@@ -1,6 +1,7 @@
 package claimcheck
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"path/filepath"
@@ -23,6 +24,8 @@ const deniedKeep = 8
 
 // documentState — что из документа судье больше не идёт
 type documentState struct {
+	// To — адресат текста из ответа (Stop) с уточнением; у документа пусто
+	To string `json:"to,omitempty"`
 	// Phrases — отметки одинаковых фраз (ключ — phrase.key) по порядку в тексте;
 	// фраз без отметок здесь нет
 	Phrases map[string][]phraseMark `json:"phrases"`
@@ -66,7 +69,10 @@ type phrase struct {
 // судье. path пусто — у текста нет документа, судится целиком
 type document struct {
 	path, text, open string
-	phrases          []phrase
+	// to — адресат текста из ответа (Stop), known — он же с уточнением из памяти: без
+	// уточнения текст достался бы и другому человеку с тем же именем
+	to, known string
+	phrases   []phrase
 	// shown — из каких кусков text собран open
 	shown []shownPart
 }
@@ -116,58 +122,128 @@ func (h Hook) hideSettled(doc *document) {
 		}
 		return
 	}
+	if doc.to != "" && !(Mark{To: doc.to}).isSameAddressee(Mark{To: state.To}) {
+		return
+	}
+	if addresseeName(doc.to) == (Mark{To: doc.to}).person() {
+		doc.known = state.To
+	}
 	doc.apply(state.Phrases)
 	doc.hide()
 }
 
-// openDraft — то же для текста людям в ответе (Stop). Память — у пары «сессия и
-// адресат»: пропущенный черновик под «ТЕКСТ ПРОВЕРЕН» заново не судится. Новый
-// черновик тому же адресату — новый текст: судится он весь, а память прежнего
-// стирается сразу, чтобы не пережить сбой проверки
-func (h Hook) openDraft(session, text string, found Draft) document {
-	id := func(m Mark) string {
-		return "stop\n" + session + "\n" + strings.ToLower(strings.Join(strings.Fields(m.To), " "))
-	}
-	for _, m := range found.Marks {
-		if m.Kind != markKinds[draftMark] || m.To == "" {
-			continue
-		}
-		if err := h.newDocument("", id(m)).remember(documentState{}); err != nil {
-			h.warn("claim check draft memory not cleared", "error", err)
-		}
-	}
-	mark, ok := found.single()
-	if !ok {
-		return h.newDocument(text, "")
-	}
-	doc := h.newDocument(text, id(mark))
-	// Фраза помнится вместе со всем текстом до неё и со следующей фразой: «она
-	// согласована» после правки начала и «согласовано следующее» перед другим
-	// продолжением — уже о другом
-	before := ""
-	for i := range doc.phrases {
-		p := &doc.phrases[i]
-		before = textKey(before + p.key)
-		p.key = before
-		if i+1 < len(doc.phrases) {
-			p.key = textKey(before + "\n" + doc.phrases[i+1].key)
-		}
-	}
-	if mark.Kind == markKinds[verifiedMark] {
-		h.hideSettled(&doc)
-	}
-	return doc
+// draftText — один из текстов людям в ответе
+type draftText struct {
+	document
+	mark Mark
 }
 
-// settleDraft запоминает фразы текста, в котором судья не нашёл непроверенного
-func settleDraft(doc document, judged Entry) error {
-	if doc.path == "" || judged.Final == nil || judged.openFinal() {
-		return nil
+// openDraft — то же для текстов людям в ответе (Stop). Память у каждого своя, у
+// пары «сессия и адресат»: пропущенный текст под «ТЕКСТ ПРОВЕРЕН» заново не
+// судится. Новый черновик тому же адресату — новый текст: судится он весь, а
+// память прежнего стирается сразу, чтобы не пережить сбой проверки. Адресат не
+// назван или у него в ответе несколько текстов — памяти нет. answer — весь текст
+// людям: судится целиком, когда пометок в found нет
+func (h Hook) openDraft(session, answer string, found Draft) []draftText {
+	if len(found.texts) == 0 {
+		return []draftText{{document: h.newDocument(answer, "")}}
 	}
-	for i := range doc.phrases {
-		doc.phrases[i].settled = true
+	perPerson := make(map[string]int, len(found.texts))
+	for _, t := range found.texts {
+		perPerson[found.Marks[t.mark].person()]++
 	}
-	return doc.remember(documentState{Phrases: doc.marks()})
+	texts := make([]draftText, 0, len(found.texts))
+	for _, t := range found.texts {
+		mark := found.Marks[t.mark]
+		person := mark.person()
+		id := "stop\n" + session + "\n" + person
+		if person != "" && mark.Kind == markKinds[draftMark] {
+			if err := h.newDocument("", id).remember(documentState{}); err != nil {
+				h.warn("claim check draft memory not cleared", "error", err)
+			}
+		}
+		if person == "" || perPerson[person] > 1 {
+			id = ""
+		}
+		doc := h.newDocument(t.text, id)
+		doc.to = mark.To
+		if doc.path == "" {
+			doc.phrases = splitPhrases(t.text)
+		}
+		doc.chainKeys()
+		if mark.Kind == markKinds[verifiedMark] {
+			h.hideSettled(&doc)
+		}
+		texts = append(texts, draftText{document: doc, mark: mark})
+	}
+	return texts
+}
+
+// chainKeys: фраза помнится вместе со всем текстом до неё и со следующей фразой:
+// «она согласована» после правки начала и «согласовано следующее» перед другим
+// продолжением — уже о другом
+func (d document) chainKeys() {
+	before := ""
+	for i := range d.phrases {
+		p := &d.phrases[i]
+		before = textKey(before + p.key)
+		p.key = before
+		if i+1 < len(d.phrases) {
+			p.key = textKey(before + "\n" + d.phrases[i+1].key)
+		}
+	}
+}
+
+// openText — что из текстов идёт судье; пусто — всё пропущено раньше
+func openText(texts []draftText) string {
+	var open []string
+	for i := range texts {
+		t := &texts[i]
+		if t.open != "" {
+			open = append(open, t.open)
+		}
+	}
+	return strings.Join(open, "\n")
+}
+
+// settleDraft запоминает тексты, в которых судья не нашёл непроверенного
+func settleDraft(texts []draftText) error {
+	var failed error
+	for i := range texts {
+		t := &texts[i]
+		if t.path != "" {
+			failed = errors.Join(failed, t.remember(t.allSettled()))
+		}
+	}
+	return failed
+}
+
+// cutClaim вырезает утверждение судьи из текстов, где оно стоит, и отдаёт их
+// адресатов
+func cutClaim(texts []draftText, claim string) []string {
+	var to []string
+	for i := range texts {
+		t := &texts[i]
+		if claims := t.named(claim); len(claims) > 0 {
+			t.settle(claims)
+			t.hide()
+			to = append(to, t.to)
+		}
+	}
+	return to
+}
+
+// allSettled — память текста, пропущенного целиком
+func (d document) allSettled() documentState {
+	for i := range d.phrases {
+		d.phrases[i].settled = true
+	}
+	return d.state()
+}
+
+// state — память текста по отметкам его фраз
+func (d document) state() documentState {
+	return documentState{To: cmp.Or(d.known, d.to), Phrases: d.marks()}
 }
 
 // remember заменяет память текста
@@ -278,20 +354,53 @@ func (h Hook) settleDocument(doc document, judged Entry, result string) error {
 // в тексте судьи: в документе те же слова бывают и в местах, которых он не
 // видел или не называл
 func (d document) named(final string) []span {
-	final = strings.TrimSpace(final)
-	at := strings.Index(d.open, final)
-	if final == "" || at < 0 {
+	at, size := locate(d.open, final)
+	if size == 0 {
 		return nil
 	}
 	var claims []span
 	for _, part := range d.shown {
 		start := part.from.Start + max(0, at-part.at)
-		end := min(part.from.End, part.from.Start+at+len(final)-part.at)
+		end := min(part.from.End, part.from.Start+at+size-part.at)
 		if start < end {
 			claims = append(claims, span{start, end})
 		}
 	}
 	return claims
+}
+
+// locate — место и длина слов судьи claim в тексте; длина 0 — их там нет. Тире,
+// кавычки, пробелы и «ё» судья бывает пишет свои
+func locate(text, claim string) (at, size int) {
+	fold := func(s string) (runes []rune, starts []int) {
+		for i, r := range s {
+			switch {
+			case unicode.Is(unicode.Pd, r) || r == '−':
+				r = '-'
+			case strings.ContainsRune("«»„“”", r):
+				r = '"'
+			case unicode.IsSpace(r):
+				r = ' '
+			case r == 'ё':
+				r = 'е'
+			case r == 'Ё':
+				r = 'Е'
+			}
+			runes, starts = append(runes, r), append(starts, i)
+		}
+		return runes, append(starts, len(s))
+	}
+	where, starts := fold(text)
+	what, _ := fold(strings.TrimSpace(claim))
+	if len(what) == 0 {
+		return 0, 0
+	}
+	for i := 0; i+len(what) <= len(where); i++ {
+		if slices.Equal(where[i:i+len(what)], what) {
+			return starts[i], starts[i+len(what)] - starts[i]
+		}
+	}
+	return 0, 0
 }
 
 // settle вырезает утверждения из их фраз; фраза, от которой не осталось слов,
@@ -342,7 +451,7 @@ func hasWords(s string) bool {
 
 // splitPhrases делит markdown на предложения; заголовок — фраза целиком
 func splitPhrases(text string) []phrase {
-	var phrases []phrase
+	phrases := []phrase{}
 	var headings [6]string
 	section := ""
 	add := func(start, end int, heading bool) {
@@ -441,8 +550,19 @@ type Reply struct {
 
 // replyState — последний возврат, на который ещё нет ответа, и прошлые ответы
 type replyState struct {
-	Pending string  `json:"pending,omitempty"`
-	Replies []Reply `json:"replies,omitempty"`
+	// Claims — утверждения возврата по порядку
+	Claims []string `json:"claims,omitempty"`
+	// Texts — память проверенных текстов возвращённого ответа, по её файлам: она
+	// начнёт действовать, когда агент подтвердит их утверждения
+	Texts   map[string]returnedText `json:"texts,omitempty"`
+	Replies []Reply                 `json:"replies,omitempty"`
+}
+
+// returnedText — State — что помнить о тексте после подтверждения, Facts — номера
+// его утверждений в возврате
+type returnedText struct {
+	State documentState `json:"state"`
+	Facts []int         `json:"facts,omitempty"`
 }
 
 const (
@@ -475,29 +595,113 @@ func (h Hook) editReplies(session string, edit func(*replyState) bool) error {
 	})
 }
 
-// expectReply запоминает утверждение возврата: ответ на него — следующий Stop
-func (h Hook) expectReply(session, claim string) error {
+// expectReply запоминает возврат: его утверждения и тексты, которые проверил
+// свежий агент. Ответ на него — следующий Stop того же хода. Текст без единого
+// утверждения подтверждения не ждёт: судья его пропустил. isPartial — прошёл он не
+// все тексты: подтверждение снимет только названное
+func (h Hook) expectReply(session string, facts []Fact, isPartial bool, texts []draftText) error {
+	returned := make(map[string]returnedText)
+	var failed error
+	for i := range texts {
+		t := &texts[i]
+		if t.path == "" {
+			continue
+		}
+		var numbers []int
+		for n, fact := range facts {
+			if slices.Contains(fact.To, t.to) {
+				numbers = append(numbers, n+1)
+			}
+		}
+		state := t.state()
+		if !isPartial {
+			state = t.allSettled()
+		}
+		switch {
+		case len(numbers) > 0 && t.mark.isVerified():
+			returned[t.path] = returnedText{State: state, Facts: numbers}
+		case len(numbers) == 0 && !isPartial:
+			failed = errors.Join(failed, t.remember(state))
+		}
+	}
+	claims := make([]string, len(facts))
+	for i, fact := range facts {
+		claims[i] = fact.Claim
+	}
+	return errors.Join(failed, h.editReplies(session, func(state *replyState) bool {
+		state.Claims, state.Texts = claims, returned
+		return true
+	}))
+}
+
+// dropReturn забывает возврат, на который в его ходе не ответили: ответ следующего
+// хода — уже о другом
+func (h Hook) dropReturn(session string) error {
+	path, err := h.repliesPath(session)
+	if err != nil {
+		return err
+	}
+	var state replyState
+	if err := readJSON(path, &state); errors.Is(err, fs.ErrNotExist) || err == nil && len(state.Claims) == 0 {
+		return nil
+	}
 	return h.editReplies(session, func(state *replyState) bool {
-		state.Pending = strings.TrimSpace(claim)
+		state.Claims, state.Texts = nil, nil
 		return true
 	})
 }
 
-// StoreReply запоминает ответ агента после возврата Stop (stop_hook_active):
-// чем он проверил утверждение, следующий черновик судят, уже зная
+// StoreReply запоминает ответ агента после возврата Stop (stop_hook_active): чем
+// он проверил утверждения, следующий черновик судят, уже зная. Строка confirmMark
+// оставляет проверенные тексты в силе: без правок они заново не судятся
 func (h Hook) StoreReply(session, message string) error {
-	return h.editReplies(session, func(state *replyState) bool {
-		if state.Pending == "" {
+	marks := FindDraft(message).Marks
+	upheld := make(map[string]documentState)
+	err := h.editReplies(session, func(state *replyState) bool {
+		if len(state.Claims) == 0 {
 			return false
 		}
-		state.Replies = append(state.Replies, Reply{Time: h.now().Format(time.RFC3339), Claim: state.Pending,
-			Reply: questioncheck.Excerpt(mask(message), replyExcerpt)})
+		for path, text := range state.Texts {
+			if isUpheld(text, len(state.Claims), marks) {
+				upheld[path] = text.State
+			}
+		}
+		for _, claim := range state.Claims {
+			state.Replies = append(state.Replies, Reply{Time: h.now().Format(time.RFC3339), Claim: claim,
+				Reply: questioncheck.Excerpt(mask(message), replyExcerpt)})
+		}
 		if len(state.Replies) > repliesKeep {
 			state.Replies = state.Replies[len(state.Replies)-repliesKeep:]
 		}
-		state.Pending = ""
+		state.Claims, state.Texts = nil, nil
 		return true
 	})
+	for path, state := range upheld {
+		err = errors.Join(err, document{path: path}.remember(state))
+	}
+	return err
+}
+
+// isUpheld — ответ на возврат с пометками marks оставил текст в силе: есть строка
+// confirmMark, и каждое утверждение текста подтверждено. Утверждение одно — о нём
+// любая такая строка, несколько (total) — строка с его номером. Текст, который в
+// том же ответе исправлен или снят, в силе не остался
+func isUpheld(text returnedText, total int, marks []Mark) bool {
+	var confirmed []int
+	isConfirmed := false
+	for _, m := range marks {
+		switch m.Kind {
+		case markKinds[confirmMark]:
+			isConfirmed = true
+			confirmed = append(confirmed, m.Facts...)
+		case markKinds[draftMark], markKinds[droppedMark]:
+			// Новый текст без адресата исправляет тот, чьё утверждение в возврате одно
+			if m.isSameAddressee(Mark{To: text.State.To}) || m.person() == "" && total == 1 {
+				return false
+			}
+		}
+	}
+	return isConfirmed && (total == 1 || !slices.ContainsFunc(text.Facts, func(n int) bool { return !slices.Contains(confirmed, n) }))
 }
 
 func (h Hook) confirmedReplies(session string) ([]Reply, error) {

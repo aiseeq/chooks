@@ -2,6 +2,7 @@ package claimcheck
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -193,7 +194,7 @@ func TestStopMarkOfLateAnswer(t *testing.T) {
 		if got := h.Stop(context.Background(), event); !got.Block {
 			t.Fatalf("%s: %+v", name, got)
 		}
-		if got, err := ReadStopMark(h.StateDir, "s1", time.Unix(0, 0)); err != nil || got != tc.want {
+		if got, err := ReadStopMark(h.StateDir, "s1", time.Unix(0, 0)); err != nil || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: frame %+v %v, want %+v", name, got, err, tc.want)
 		}
 	}
@@ -211,7 +212,7 @@ func TestStopMarkOfLateSecondAnswer(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	want := StopMark{Kind: MarkUnchecked, Note: "тест прошёл", Late: true}
-	if got, err := ReadStopMark(h.StateDir, "s1", time.Unix(0, 0)); err != nil || got != want {
+	if got, err := ReadStopMark(h.StateDir, "s1", time.Unix(0, 0)); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("frame %+v %v, want %+v", got, err, want)
 	}
 }

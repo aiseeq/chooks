@@ -16,15 +16,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aiseeq/akit/v2/transcript"
 )
 
 const (
 	// reviewsLimit — сколько символов отчётов идёт судье, поровну на отчёт, но не
-	// больше reviewReportLimit на один
+	// больше reviewReportLimit на один. Живые отчёты о текстах — до 6200 символов:
+	// от обрезанного остаётся меньше предела, и источник факта из него выпадал
 	reviewsLimit      = 20000
-	reviewReportLimit = 4000
+	reviewReportLimit = 7000
 	// reviewsTail — сколько байт хвоста транскрипта просматривается: отчёт бывает
 	// за десяток тысяч записей до ответа, а транскрипт — больше гигабайта
 	reviewsTail = 256 << 20
@@ -39,29 +41,66 @@ type Review struct {
 
 // reviewReports — все отчёты проверявших с номерами ids: суб-агентов — из
 // транскрипта, бойцов — из их папок. Последний отчёт часто только о правках,
-// факты сверял первый. Номера, которого нет ни там, ни там, нет и здесь
-func (h Hook) reviewReports(ctx context.Context, path string, ids, words []string) ([]Review, error) {
+// факты сверял первый, и бывает, что другой агент: его отчёт берётся по словам
+// любого из текстов found. По words из длинных отчётов берутся строки. Номера, которого нет ни там, ни там, нет и здесь
+func (h Hook) reviewReports(ctx context.Context, path string, found Draft, words []string) ([]Review, error) {
+	ids := found.Reviews
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	found, err := agentReports(ctx, path, ids)
+	texts := make([][]string, len(found.texts))
+	for i, t := range found.texts {
+		texts[i] = longWords(answerWords(t.text))
+	}
+	reviews, err := agentReports(ctx, path, ids, texts)
 	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
 		reports, workerErr := h.workerReports(ctx, id)
-		found, err = append(found, reports...), errors.Join(err, workerErr)
+		reviews, err = append(reviews, reports...), errors.Join(err, workerErr)
 	}
-	for i := range found {
-		found[i].Report = excerptWithWords(found[i].Report, words, min(reviewReportLimit, reviewsLimit/len(found)))
+	for i := range reviews {
+		reviews[i].Report = excerptWithWords(reviews[i].Report, words, min(reviewReportLimit, reviewsLimit/len(reviews)))
 	}
-	return found, err
+	return reviews, err
 }
 
-// agentReports — уведомления о конце суб-агентов ids в транскрипте. Строка с
-// номером, которую не разобрать, — ошибка вместе с найденным в остальных
-func agentReports(ctx context.Context, path string, ids []string) ([]Review, error) {
+// aboutMinWords — у текста короче общие слова ничего не говорят
+const aboutMinWords = 5
+
+// sameTextShare — отчёт с такой долей длинных слов текста (1/2) — о нём же. На живых
+// ответах у отчётов другого агента о том же тексте общих слов от 76 %, у посторонних —
+// до 41 %
+const sameTextShare = 2
+
+// longWords — слова от пяти букв: короткие общие у любых двух текстов
+func longWords(words []string) []string {
+	return slices.DeleteFunc(slices.Clone(words), func(w string) bool { return utf8.RuneCountInString(w) < 5 })
+}
+
+// isAbout — отчёт report о тексте с длинными словами words
+func isAbout(report string, words []string) bool {
+	if len(words) < aboutMinWords {
+		return false
+	}
+	same := 0
+	for _, w := range answerWords(report) {
+		if _, ok := slices.BinarySearch(words, w); ok {
+			same++
+		}
+	}
+	return same*sameTextShare >= len(words)
+}
+
+// taskID — номер суб-агента в уведомлении о его конце
+var taskID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`<task-id>(a[0-9a-f]{7,})</task-id>`) })
+
+// agentReports — уведомления о конце суб-агентов в транскрипте: ids и те, чей
+// отчёт об одном из текстов, texts — их длинные слова. Строка с номером, которую не
+// разобрать, — ошибка вместе с найденным в остальных
+func agentReports(ctx context.Context, path string, ids []string, texts [][]string) ([]Review, error) {
 	var found []Review
 	var broken error
 	err := eachTailLine(ctx, path, reviewsTail, func(line []byte) {
-		if !slices.ContainsFunc(ids, func(id string) bool { return bytes.Contains(line, []byte(id)) }) {
+		if !bytes.Contains(line, []byte("task-id")) && !slices.ContainsFunc(ids, func(id string) bool { return bytes.Contains(line, []byte(id)) }) {
 			return
 		}
 		record, err := transcript.ParseRecord(line)
@@ -79,11 +118,9 @@ func agentReports(ctx context.Context, path string, ids []string) ([]Review, err
 		if !ok || prompt.Type != "task-notification" {
 			return
 		}
-		for _, id := range ids {
-			if strings.Contains(prompt.Text, "<task-id>"+id+"</task-id>") {
-				found = append(found, Review{ID: id, Time: record.Timestamp, Report: prompt.Text})
-				return
-			}
+		isOurs := func(words []string) bool { return isAbout(prompt.Text, words) }
+		if m := taskID().FindStringSubmatch(prompt.Text); m != nil && (slices.Contains(ids, m[1]) || slices.ContainsFunc(texts, isOurs)) {
+			found = append(found, Review{ID: m[1], Time: record.Timestamp, Report: prompt.Text})
 		}
 	})
 	return found, errors.Join(err, broken)

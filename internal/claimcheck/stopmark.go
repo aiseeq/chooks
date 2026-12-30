@@ -28,6 +28,10 @@ type StopMark struct {
 	// Late — ответ вернули только из-за времени рядом с текстом: сам текст
 	// проверен, хотя ход и продолжается
 	Late bool `json:"late,omitempty"`
+	// Facts — все утверждения возврата по порядку: подтверждают их по номерам
+	Facts []Fact `json:"facts,omitempty"`
+	// Partial — остальное в текстах не сверено, подтверждения мало
+	Partial bool `json:"partial,omitempty"`
 }
 
 // ReadStopMark — исход последней проверки Stop сессии session, начатой не
@@ -81,8 +85,10 @@ func (e Entry) stopMark() StopMark {
 // judgedMark — пометка по исходу судьи
 func (e Entry) judgedMark() StopMark {
 	switch {
+	case e.Outcome == OutcomePass && e.Partial:
+		return StopMark{Kind: MarkFailed}
 	case e.Outcome == OutcomeBlock:
-		return StopMark{Kind: MarkReturned, Note: strings.TrimSpace(*e.Final)}
+		return StopMark{Kind: MarkReturned, Note: strings.TrimSpace(*e.Final), Facts: e.Facts, Partial: e.Partial}
 	case e.Outcome != OutcomePass && e.Outcome != OutcomeSecondAnswer, e.Final == nil:
 		return StopMark{Kind: MarkFailed}
 	case e.openFinal() && e.Outcome == OutcomePass && !e.Second:

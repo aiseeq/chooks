@@ -1,9 +1,10 @@
 package claimcheck
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -91,7 +92,11 @@ func TestStopJudgesDraftText(t *testing.T) {
 		{"второй ответ не возвращается", `{"final":"Пётр согласовал","sourced":false,"marked":false,"evidence":"переписка"}`, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			judge := &outboundJudge{reply: func(string) string { return tc.reply }}
+			first := ""
+			judge := &outboundJudge{reply: func(answer string) string {
+				first = cmp.Or(first, answer)
+				return tc.reply
+			}}
 			h := stopHook(t, judge)
 			path := fixture(t,
 				ev("user", "2026-01-01T00:00:00Z", "напиши Ивану"),
@@ -105,7 +110,7 @@ func TestStopJudgesDraftText(t *testing.T) {
 			if err := json.Unmarshal([]byte(judge.body), &in); err != nil {
 				t.Fatal(err)
 			}
-			if in["answer"] != draft || in["channel"] != draftChannel {
+			if first != draft || in["channel"] != draftChannel {
 				t.Fatalf("judge input: %s", judge.body)
 			}
 			if entries := journal(t, h); len(entries) != 1 || entries[0].Event != EventStop || entries[0].Channel != draftChannel {
@@ -116,15 +121,15 @@ func TestStopJudgesDraftText(t *testing.T) {
 }
 
 // Источник в том же предложении снимает возврат, даже когда судья его не засчитал
-func TestDraftReasonSourceBeside(t *testing.T) {
+func TestUnsourcedSourceBeside(t *testing.T) {
 	final, evidence, no := "Пётр согласовал", "переписка", false
 	entry := Entry{Final: &final, Evidence: &evidence, Sourced: &no, Marked: &no}
 	for text, want := range map[string]bool{
 		"Пётр согласовал.": true,
 		"Пётр согласовал: https://example.com/browse/AB-1?focusedCommentId=7": false,
 	} {
-		if got := draftReason(entry, text, Draft{}); (got != "") != want {
-			t.Errorf("draftReason(%q) = %q, want a reason: %v", text, got, want)
+		if got := unsourced(entry, text); got != want {
+			t.Errorf("unsourced(%q) = %v, want %v", text, got, want)
 		}
 	}
 }
@@ -161,25 +166,27 @@ func TestDraftMarks(t *testing.T) {
 		text         string
 	}{
 		{"два черновика", "**ЧЕРНОВИК, НА ПРОВЕРКЕ: Маша**\n`Релиз завтра.`\n**ЧЕРНОВИК, НА ПРОВЕРКЕ: Олег**\n`Тест готов.`",
-			[]Mark{{"draft", "Маша", false}, {"draft", "Олег", false}}, "Релиз завтра.\nТест готов."},
+			[]Mark{{Kind: "draft", To: "Маша"}, {Kind: "draft", To: "Олег"}}, "Релиз завтра.\nТест готов."},
 		{"без правок, у каждого свой номер", "**ПРОВЕРЕНО БЕЗ ПРАВОК: Маша**\n" + id + "\n\n**ПРОВЕРЕНО БЕЗ ПРАВОК: Олег**\n" + id,
-			[]Mark{{"clean", "Маша", true}, {"clean", "Олег", true}}, ""},
+			[]Mark{{Kind: "clean", To: "Маша", Checked: true}, {Kind: "clean", To: "Олег", Checked: true}}, ""},
 		{"один номер на обоих", "ПРОВЕРЕНО БЕЗ ПРАВОК: Маша\nПРОВЕРЕНО БЕЗ ПРАВОК: Олег\n" + id + " (оба)",
-			[]Mark{{"clean", "Маша", true}, {"clean", "Олег", true}}, ""},
+			[]Mark{{Kind: "clean", To: "Маша", Checked: true}, {Kind: "clean", To: "Олег", Checked: true}}, ""},
 		{"номер под другим итогом", "ПРОВЕРЕНО БЕЗ ПРАВОК: Маша\n\nЧЕРНОВИК СНЯТ: Олег\n" + id,
-			[]Mark{{"clean", "Маша", false}, {"dropped", "Олег", true}}, ""},
-		{"номер выше пометки", id + "\nПРОВЕРЕНО БЕЗ ПРАВОК: Маша", []Mark{{"clean", "Маша", false}}, ""},
+			[]Mark{{Kind: "clean", To: "Маша"}, {Kind: "dropped", To: "Олег", Checked: true}}, ""},
+		{"номер выше пометки", id + "\nПРОВЕРЕНО БЕЗ ПРАВОК: Маша", []Mark{{Kind: "clean", To: "Маша"}}, ""},
 		{"итог кончает текст", "**ТЕКСТ ПРОВЕРЕН: Маша**\nРелиз завтра.\n**ЧЕРНОВИК СНЯТ: Олег**\nСрок уже прошёл.",
-			[]Mark{{"fixed", "Маша", false}, {"dropped", "Олег", false}}, "Маша\nРелиз завтра."},
-		{"адресат не назван", "**Маше, ЧЕРНОВИК, НА ПРОВЕРКЕ.** Прежний не отправляй.\n`Релиз завтра.`", []Mark{{"draft", "", false}}, "Релиз завтра."},
+			[]Mark{{Kind: "fixed", To: "Маша"}, {Kind: "dropped", To: "Олег"}}, "Маша\nРелиз завтра."},
+		{"адресат не назван", "**Маше, ЧЕРНОВИК, НА ПРОВЕРКЕ.** Прежний не отправляй.\n`Релиз завтра.`", []Mark{{Kind: "draft"}}, "Релиз завтра."},
 		{"пометка без текста", "**ЧЕРНОВИК, НА ПРОВЕРКЕ**", nil, ""},
-		{"ответ на возврат", "✅ **ПОДТВЕРДИЛОСЬ:** в журнале причины нет, 12:05.", []Mark{{"confirmed", "", false}}, ""},
+		{"ответ на возврат", "✅ **ПОДТВЕРДИЛОСЬ:** в журнале причины нет, 12:05.", []Mark{{Kind: "confirmed"}}, ""},
+		{"номера утверждений", "ПОДТВЕРДИЛОСЬ: 1 и 3 — письмо\n**ПОДТВЕРДИЛОСЬ: 2** — журнал\nПОДТВЕРДИЛОСЬ: 12:05 звонок",
+			[]Mark{{Kind: "confirmed", Facts: []int{1, 3}}, {Kind: "confirmed", Facts: []int{2}}, {Kind: "confirmed"}}, ""},
 		{"обычное слово", "Подтвердилось: в журнале причины нет.", nil, ""},
 		{"рассказ", "Напишу «ПРОВЕРЕНО БЕЗ ПРАВОК: Маша», когда проверю.", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := FindDraft(tc.answer)
-			if !slices.Equal(got.Marks, tc.want) || got.Text != tc.text {
+			if (len(got.Marks)+len(tc.want) > 0 && !reflect.DeepEqual(got.Marks, tc.want)) || got.Text != tc.text {
 				t.Errorf("marks %+v, text %q; want %+v, %q", got.Marks, got.Text, tc.want, tc.text)
 			}
 		})

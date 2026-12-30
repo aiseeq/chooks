@@ -45,6 +45,14 @@ type Draft struct {
 	Reviews []string
 	// Marks — пометки ответа по порядку
 	Marks []Mark
+	// texts — номера в Marks пометок с текстом и сами тексты, из которых собран Text
+	texts []markedText
+}
+
+// markedText — текст под пометкой Marks[mark]
+type markedText struct {
+	mark int
+	text string
 }
 
 // Mark — пометка о тексте для людей
@@ -56,6 +64,8 @@ type Mark struct {
 	// Checked — под пометкой есть «Проверил: <id>»; одна такая строка годится на
 	// все пометки одного вида подряд над ней
 	Checked bool `json:"checked"`
+	// Facts — у confirmMark: номера утверждений возврата, которые она подтверждает
+	Facts []int `json:"facts,omitempty"`
 }
 
 var markKinds = map[string]string{draftMark: "draft", verifiedMark: "fixed", cleanMark: "clean", droppedMark: "dropped", confirmMark: "confirmed"}
@@ -77,6 +87,7 @@ func FindDraft(answer string) Draft {
 			return
 		}
 		texts = append(texts, text)
+		found.texts = append(found.texts, markedText{mark: len(found.Marks) - 1, text: text})
 		found.Pending = found.Pending || part.mark == draftMark
 		found.Verified = found.Verified || part.mark == verifiedMark
 	}
@@ -87,6 +98,9 @@ func FindDraft(answer string) Draft {
 				part = &draftPart{mark: mark}
 				part.add(rest, false)
 				found.Marks = append(found.Marks, Mark{Kind: markKinds[mark], To: addressee(line, mark, rest)})
+				if mark == confirmMark {
+					found.Marks[len(found.Marks)-1].Facts = factNumbers(line, rest)
+				}
 				continue
 			}
 			if m := checkedLine().FindStringSubmatch(line); m != nil {
@@ -106,19 +120,70 @@ func FindDraft(answer string) Draft {
 	return found
 }
 
-// single — пометка единственного текста ответа с названным адресатом; ok=false —
-// текстов несколько или адресата нет, и фразу к своему тексту не отнести
-func (d Draft) single() (mark Mark, ok bool) {
-	for _, m := range d.Marks {
-		if m.Kind != markKinds[draftMark] && m.Kind != markKinds[verifiedMark] {
+// addresseeName — адресат словами, без знаков и регистра
+func addresseeName(to string) string {
+	name := strings.ReplaceAll(strings.ToLower(to), "ё", "е")
+	return strings.Join(strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }), " ")
+}
+
+// person — адресат без уточнения: «Анна, рабочий чат» и «Анна (версия 2)» — «анна»
+func (m Mark) person() string {
+	name := m.To
+	for _, sep := range []string{"**", "(", ","} {
+		name, _, _ = strings.Cut(name, sep)
+	}
+	return addresseeName(name)
+}
+
+// isSameAddressee — уточнение бывает только у одной из пометок; два разных
+// уточнения — разные тексты
+func (m Mark) isSameAddressee(other Mark) bool {
+	a, b, person := addresseeName(m.To), addresseeName(other.To), m.person()
+	return person != "" && person == other.person() && (a == b || a == person || b == person)
+}
+
+// confirmedFacts — номера утверждений возврата в начале строки confirmMark: «1 —
+// письмо в 12:05», «1 и 3 — журнал», «1-3 — журнал». Время «12:05» — не номер
+var confirmedFacts = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^№?\s*(\d{1,2}(?:\s*(?:,|и|-|–)\s*№?\s*\d{1,2})*)[\s*]*(?:[—–)]|[-:.]\s)`)
+})
+
+// numberedLine — номер пункта списка перед пометкой: «1. ПОДТВЕРДИЛОСЬ: …»
+var numberedLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[^\p{L}\d]*(\d{1,2})[.)]`) })
+
+// factNumbers — номера утверждений в строке с confirmMark, rest — её остаток после
+// пометки. Номеров нет — nil
+func factNumbers(line, rest string) []int {
+	m := confirmedFacts().FindStringSubmatch(rest)
+	if m == nil {
+		if m = numberedLine().FindStringSubmatch(line); m == nil {
+			return nil
+		}
+	}
+	var numbers []int
+	n, isRange, inWord := 0, false, false
+	flush := func() {
+		if !inWord {
+			return
+		}
+		if isRange && len(numbers) > 0 {
+			for k := numbers[len(numbers)-1] + 1; k < n; k++ {
+				numbers = append(numbers, k)
+			}
+		}
+		numbers = append(numbers, n)
+		n, isRange, inWord = 0, false, false
+	}
+	for _, r := range m[1] {
+		if r >= '0' && r <= '9' {
+			n, inWord = n*10+int(r-'0'), true
 			continue
 		}
-		if ok || m.To == "" {
-			return Mark{}, false
-		}
-		mark, ok = m, true
+		flush()
+		isRange = isRange || r == '-' || r == '–'
 	}
-	return mark, ok
+	flush()
+	return numbers
 }
 
 // MarkedFor — адресат из строки с пометкой о тексте для людей. ok=false — пометки

@@ -3,17 +3,22 @@
 // ответах рамки нет. Черновик узнаёт chooks answer-marks, тот же признак, что у
 // Stop-хука claim-stop.
 //
-// Рамку меняют двое. claim-stop сверяет только факты, поэтому делает её лишь
-// красной; его исход мод читает из журнала chooks. Полную проверку ведёт свежий
+// Рамку меняют двое. claim-stop сверяет только факты: вернул ответ — рамка ждёт
+// итога, «СВЕРЯЮ ФАКТ», не нашёл проверки и после возврата — красная; его исход мод
+// читает из журнала chooks. Полную проверку ведёт свежий
 // агент, её итог агент пишет в одном из следующих ответов пометкой с адресатом и
 // строкой «Проверил: <id>» под ней:
 //   ПРОВЕРЕНО БЕЗ ПРАВОК — рамка черновика зеленеет на месте, текст не повторяется;
 //   ТЕКСТ ПРОВЕРЕН — исправленный текст ниже: прежняя рамка красная, у нового зелёная;
 //   ЧЕРНОВИК СНЯТ — отправлять не надо: рамка красная.
-// На возврат ответа агент пишет одну строку «ПОДТВЕРДИЛОСЬ: …»: проверенные тексты
+// На возврат ответа агент пишет строку «ПОДТВЕРДИЛОСЬ: …»: проверенные тексты
 // возвращённого ответа в силе, и его рамка зеленеет. Номера проверок стоят в нём же.
+// Утверждений в возврате несколько — у каждого своя строка с его номером, и текст
+// зеленеет, когда подтверждены все его утверждения. Ответил без строки и без нового
+// текста — рамка красная.
 // Рамку, ушедшую за верх экрана, терминал не перерисовывает, поэтому итог стоит и
-// строкой с адресатом под тем ответом, который его принёс.
+// строкой с адресатом под тем ответом, который его принёс, а пока на возврат не
+// ответили, рамка не красная: запрет остался бы на экране и у проверенного текста.
 // Зелёная бывает только после прошедшей сверки фактов. Строка «Проверил: <id>» без
 // пометки рамку не меняет: с ней пишут и «не отправляй».
 //
@@ -43,7 +48,10 @@ const LOOK = {
   unread: { label: 'ИТОГ СВЕРКИ ФАКТОВ НЕ ПОЛУЧЕН', color: 'yellow' },
   replaced: { label: 'ВОЗВРАЩЁН, ИТОГ НИЖЕ', color: 'red' },
   stale: { label: 'ЕСТЬ НОВАЯ ВЕРСИЯ, СМОТРИ НИЖЕ', color: 'yellow' },
-  returned: { label: 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН, ИТОГ НИЖЕ', color: 'red' },
+  returned: { label: 'СВЕРЯЮ ФАКТ, ИТОГ НИЖЕ', color: 'yellow' },
+  // Строка под исправленным черновиком: прежняя рамка бывает за верхом экрана
+  wrong: { label: 'ПРЕЖНИЙ ТЕКСТ НЕ ОТПРАВЛЯЙ', color: 'red' },
+  refused: { label: 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', color: 'red' },
   unchecked: { label: 'НЕ ОТПРАВЛЯЙ: ФАКТ НЕ ПРОВЕРЕН', color: 'red' },
   aborted: { label: 'НЕ ПРОВЕРЕНО, ХОД ПРЕРВАН', color: 'yellow' },
   prior: { label: 'ПРЕЖНИЙ ТЕКСТ ПРОВЕРЕН', color: 'green' },
@@ -89,10 +97,17 @@ async function marksOf($, answer) {
   return (await ask($, ['answer-marks', '--', answer])) ?? {}
 }
 
-// Красная пометка по исходу claim-stop; undefined — рамка ждёт свежего агента
-export function redOf(verdict) {
+// Пометка о непроверенном факте по исходу claim-stop; undefined — такого факта нет
+export function factOf(verdict) {
   if (verdict?.kind !== 'returned' && verdict?.kind !== 'unchecked') return undefined
   return { kind: verdict.kind, note: norm(verdict.note).slice(0, 120) }
+}
+
+// Утверждения возврата в тексте адресату to: их номера, сколько их всего и сверены ли
+// тексты до конца
+export function factsOf(verdict, to) {
+  const all = verdict?.facts ?? []
+  return { facts: all.flatMap((f, i) => (f.to?.includes(to) ? [i + 1] : [])), factsTotal: all.length, isPartial: verdict?.partial === true }
 }
 
 const nameOf = (to) => norm((to ?? '').toLowerCase().replaceAll('ё', 'е').replace(/[^\p{L}\p{N}]+/gu, ' '))
@@ -134,12 +149,51 @@ export function resolve(waiting, results) {
 // «ПОДТВЕРДИЛОСЬ» относится к ответу прямо перед ним, last, если его вернули в том же
 // ходе turn, и к тем его текстам, что с номером проверки. named — пометки этого же
 // ответа: у названного в них адресата свой итог, а без адресата это может быть тот же
-// текст. Отдаёт подтверждённые тексты
-export function confirm(waiting, turn, last, named) {
+// текст. numbers — номера подтверждённых утверждений. Отдаёт подтверждённые тексты
+// undefined — подтверждения нет, и в силе только тексты, в которых судья ничего не нашёл
+export function confirm(waiting, turn, last, named, numbers) {
+  const free = unnamedOf(waiting, turn, last, named.filter((m) => nameOf(m.to))).filter(isFactFree)
+  const covered = numbers ? unnamedOf(waiting, turn, last, named).filter((d) => !d.isPartial && isCovered(d, numbers)) : []
+  const drafts = unnamedOf(waiting, turn, last, []).filter((d) => d.isNumbered && (free.includes(d) || covered.includes(d)))
+  for (const d of drafts) d.result = 'clean'
+  return drafts
+}
+
+// Подтверждены все утверждения текста: одно на весь возврат — любой строкой,
+// несколько — строками с их номерами
+const isCovered = (d, numbers) => !(d.factsTotal > 1) || d.facts.every((n) => numbers.includes(n))
+
+// Судья сверил возвращённый ответ целиком и в этом тексте ничего не нашёл: он в силе и
+// без подтверждения
+const isFactFree = (d) => d.factsTotal > 0 && d.facts.length === 0 && !d.isPartial
+
+// Сверка оборвалась раньше, чем нашла что-нибудь в этом тексте: он не сверен, но и
+// сомнительного факта в нём нет
+const isUnseen = (d) => d.factsTotal > 0 && d.facts.length === 0 && d.isPartial
+
+// Возвращённые тексты, вместо которых в ответе на возврат дан новый или итог «снят»: в
+// них ошибка. Адресат у нового не назван — это тексты с неподтверждёнными фактами
+export function wrongOf(waiting, turn, last, named, numbers) {
+  const isUpheld = (d) => numbers !== undefined && d.factsTotal > 1 && isCovered(d, numbers)
+  const isAbout = (m, d) => (nameOf(m.to) && nameOf(d.to) ? isSame(m.to, d.to) : !isFactFree(d) && !isUpheld(d))
+  return unnamedOf(waiting, turn, last, []).filter((d) => d.isReturned && named.some((m) => isAbout(m, d)))
+}
+
+// Тексты ответа last без итога, о которых пометки named того же хода не говорят
+function unnamedOf(waiting, turn, last, named) {
   const returned = last?.startsWith(turn + ':') ? waiting.find((w) => w.step === last) : undefined
   const mayBe = (m, d) => nameOf(m.to) === '' || nameOf(d.to) === '' || isSame(m.to, d.to)
-  const drafts = (returned?.drafts ?? []).filter((d) => d.isNumbered && d.result === undefined && !named.some((m) => mayBe(m, d)))
-  for (const d of drafts) d.result = 'clean'
+  return (returned?.drafts ?? []).filter((d) => d.result === undefined && !named.some((m) => mayBe(m, d)))
+}
+
+// «ТЕКСТ ПРОВЕРЕН», который вернули из-за факта, а ответ на возврат его не
+// подтвердил и не заменил. Черновик сюда не входит: его судьбу решит свежий агент.
+// Отдаёт такие тексты, refusal — вид их пометки; итог придёт позже — рамка сменится.
+// numbers — номера подтверждённых утверждений, undefined — подтверждения нет. Факты
+// подтверждены — зелёной мешает только номер проверки или несверенный остаток
+export function refuse(waiting, turn, last, named, numbers) {
+  const drafts = unnamedOf(waiting, turn, last, named).filter((d) => d.isReturned)
+  for (const d of drafts) d.refusal = isFactFree(d) ? 'unnumbered' : isUnseen(d) ? 'unread' : !numbers || !isCovered(d, numbers) ? 'refused' : d.isPartial ? 'unread' : 'unnumbered'
   return drafts
 }
 
@@ -147,21 +201,34 @@ export function confirm(waiting, turn, last, named) {
 // зелёная — когда без правок прошли все. Возврат claim-stop агент видел, и итог
 // после него — ответ на возврат. О факте, который остался непроверенным и после
 // возврата (unchecked), агенту не сообщают: такую красную итог не меняет
-export function frameOf(drafts, { kind, facts }) {
+export function frameOf(drafts, { kind, facts, isPartial }) {
   if (kind === 'passed') return undefined
   const has = (...results) => drafts.some((d) => results.includes(d.result))
-  if (kind === 'returned') return drafts.length > 0 && drafts.every((d) => d.result === 'clean') ? 'passed' : undefined
-  if (LOOK[kind]?.color === 'red') return undefined
+  const isAnswered = kind === 'returned' || kind === 'refused'
+  if (LOOK[kind]?.color === 'red' && !isAnswered) return undefined
   if (has('fixed', 'dropped')) return 'replaced'
   if (has('stale')) return 'stale'
+  const refused = drafts.find((d) => d.result === undefined && d.refusal)
+  // Непроверенный факт важнее остального, чего не хватает соседним текстам
+  if (kind === 'returned' && refused) return drafts.some((d) => d.refusal === 'refused') ? 'refused' : refused.refusal
   if (drafts.length === 0 || has(undefined) || kind === 'aborted') return undefined
-  return facts ? 'passed' : 'unread'
+  return !isPartial && (facts || isAnswered) ? 'passed' : 'unread'
+}
+
+// Чьи имена стоят в красной рамке возвращённого ответа: только тексты, из-за которых она
+// красная. all — все адресаты, их вернёт следующая рамка
+function blamed(drafts, kind, own) {
+  const all = own.all ?? own.to
+  const isGuilty = { refused: (d) => d.refusal === 'refused', replaced: (d) => d.result === 'fixed' || d.result === 'dropped' }[kind]
+  const guilty = isGuilty && drafts.some((d) => d.isReturned) ? drafts.filter((d) => !d.line && d.result !== 'clean' && isGuilty(d)) : []
+  const names = [...new Set(guilty.map((d) => shortName(d.to)))].filter(Boolean)
+  return { to: names.join(', ') || all, all }
 }
 
 // Что показать у итога «без правок» о черновике d ответа с пометкой own
 function shownOf(d, own) {
   const { kind, note } = (d.line && own.lines?.find((l) => l.isOwn && l.to === d.to)) || own
-  const next = frameOf([d], { kind, facts: own.facts })
+  const next = frameOf([d], { kind, facts: own.facts, isPartial: own.isPartial })
   return next ? { kind: next, note: '' } : { kind, note: note ?? '' }
 }
 
@@ -265,22 +332,22 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     const verdict = (await ask($, query)) ?? (await ask($, query))
     const isCompared = COMPARED.includes(verdict?.kind)
     const calm = { isCompared, isOver: isEnd || !isOwn || verdict?.late, isAborted }
-    const mark = redOf(verdict) ?? calmOf(open, calm)
+    const mark = factOf(verdict) ?? calmOf(open, calm)
     const { own } = await read($, open, fresh)
     const ready = open.ready ?? []
     // Проверенный текст рядом с черновиком: рамка ответа ждёт свежего агента, а он — нет
-    const text = open.isMixed ? (redOf(verdict) ?? calmOf({ then: 'passed' }, calm)) : mark
+    const text = open.isMixed ? (factOf(verdict) ?? calmOf({ then: 'passed' }, calm)) : mark
     const at = clock(await $.clock.now())
     const lines = open.isMixed ? own?.lines?.map((l) => (l.isOwn && ready.some((r) => r.to === l.to) ? { ...l, at, note: '', ...text } : l)) : own?.lines
     // Черновик ждёт свежего агента, а прошла ли сверка фактов, понадобится его итогу
-    await put($, open, { ...(mark ?? own), to: own?.to, facts: isCompared, lines }, fresh)
+    await put($, open, { ...(mark ?? own), to: own?.to, facts: isCompared, isPartial: verdict?.partial === true, lines }, fresh)
     if (ready.length > 0) {
       const waiting = await readWaiting($, fresh)
       const isWaiting = text.kind !== 'passed'
       // Проверенный текст вернули: он, как черновик, ждёт подтверждения
       const drafts = [
         ...(waiting.find((w) => w.step === open.step)?.drafts ?? []).filter((d) => !ready.some((r) => r.to === d.to)),
-        ...(isWaiting ? ready.map(({ to, isNumbered }) => ({ to, isNumbered, line: open.isMixed })) : []),
+        ...(isWaiting ? ready.map(({ to, isNumbered }) => ({ to, isNumbered, line: open.isMixed, isReturned: text.kind === 'returned', ...factsOf(verdict, to) })) : []),
       ]
       const others = waiting.filter((w) => w.step !== open.step)
       await putWaiting($, drafts.length > 0 ? [...others, { id: open.id, step: open.step, drafts }] : others, fresh)
@@ -291,6 +358,26 @@ async function settle($, { turnId, isEnd = false, isAborted = false }, fresh) {
     await twice(() => $.state.set({ plugin: 'answer-draft', key: 'open' }, rest, { ifVersion: version }))
   } catch (err) {
     $.ui.log('mark not settled: ' + err, { to: 'debug' })
+  }
+}
+
+// Ход кончился, а ответа на возврат в нём не было (его прервали): «СВЕРЯЮ ФАКТ»
+// больше не верно
+async function closeReturned($, turnId, fresh) {
+  try {
+    const last = await readLast($)
+    const waiting = structuredClone(await readWaiting($, fresh))
+    if (confirm(waiting, turnId, last, []).length + refuse(waiting, turnId, last, []).length === 0) return
+    const w = waiting.find((w) => w.step === last)
+    const { own } = await read($, w, fresh)
+    const kind = own && frameOf(w.drafts.filter((d) => !d.line), own)
+    const lines = own?.lines?.map((l) => {
+      const d = l.isOwn && l.kind === 'returned' && w.drafts.find((d) => d.line && d.to === l.to)
+      return d ? { ...l, ...shownOf(d, own) } : l
+    })
+    if (own) await put($, w, { ...own, ...(kind && { kind, ...blamed(w.drafts, kind, own) }), lines }, fresh)
+  } catch (err) {
+    $.ui.log('returned answer not closed: ' + err, { to: 'debug' })
   }
 }
 
@@ -332,18 +419,26 @@ async function mark($, answer, step, fresh) {
   // Прежний chooks marks не отдаёт: черновик ждёт без адресата, итоги не видны
   const { draft, verified, checked, marks = draft ? [{ kind: 'draft', to: '' }] : [] } = await marksOf($, answer)
   const isConfirmed = marks.some((m) => m.kind === 'confirmed')
+  const numbers = isConfirmed ? marks.flatMap((m) => m.facts ?? []) : undefined
   const results = marks.filter((m) => m.kind !== 'draft' && m.kind !== 'confirmed' && m.checked)
   const bare = marks.filter((m) => m.kind === 'clean' && !m.checked)
-  if (!draft && !verified && !isConfirmed && results.length + bare.length === 0) return
+  const turnId = step.slice(0, step.lastIndexOf(':'))
   try {
     const prior = structuredClone(await readWaiting($, fresh))
+    const last = await readLast($)
+    const isUnmarked = !draft && !verified && !isConfirmed && results.length + bare.length === 0
+    if (isUnmarked && !prior.some((w) => w.step === last && w.drafts?.some((d) => d.isReturned))) return
     // Записи прежнего мода составом черновиков не богаты
     for (const w of prior) w.drafts ??= [{ to: '' }]
+    // Возвращённый текст, вместо которого дан новый черновик или итог «снят»: в нём ошибка
+    const wrong = wrongOf(prior, turnId, last, marks.filter((m) => m.kind === 'draft' || (m.kind === 'dropped' && m.checked)), numbers)
     resolve(prior, results)
-    const confirmed = isConfirmed ? confirm(prior, step.slice(0, step.lastIndexOf(':')), await readLast($), marks.filter((m) => m.kind !== 'confirmed')) : []
     const drafts = marks.filter((m) => m.kind === 'draft').map(({ to }) => ({ to }))
+    for (const d of wrong) d.result = d.result ?? 'dropped'
+    const confirmed = confirm(prior, turnId, last, marks.filter((m) => m.kind !== 'confirmed'), numbers)
     // Новый текст тому же адресату: прежнему итога уже не будет
     for (const d of prior.flatMap((w) => w.drafts)) if (d.result === undefined && drafts.some((n) => isSame(n.to, d.to))) d.result = 'stale'
+    const refused = refuse(prior, turnId, last, marks.filter((m) => m.kind !== 'confirmed'), numbers)
     const at = clock(await $.clock.now())
     let waiting = []
     for (const w of prior) {
@@ -353,11 +448,11 @@ async function mark($, answer, step, fresh) {
         for (const d of w.drafts) d.shown = own && shownOf(d, own)
         const kind = own && frameOf(w.drafts.filter((d) => !d.line), own)
         const lines = own?.lines?.map((l) => {
-          const d = l.isOwn && w.drafts.find((d) => d.line && d.result && d.to === l.to)
+          const d = l.isOwn && w.drafts.find((d) => d.line && (d.result || d.refusal) && d.to === l.to)
           return d && d.shown.kind !== l.kind ? { ...l, at, ...d.shown } : l
         })
         const isMoved = lines?.some((l, i) => l !== own.lines[i])
-        if (kind && kind !== own.kind) await put($, w, { kind, to: own.to, facts: own.facts, lines }, fresh)
+        if (kind && kind !== own.kind) await put($, w, { kind, ...blamed(w.drafts, kind, own), facts: own.facts, isPartial: own.isPartial, lines }, fresh)
         else if (isMoved) await put($, w, { ...own, lines }, fresh)
       } catch (err) {
         $.ui.log('draft result not shown: ' + err, { to: 'debug' })
@@ -377,7 +472,9 @@ async function mark($, answer, step, fresh) {
     const has = (l, ...kinds) => marks.some((m) => kinds.includes(m.kind) && isSame(m.to, l.to))
     const news = said.filter((l) => !has(l, 'dropped')).map((l) => (l.kind === 'passed' && has(l, 'draft', 'fixed') ? { ...l, kind: 'prior' } : l))
     const upheld = confirmed.map((d) => ({ to: d.to, at, kind: d.shown?.kind ?? 'unmatched', note: d.shown?.note ?? '' }))
-    const lines = [...news, ...joined(upheld), ...bare.map(({ to }) => ({ to, at, kind: 'unnumbered', note: '' })), ...beside]
+    const denied = refused.map((d) => ({ to: d.to, at, kind: d.refusal, note: '' }))
+    const replaced = wrong.map((d) => ({ to: d.to, at, kind: 'wrong', note: '' }))
+    const lines = [...news, ...joined(upheld), ...joined(replaced), ...joined(denied), ...bare.map(({ to }) => ({ to, at, kind: 'unnumbered', note: '' })), ...beside]
     await putDone($, marks.filter((m) => m.kind !== 'clean'), [...news, ...upheld].filter((l) => l.kind !== 'unmatched' && l.kind !== 'prior').map(({ to, kind, note }) => ({ to, kind, note })), fresh)
     const own = { id: keyOf(answer), step }
     if (draft || verified) {
@@ -427,7 +524,11 @@ export function register(on) {
   })
 
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) await settle($, { turnId: e.turnId, isEnd: true, isAborted: e.isAborted }, new Map())
+    if (e.agentId === undefined) {
+      const fresh = new Map()
+      await settle($, { turnId: e.turnId, isEnd: true, isAborted: e.isAborted }, fresh)
+      await closeReturned($, e.turnId, fresh)
+    }
     return next(e)
   })
 

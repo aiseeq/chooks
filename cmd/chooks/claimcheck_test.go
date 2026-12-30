@@ -445,7 +445,8 @@ func TestClaimStopHook(t *testing.T) {
 		wantBlock bool
 		wantCalls int
 	}{
-		{"flag", stopDraft, false, false, true, 1},
+		// Второй вызов — об остатке текста без названного
+		{"flag", stopDraft, false, false, true, 2},
 		{"stop hook active", stopDraft, true, false, false, 1},
 		{"disabled", stopDraft, false, true, false, 0},
 		{"обычный ответ", "Готово: тест прошёл.", false, false, false, 0},
@@ -483,7 +484,7 @@ func TestClaimStopHook(t *testing.T) {
 			}
 			var out stopBlockOutput
 			if err := json.Unmarshal(stdout.Bytes(), &out); err != nil || out.Decision != "block" ||
-				!strings.Contains(out.Reason, "«тест прошёл». Чем проверить: go test") || !strings.Contains(out.Reason, "под пометкой «ЧЕРНОВИК, НА ПРОВЕРКЕ»") {
+				!strings.Contains(out.Reason, "«тест прошёл». Чем проверить: go test") || !strings.Contains(out.Reason, "под пометкой «ЧЕРНОВИК, НА ПРОВЕРКЕ: <адресат>»") {
 				t.Fatalf("block output %q %v", stdout.String(), err)
 			}
 		})
@@ -579,7 +580,8 @@ func TestClaimStopFailoverByWorkerPick(t *testing.T) {
 	picks, _ := os.ReadFile(filepath.Join(e.pids, "worker-args"))
 	lines := strings.Split(strings.TrimSpace(string(picks)), "\n")
 	full := "--why Your workspace is out of credits. Ask your workspace owner to refill."
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], "account pick --json --for ") || !strings.Contains(lines[1], "--out work "+full) {
+	// Вызовов судьи два: о тексте и об остатке без названного, замена нужна каждому
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], "account pick --json --for ") || !strings.Contains(lines[1], "--out work "+full) {
 		t.Fatalf("worker calls %q", lines)
 	}
 	if marks, _ := filepath.Glob(filepath.Join(e.root, "state", "chooks", "claim-check", "accounts", "*")); len(marks) != 0 {
@@ -935,7 +937,8 @@ func TestClaimStopReplyReachesNextDraft(t *testing.T) {
 	stop(stopDraft, false)
 	stop("Подтверждено: go test в 08:59.", true)
 	stop(stopDraft, false)
-	if len(judge.inputs) != 2 || strings.Contains(judge.inputs[0], `"confirmed"`) || !strings.Contains(judge.inputs[1], "Подтверждено: go test в 08:59.") {
+	// На каждый черновик два вызова: о тексте и об остатке без названного
+	if len(judge.inputs) != 4 || strings.Contains(judge.inputs[0], `"confirmed"`) || !strings.Contains(judge.inputs[2], "Подтверждено: go test в 08:59.") {
 		t.Fatalf("judge inputs: %q", judge.inputs)
 	}
 }

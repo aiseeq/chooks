@@ -3,6 +3,7 @@ package claimcheck
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -25,7 +26,8 @@ func TestReadStopMark(t *testing.T) {
 		{"помечен при источнике", finalOf("тест прошёл", true, true), false, "", 0, StopMark{Kind: MarkMarked}},
 		{"второй ответ помечен", finalOf("тест прошёл", false, true), true, "", 0, StopMark{Kind: MarkMarked}},
 		{"фактов нет", finalOf("", true, false), false, "", 0, StopMark{Kind: MarkNoFact}},
-		{"возврат", finalOf("тест прошёл", false, false), false, "", 0, StopMark{Kind: MarkReturned, Note: "тест прошёл"}},
+		{"возврат", finalOf("тест прошёл", false, false), false, "", 0, StopMark{Kind: MarkReturned, Note: "тест прошёл",
+			Facts: []Fact{{Claim: "тест прошёл", To: []string{""}, Evidence: "go test"}}, Partial: true}},
 		{"второй ответ проверен", finalOf("тест прошёл", true, false), true, "", 0, StopMark{Kind: MarkPassed}},
 		{"второй ответ снова без источника", finalOf("тест прошёл", false, false), true, "", 0, StopMark{Kind: MarkUnchecked, Note: "тест прошёл"}},
 		{"судья упал", func(string) (string, error) { return "", errors.New("boom") }, false, "", 0, StopMark{Kind: MarkFailed}},
@@ -47,7 +49,7 @@ func TestReadStopMark(t *testing.T) {
 				session = tc.session
 			}
 			mark, err := ReadStopMark(h.StateDir, session, since.Add(tc.later))
-			if err != nil || mark != tc.want {
+			if err != nil || !reflect.DeepEqual(mark, tc.want) {
 				t.Fatalf("mark %+v, err %v, want %+v", mark, err, tc.want)
 			}
 		})

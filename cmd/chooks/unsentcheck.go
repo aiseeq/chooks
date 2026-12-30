@@ -29,6 +29,12 @@ const reddySentBudget = 2 * time.Second
 // транскрипта или кэша Reddy ход не держит: человек без ответа хуже
 // непроверенного статуса, сбой остаётся в логе
 func runUnsentCheck(ctx context.Context, input *core.ToolInput, config *core.Config, request hookctx.Context, logger core.Logger) {
+	letters := ""
+	if dir, err := request.StateDir(); err != nil {
+		logger.Error("unsent check runs without shown letters", "session", input.SessionID, "error", err)
+	} else {
+		letters = filepath.Join(dir, "unsent-check", "letters.json")
+	}
 	result := unsentcheck.Run(unsentcheck.Event{
 		TranscriptPath: input.TranscriptPath,
 		AgentID:        input.AgentID,
@@ -36,6 +42,7 @@ func runUnsentCheck(ctx context.Context, input *core.ToolInput, config *core.Con
 		LastMessage:    input.LastAssistantMessage,
 		SentOnly:       config.Tools[unsentCheckTool].SentOnly,
 		LoadSent:       func() ([]unsentcheck.SentMessage, error) { return reddySent(ctx, request) },
+		Letters:        letters,
 		Now:            request.Now(),
 		Location:       request.Location(),
 	})

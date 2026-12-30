@@ -81,7 +81,15 @@ func TestRunUnsentCheckSentDraft(t *testing.T) {
 	}
 	answer := "Черновик Ане:\n```\n" + text + "\n```"
 	var out bytes.Buffer
-	runUnsentCheck(context.Background(), &core.ToolInput{SessionID: "s1", TranscriptPath: filepath.Join(t.TempDir(), "нет.jsonl"), LastAssistantMessage: answer}, &core.Config{}, unsentRequest(t, &out, string(sentJSON)), logger)
+	request := unsentRequest(t, &out, string(sentJSON))
+	runUnsentCheck(context.Background(), &core.ToolInput{SessionID: "s1", TranscriptPath: filepath.Join(t.TempDir(), "нет.jsonl"), LastAssistantMessage: answer}, &core.Config{}, request, logger)
+	state, err := request.StateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(state, "unsent-check", "letters.json")); err != nil {
+		t.Errorf("показанное письмо не запомнено: %v", err)
+	}
 	var got stopBlockOutput
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("вывод %q: %v", out.String(), err)

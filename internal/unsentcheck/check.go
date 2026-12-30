@@ -249,6 +249,8 @@ type Event struct {
 	// LoadSent — отправленное пользователем за SentWindow до Now (кэш Reddy);
 	// nil — сверки черновиков нет
 	LoadSent func() ([]SentMessage, error)
+	// Letters — файл памяти о показанных письмах (rememberLetters); пусто — без неё
+	Letters  string
 	Now      time.Time
 	Location *time.Location
 }
@@ -257,15 +259,22 @@ type Event struct {
 // (stop_hook_active) пропускается: подсказка уже была, а ложная фраза (письмо
 // сессии, рассказ о механизме) иначе держала бы ход по кругу
 func Run(event Event) Result {
-	switch {
-	case event.AgentID != "":
+	if event.AgentID != "" {
 		return Result{Skip: "subagent"}
-	case event.StopHookActive:
-		return Result{Skip: "stop hook active"}
+	}
+	var errs []error
+	drafts := Drafts(event.LastMessage)
+	if len(drafts) > 0 && event.Letters != "" {
+		if err := rememberLetters(event.Letters, drafts, event.Now); err != nil {
+			// Первый показ не известен: сверка идёт без него
+			errs = append(errs, err)
+		}
+	}
+	if event.StopHookActive {
+		return Result{Skip: "stop hook active", Failure: errors.Join(errs...)}
 	}
 	result := Result{Claim: Claim(event.LastMessage)}
 	var reasons []string
-	var errs []error
 	if result.Claim != "" {
 		checked, err := ChatOpened(event.TranscriptPath, event.SentOnly)
 		switch {
@@ -279,7 +288,7 @@ func Run(event Event) Result {
 			reasons = append(reasons, blockReason(result.Claim, event.SentOnly))
 		}
 	}
-	if drafts := Drafts(event.LastMessage); len(drafts) > 0 && event.LoadSent != nil {
+	if len(drafts) > 0 && event.LoadSent != nil {
 		sent, err := event.LoadSent()
 		if err != nil {
 			errs = append(errs, err)

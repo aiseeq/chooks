@@ -70,7 +70,7 @@ type Copy struct {
 	// Block — строки ответа как есть: пометка, текст в коде под ней и её «Проверил».
 	// Пусто — границы не ясны: текст не в коде или за разбором под ним снова код
 	Block string `json:"block"`
-	// Own — текст до его строки «Проверил», Rest — код со словами и ссылками после неё
+	// Own — текст до его строки «Проверил», Rest — код с фразами и ссылками после неё
 	Own  string `json:"-"`
 	Rest string `json:"-"`
 }
@@ -296,7 +296,7 @@ func (p *draftPart) block(raw []string) string {
 
 func (p *draftPart) add(line string, inCode bool) {
 	isWords := inCode && (cyrillic(line) || strings.HasPrefix(line, "http"))
-	if p.own != "" && isWords {
+	if p.own != "" && (isWords || inCode && latinPhrase().MatchString(line)) {
 		p.rest = append(p.rest, line)
 	}
 	switch {
@@ -327,6 +327,11 @@ func (p *draftPart) text() string {
 	}
 	return text
 }
+
+// latinPhrase — четыре слова латиницей подряд: письмо, а не команда или путь
+var latinPhrase = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|\s)(?:\p{L}[\p{L}'’]*[,.:;!?]?\s+){3}\p{L}[\p{L}'’]*(?:$|[\s,.:;!?])`)
+})
 
 func cyrillic(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Cyrillic, r) })

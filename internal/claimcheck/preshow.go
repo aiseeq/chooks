@@ -187,9 +187,14 @@ func (h Hook) UnseenLines(ctx context.Context, transcriptPath string, found Draf
 		return nil, missing, nil
 	}
 	all := seen.String()
-	for line := range strings.Lines(found.Text) {
-		if words := plainWords(line); strings.TrimSpace(words) != "" && !strings.Contains(all, words) {
-			unseen = append(unseen, strings.TrimSpace(line))
+	for _, c := range found.Copies() {
+		// Текст без кириллицы начинается с адресата из пометки: проверяющему его не дают
+		addressee := plainWords(found.Marks[c.Mark].To)
+		for line := range strings.Lines(c.Own) {
+			words := plainWords(line)
+			if words != addressee && strings.TrimSpace(words) != "" && !strings.Contains(all, words) {
+				unseen = append(unseen, strings.TrimSpace(line))
+			}
 		}
 	}
 	return unseen, missing, nil

@@ -85,7 +85,8 @@ func Drafts(answer string) []Text {
 			// Код под «Проверил» бывает другим письмом
 			letters = append(letters, Text{To: to, Text: c.Rest})
 		}
-		for line := range strings.SplitSeq(c.Text, "\n") {
+		// Остальной код под «Проверил» — не часть письма
+		for line := range strings.SplitSeq(c.Own+"\n"+c.Rest, "\n") {
 			marked[strings.TrimSpace(line)] = true
 		}
 	}

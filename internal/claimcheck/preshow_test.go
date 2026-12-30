@@ -49,9 +49,11 @@ func TestStopPassedTextWithCodeBelow(t *testing.T) {
 		"russian path":  {callClaim, "`/srv/Документы/форма.pdf`", false},
 		"latin letter":  {serbian, "Перевод: проба в пятницу.\n\n`Проба в пятницу`", false},
 		"other message": {serbian, "`" + callClaim + "`", true},
+		"latin message": {callClaim, "`Dear Anna, the contract was signed yesterday.`", true},
+		"latin command": {callClaim, "`go test ./internal/a -run TestSigned -count=1`", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newTalk(t, firstOf(callClaim, serbian))
+			s := newTalk(t, firstOf(callClaim, serbian, "the contract was signed", "TestSigned"))
 			answer := "Готово.\n\n" + ready("Маша", c.text)
 			s.pass(ready("Маша", c.text))
 			answer += "\n\n" + c.below
@@ -183,7 +185,7 @@ func TestUnseenLines(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	record := `{"message":{"content":[{"type":"text","text":"Проверь:\n«Форма готова, глянь её на тестовой среде.»"}]}}` + "\n"
+	record := `{"message":{"content":[{"type":"text","text":"Проверь:\n«Форма готова, глянь её на тестовой среде.»\nProba je u petak.\nThe form is ready, please look."}]}}` + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "agent-"+reviewID+".jsonl"), []byte(record), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -202,6 +204,14 @@ func TestUnseenLines(t *testing.T) {
 	}
 	if unseen, _ := check(ready("Маша", "Форма готова, глянь её на боевой среде.")); len(unseen) != 1 {
 		t.Fatalf("changed word: %q", unseen)
+	}
+	for _, seen := range []string{"Proba je u petak.", "The form is ready, please look."} {
+		if unseen, missing := check(ready("Маша, вторым сообщением", seen)); len(unseen)+len(missing) != 0 {
+			t.Fatalf("a latin letter: %q %q", unseen, missing)
+		}
+	}
+	if unseen, _ := check(ready("Маша", "The form is broken.")); len(unseen) != 1 {
+		t.Fatalf("a changed latin letter: %q", unseen)
 	}
 	if unseen, _ := check(ready("Маша", "срок: 30 дней")); len(unseen) != 1 {
 		t.Fatalf("a short line: %q", unseen)

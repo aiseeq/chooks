@@ -247,4 +247,28 @@ func TestSentBefore(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("непоказанное письмо запомнено: %v", err)
 	}
+	event.LoadSent = func() ([]SentMessage, error) { return []SentMessage{message("Олег", oldMessage)}, nil }
+	if reasons, err := SentBefore(event); err != nil || len(reasons) != 1 || !strings.Contains(reasons[0], "«Олег»") {
+		t.Fatalf("отправлено одно второе: %q %v", reasons, err)
+	}
+}
+
+// Уже отправленный код под чужим «Проверил» тоже сверяется, даже не похожий на фразу
+func TestRunLatinCodeBelowReview(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	for name, latin := range map[string]string{
+		"letter":  "Dear Anna, the curtains arrive on Thursday, the electrician comes at noon and the rehearsal starts right after that.",
+		"details": "Hall: B-12, row: 4, seats: 15-18, ticket: SPR-2026-0412, gate: 3, code: 77-41-09, desk: +000 00 000000, entry: 18:30",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := Run(Event{TranscriptPath: writeTranscript(t), Now: now, Location: time.UTC,
+				LastMessage: "ТЕКСТ ПРОВЕРЕН: Аня\n\n" + bigLetter + "\n\nПроверил: a1234567890abcdef\n\n`" + latin + "`",
+				LoadSent: func() ([]SentMessage, error) {
+					return []SentMessage{{Chat: "Аня", Date: now.Add(-time.Hour), Text: latin}}, nil
+				}})
+			if !got.Block || got.Failure != nil {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
 }

@@ -114,7 +114,9 @@ func newClaimHook(ctx context.Context, config *core.Config, logger core.Logger, 
 	prompt := config.Tools[claimCheckTool].Prompt
 	var picker claimcheck.Picker = workerPicker{For: budget}
 	judge := deps.judge
-	if judge == nil {
+	if judge != nil {
+		picker = nil // судья теста: учётка не нужна
+	} else {
 		judge, err = newClaimJudge(request, prompt)
 		if err != nil {
 			// судья не собрался: учётка ему не нужна, worker не зовётся

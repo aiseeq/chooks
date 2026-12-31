@@ -345,6 +345,7 @@ func TestStopJudgeSeesWorkerReports(t *testing.T) {
 	write("1111-1300-second", "att1.jsonl", message("final_answer", "Чужой отчёт."))
 	write("1111-1400-only", "att1.jsonl", message("final_answer", "Просьба верна."))
 	write("1111-1600-ask-one", "att1.jsonl", message("final_answer", "Чужой отчёт."))
+	write("1111-1800-blank", "att1.jsonl", message("final_answer", "Просьба верна.")+message("final_answer", ""))
 	write("1111-1700-cut", "att1.jsonl", `{"type":"item.started","item":{"type":"agent_message","text":"Ещё не ответ."}}`+"\n")
 	for review, want := range map[string][]string{
 		id:                {"Просьба верна, реплика 10:39:23.", "Отправлять как есть."},
@@ -352,8 +353,9 @@ func TestStopJudgeSeesWorkerReports(t *testing.T) {
 		"1111-1300":       nil, // два бойца в одну минуту: чей отчёт, неизвестно
 		"1111-1500-never": nil,
 		"1111-1400-on":    nil,
-		"1111-1600-ask":   nil, // начало номера другого бойца, а не короткий номер
-		"1111-1700-cut":   nil, // сообщение начато, но не закончено
+		"1111-1600-ask":   nil,                // начало номера другого бойца, а не короткий номер
+		"1111-1700-cut":   nil,                // сообщение начато, но не закончено
+		"1111-1800-blank": {"Просьба верна."}, // пустое сообщение в конце не стирает ответ
 	} {
 		judge := firstOf()
 		s := newTalk(t, judge)

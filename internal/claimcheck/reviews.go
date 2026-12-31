@@ -186,8 +186,8 @@ func (h Hook) workerTask(id string) (string, error) {
 	return longer[0], nil
 }
 
-// workerReports — итог каждого захода бойца worker: последнее его сообщение в
-// att<N>.jsonl
+// workerReports — итог каждого захода бойца worker: последнее непустое его
+// сообщение в att<N>.jsonl
 func (h Hook) workerReports(ctx context.Context, id string) ([]Review, error) {
 	dir, err := h.workerTask(id)
 	if err != nil || dir == "" {
@@ -208,8 +208,8 @@ func (h Hook) workerReports(ctx context.Context, id string) ([]Review, error) {
 			if !bytes.Contains(line, []byte(`"agent_message"`)) { // вывод команд бывает большим, разбирать его незачем
 				return
 			}
-			if event, ok := oneshot.ParseCodexEvent(line); ok && oneshot.IsCodexAnswer(event) {
-				last = event.Item.Text
+			if event, ok := oneshot.ParseCodexEvent(line); ok {
+				last = oneshot.LastCodexAnswer(last, event)
 			}
 		})
 		if err != nil {

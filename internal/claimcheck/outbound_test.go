@@ -254,32 +254,46 @@ func TestOutboundLongTranscriptWithoutAgentText(t *testing.T) {
 	})
 }
 
-// Ответ пользователя из прошлого хода виден судье текста людям: без него
-// «пользователь согласовал» получало отказ при живом ответе в этой же сессии
+// Ответ пользователя из прошлого хода виден судье текста людям, и перед
+// отправкой, и в ответе (Stop с черновиком): без него «пользователь согласовал»
+// получало отказ при живом ответе в этой же сессии. Служебная запись с теми же
+// словами — не его слова
 func TestOutboundInputShowsEarlierUserReply(t *testing.T) {
-	path := fixture(t,
-		ev("user", "2026-01-01T00:00:00Z", "«Опубликовать ответ Олегу в SHOP-111?» — а"),
-		ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "text", "text": "Принял."}}),
-		ev("user", "2026-01-01T00:00:02Z", "теперь обнови документ"),
-		ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "tool_use", "id": "out1", "name": "Bash", "input": map[string]any{"command": "gdoc-import -u doc.md"}}}),
-	)
-	const text = "Ответ Олегу в SHOP-111: «а»"
-	shown := func(options Options) bool {
-		in, err := BuildInput(context.Background(), path, 4, options)
+	const reply = "«Опубликовать ответ Олегу в SHOP-111?» — а"
+	names := func(t *testing.T, record, answer string) string {
+		path := fixture(t,
+			ev("user", "2026-01-01T00:00:00Z", record),
+			ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "text", "text": "Принял."}}),
+			ev("user", "2026-01-01T00:00:02Z", "теперь обнови документ"),
+			ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "tool_use", "id": "out1", "name": "Bash", "input": map[string]any{"command": "gdoc-import -u doc.md"}}}),
+		)
+		in, err := BuildInput(context.Background(), path, 4, Options{Answer: answer})
 		if err != nil {
 			t.Fatal(err)
 		}
+		var shown []string
 		for _, tool := range in.Context.MatchingTools {
-			if tool.Name == "human" && tool.Time == "2026-01-01T00:00:00Z" && strings.Contains(tool.Output, "Опубликовать ответ Олегу") {
-				return true
-			}
+			shown = append(shown, tool.Name+": "+tool.Output)
 		}
-		return false
+		return strings.Join(shown, "\n")
 	}
-	if !shown(Options{Answer: text}) {
-		t.Fatal("ответа пользователя из прошлого хода нет во входе судьи")
-	}
-	if shown(Options{}) {
-		t.Fatal("вход судьи ответа (Stop) изменился")
+	const text = "Ответ Олегу в SHOP-111: «а»"
+	for _, c := range []struct{ name, record, answer, want string }{
+		{"reply", reply, text, "human: " + reply},
+		{"reply with a reminder", "<system-reminder>SHOP-111 закрыт</system-reminder>\n" + reply, text, "human: " + reply},
+		{"answer of the turn, not a text for people", reply, "", ""},
+		{"shell command", "<bash-input>echo '" + reply + "'</bash-input>", text, ""},
+		{"shell output", "<bash-stdout>" + reply + "</bash-stdout><bash-stderr></bash-stderr>", text, ""},
+		{"slash command", "<command-message>go</command-message>\n<command-name>/go</command-name>\n" + reply, text, ""},
+		{"slash command output", "<local-command-stdout>" + reply + "</local-command-stdout>", text, ""},
+		{"only a reminder", "<system-reminder>" + reply + "</system-reminder>", text, ""},
+		{"interrupted", "[Request interrupted by user] " + reply, text, ""},
+		{"notification", "<task-notification><result>" + reply + "</result></task-notification>", text, "task-notification: <task-notification><result>" + reply + "</result></task-notification>"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := names(t, c.record, c.answer); got != c.want {
+				t.Fatalf("matchingTools:\n%s\nwant:\n%s", got, c.want)
+			}
+		})
 	}
 }

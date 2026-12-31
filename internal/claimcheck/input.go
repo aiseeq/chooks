@@ -1282,8 +1282,14 @@ func notificationTool(ctx context.Context, r *row, words []string, matcher *word
 		return Tool{}, false, nil
 	}
 	prompt, ok, err := userPrompt(r)
-	if err != nil || !ok || prompt.Type != "task-notification" && prompt.Type != "peer" && !(isHumanShown && prompt.Type == "human") {
+	if err != nil || !ok {
 		return Tool{}, false, err
+	}
+	if prompt.Type == "human" && isHumanShown {
+		prompt = spokenPrompt(prompt.Text)
+	}
+	if prompt.Type != "task-notification" && prompt.Type != "peer" && !(isHumanShown && prompt.Type == "human") {
+		return Tool{}, false, nil
 	}
 	content, err := json.Marshal(prompt.Text)
 	if err != nil {
@@ -1296,6 +1302,25 @@ func notificationTool(ctx context.Context, r *row, words []string, matcher *word
 	}
 	tool.Name = prompt.Type
 	return tool, true, nil
+}
+
+// serviceRecordRE — запись user, которую сделал не пользователь: вывод команды
+// `!` или `/`, сама команда, отметка о прерывании
+var serviceRecordRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:<(?:bash-|local-command-|command-)[a-z]+>|\[Request interrupted)`)
+})
+
+// spokenPrompt — слова пользователя из записи user. Служебная запись — не его
+// слова: принятая за них, она подтвердила бы согласие, которого он не давал
+func spokenPrompt(text string) *Prompt {
+	text = strings.TrimSpace(systemReminderRE().ReplaceAllString(text, ""))
+	switch {
+	case strings.HasPrefix(text, "<task-notification>"):
+		return &Prompt{Type: "task-notification", Text: text}
+	case text == "" || serviceRecordRE().MatchString(text):
+		return &Prompt{Type: "service"}
+	}
+	return &Prompt{Type: "human", Text: text}
 }
 
 func selectMatchingTools(ctx context.Context, out *Input, candidates []Tool, words []string, matcher *wordMatcher, limit int) error {

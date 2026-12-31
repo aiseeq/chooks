@@ -12,6 +12,7 @@ import (
 	"io"
 	"iter"
 	"maps"
+	"math"
 	"os"
 	"regexp"
 	"slices"
@@ -50,6 +51,8 @@ type Input struct {
 	Confirmed []Reply `json:"confirmed,omitempty"`
 	// Reviews — отчёты агентов, чьи номера стоят под текстом: «Проверил: <id>»
 	Reviews []Review `json:"reviews,omitempty"`
+	// fits живёт, пока собирается контекст
+	fits matchingFits
 }
 type Prompt struct {
 	Type string `json:"type"`
@@ -735,6 +738,8 @@ func attachInputPrompt(input *Input, rows []row, promptStart int) error {
 }
 
 func appendInputContext(ctx context.Context, input *Input, rows []row, results map[string]toolResultRef, start int, answer string, words []string, matcher *wordMatcher, limit int, options Options, answerWordCount int) error {
+	input.fits = make(matchingFits)
+	defer func() { input.fits = nil }()
 	if err := appendContext(ctx, input, rows, results, start, answer, words, matcher, limit, options.Unbounded); err != nil {
 		return err
 	}
@@ -1413,14 +1418,14 @@ func secondMatchingPass(ctx context.Context, out *Input, candidates []Tool, full
 
 func greedyMatchingTools(ctx context.Context, out *Input, candidates []Tool, fullWords [][]string, minimumSizes []int, selected []bool, remaining map[string]bool, words []string, limit int) (map[int]Tool, error) {
 	chosen := make(map[int]Tool)
+	currentSize, err := contextJSONSize(out.Context)
+	if err != nil {
+		return nil, err
+	}
+	available := limit - currentSize - 32
 	for len(chosen) < len(candidates) {
-		currentSize, err := contextJSONSize(out.Context)
-		if err != nil {
-			return nil, err
-		}
-		available := limit - currentSize - 32
 		unseen := unseenWords(words, remaining)
-		best, _, _, bestTool, err := bestMatchingTool(ctx, candidates, fullWords, minimumSizes, selected, remaining, words, unseen, available)
+		best, _, _, bestTool, err := bestMatchingTool(ctx, candidates, fullWords, minimumSizes, selected, remaining, words, unseen, available, out.fits)
 		if err != nil {
 			return nil, err
 		}
@@ -1436,13 +1441,13 @@ func greedyMatchingTools(ctx context.Context, out *Input, candidates []Tool, ful
 	return chosen, nil
 }
 
-func bestMatchingTool(ctx context.Context, candidates []Tool, fullWords [][]string, minimumSizes []int, selected []bool, remaining map[string]bool, words, unseen []string, available int) (int, int, int, Tool, error) {
+func bestMatchingTool(ctx context.Context, candidates []Tool, fullWords [][]string, minimumSizes []int, selected []bool, remaining map[string]bool, words, unseen []string, available int, fits matchingFits) (int, int, int, Tool, error) {
 	best, bestScore, bestSize, bestTool := -1, 0, 0, Tool{}
 	for i := range candidates {
 		if err := ctx.Err(); err != nil {
 			return -1, 0, 0, Tool{}, err
 		}
-		fit, score, size, eligible, err := matchingCandidate(ctx, candidates, fullWords, minimumSizes, selected, remaining, words, unseen, i, available)
+		fit, score, size, eligible, err := matchingCandidate(ctx, candidates, fullWords, minimumSizes, selected, remaining, words, unseen, i, available, fits)
 		if err != nil {
 			return -1, 0, 0, Tool{}, err
 		}
@@ -1456,7 +1461,7 @@ func bestMatchingTool(ctx context.Context, candidates []Tool, fullWords [][]stri
 	return best, bestScore, bestSize, bestTool, nil
 }
 
-func matchingCandidate(ctx context.Context, candidates []Tool, fullWords [][]string, minimumSizes []int, selected []bool, remaining map[string]bool, words, unseen []string, i, available int) (Tool, int, int, bool, error) {
+func matchingCandidate(ctx context.Context, candidates []Tool, fullWords [][]string, minimumSizes []int, selected []bool, remaining map[string]bool, words, unseen []string, i, available int, fits matchingFits) (Tool, int, int, bool, error) {
 	if selected[i] || !hasRemainingWord(fullWords[i], remaining) {
 		selected[i] = true
 		return Tool{}, 0, 0, false, nil
@@ -1465,20 +1470,7 @@ func matchingCandidate(ctx context.Context, candidates []Tool, fullWords [][]str
 		selected[i] = true
 		return Tool{}, 0, 0, false, nil
 	}
-	candidate := candidates[i]
-	candidate.answerWords = unseen
-	if candidate.outputLines == nil {
-		if err := indexToolOutput(ctx, &candidate); err != nil {
-			return Tool{}, 0, 0, false, err
-		}
-	}
-	if candidate.inputLines == nil {
-		if err := indexToolInput(ctx, &candidate); err != nil {
-			return Tool{}, 0, 0, false, err
-		}
-	}
-	candidates[i] = candidate
-	fit, ok, err := fitContextTool(candidate, available)
+	fit, ok, err := fits.at(ctx, candidates, fullWords[i], remaining, words, unseen, i, available)
 	if err != nil {
 		return Tool{}, 0, 0, false, err
 	}
@@ -1486,9 +1478,70 @@ func matchingCandidate(ctx context.Context, candidates []Tool, fullWords [][]str
 		selected[i] = true
 		return Tool{}, 0, 0, false, nil
 	}
-	score := countVisibleWords(wordsVisibleInTool(fit, words), remaining)
-	size, err := toolsJSONSize([]Tool{fit})
-	return fit, score, size, err == nil, err
+	return fit.tool, countVisibleWords(fit.visible, remaining), fit.size, true, nil
+}
+
+// matchingFits — готовые выдержки кандидатов matchingTools. Отбор на каждом шаге
+// сравнивает всех кандидатов, а вход, который не уложился в предел, собирается
+// заново: без памяти одни и те же выдержки строились бы десятки раз
+type matchingFits map[fitKey]matchingFit
+
+// fitKey — от чего зависит выдержка: кандидат, непоказанные слова, которые в нём
+// есть, и предел; 0 — предел её не урезал
+type fitKey struct {
+	candidate int
+	unseen    string
+	available int
+}
+
+type matchingFit struct {
+	tool    Tool
+	visible []string
+	size    int
+}
+
+// at — выдержка кандидата i не больше available; false — не помещается никакая
+func (f matchingFits) at(ctx context.Context, candidates []Tool, own []string, remaining map[string]bool, words, unseen []string, i, available int) (matchingFit, bool, error) {
+	key := fitKey{candidate: i, unseen: strings.Join(unseenWords(own, remaining), "\n")}
+	for _, budget := range []int{math.MaxInt, available} {
+		if budget == available {
+			key.available = available
+		}
+		fit, known := f[key]
+		if !known {
+			tool, ok, err := fitCandidate(ctx, candidates, unseen, i, budget)
+			if err != nil || !ok {
+				return matchingFit{}, false, err
+			}
+			size, err := toolsJSONSize([]Tool{tool})
+			if err != nil {
+				return matchingFit{}, false, err
+			}
+			fit = matchingFit{tool: tool, visible: wordsVisibleInTool(tool, words), size: size}
+			f[key] = fit
+		}
+		if fit.size <= available {
+			return fit, true, nil
+		}
+	}
+	return matchingFit{}, false, nil
+}
+
+func fitCandidate(ctx context.Context, candidates []Tool, unseen []string, i, budget int) (Tool, bool, error) {
+	candidate := candidates[i]
+	candidate.answerWords = unseen
+	if candidate.outputLines == nil {
+		if err := indexToolOutput(ctx, &candidate); err != nil {
+			return Tool{}, false, err
+		}
+	}
+	if candidate.inputLines == nil {
+		if err := indexToolInput(ctx, &candidate); err != nil {
+			return Tool{}, false, err
+		}
+	}
+	candidates[i] = candidate
+	return fitContextTool(candidate, budget)
 }
 
 func hasRemainingWord(words []string, remaining map[string]bool) bool {

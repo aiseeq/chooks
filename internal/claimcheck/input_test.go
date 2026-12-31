@@ -588,3 +588,12 @@ func TestInputTimesLocal(t *testing.T) {
 		t.Errorf("условная метка: %q", got)
 	}
 }
+
+// Знаки на краю слова не мешают найти его в источнике, внутри слова остаются
+func TestAnswerWordsTrimEdges(t *testing.T) {
+	got := answerWords("Версия 0.37.92. См. internal/input.go, SHOP-111/ и --argjson... «нет.» а. --- ок.")
+	want := []string{"0.37.92", "argjson", "internal/input.go", "shop-111", "версия", "нет"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("answerWords = %q, want %q", got, want)
+	}
+}

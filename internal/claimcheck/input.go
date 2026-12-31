@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"os"
 	"regexp"
@@ -3678,28 +3679,27 @@ func mask(s string) string { x, _ := secretmask.Mask(s); return x }
 
 var wordRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[\pL\pN_./-]{2,}`) })
 
-func answerWords(s string) []string {
-	var a []string
-	seen := make(map[string]struct{})
-	for _, w := range wordRE().FindAllString(strings.ToLower(s), -1) {
-		if len([]rune(w)) >= 3 {
-			if _, ok := seen[w]; ok {
-				continue
+// textWords — слова текста от трёх знаков, строчными. Точка, дефис и косая черта
+// внутри слова — его часть («0.37.92», «input.go»), по краям — нет: «SHOP-111.» в
+// конце предложения не нашлось бы в источнике, где после него другой знак
+func textWords(s string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, w := range wordRE().FindAllString(strings.ToLower(s), -1) {
+			if w = strings.Trim(w, "./-"); utf8.RuneCountInString(w) >= 3 && !yield(w) {
+				return
 			}
-			seen[w] = struct{}{}
-			a = append(a, w)
 		}
 	}
-	sort.Strings(a)
-	return a
+}
+
+func answerWords(s string) []string {
+	return slices.Compact(slices.Sorted(textWords(s)))
 }
 
 func countAnswerWords(s string) int {
 	count := 0
-	for _, word := range wordRE().FindAllString(strings.ToLower(s), -1) {
-		if len([]rune(word)) >= 3 {
-			count++
-		}
+	for range textWords(s) {
+		count++
 	}
 	return count
 }

@@ -280,6 +280,8 @@ func TestOutboundInputShowsEarlierUserReply(t *testing.T) {
 	const text = "Ответ Олегу в SHOP-111: «а»"
 	for _, c := range []struct{ name, record, answer, want string }{
 		{"reply", reply, text, "human: " + reply},
+		// точка в конце предложения - не часть слова
+		{"word before a full stop", "Публикуем SHOP-111? — да", "Согласовано в SHOP-111.", "human: Публикуем SHOP-111? — да"},
 		{"reply with a reminder", "<system-reminder>SHOP-111 закрыт</system-reminder>\n" + reply, text, "human: " + reply},
 		{"answer of the turn, not a text for people", reply, "", ""},
 		{"shell command", "<bash-input>echo '" + reply + "'</bash-input>", text, ""},

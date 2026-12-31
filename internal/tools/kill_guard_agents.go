@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	akitproc "github.com/aiseeq/akit/v2/proc"
 	"github.com/aiseeq/akit/v2/shellcmd"
 )
 
@@ -129,39 +130,26 @@ func systemdRunOptions(args []string) (start int, scope bool) {
 	return len(args), scope
 }
 
-// podmanValues глобальные опции podman со значением отдельным словом
-var podmanValues = sync.OnceValue(func() []string {
-	return []string{
-		"c", "connection", "url", "identity", "config", "conmon", "cgroup-manager", "db-backend", "events-backend",
-		"hooks-dir", "imagestore", "log-level", "module", "network-cmd-path", "network-config-dir", "out",
-		"registries-conf", "root", "runroot", "runtime", "runtime-flag", "ssh", "storage-driver", "storage-opt",
-		"tmpdir", "volumepath", "cni-config-dir",
-	}
-})
-
 // podmanStopVerbs команды podman (и podman container, podman pod), которые
 // гасят контейнер: restart сначала останавливает его (сигнал процессам)
 var podmanStopVerbs = sync.OnceValue(func() []string { return []string{"rm", "stop", "kill", "restart"} })
 
 // podmanStop — вызов podman останавливает или удаляет контейнер (pod):
-// первая команда после глобальных опций, за container и pod — следующая
+// первая команда после глобальных опций, за container и pod — следующая.
+// podman принимает глобальные опции и после container и pod, поэтому их
+// снимает каждый проход. Имя podman подставлено: podman-remote
+// proc.DockerCommand не узнаёт, а опции у него те же
 func podmanStop(args []string) (string, bool) {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "--":
-			continue
-		case strings.HasPrefix(a, "-"):
-			name := strings.TrimLeft(a, "-")
-			if !strings.Contains(name, "=") && slices.Contains(podmanValues(), name) {
-				i++
-			}
-		case a == "container" || a == "pod":
-		default:
-			return a, slices.Contains(podmanStopVerbs(), a)
+	for {
+		_, command, _ := akitproc.DockerCommand(append([]string{"podman"}, args...))
+		if len(command) == 0 {
+			return "", false
 		}
+		if verb := command[0]; verb != "container" && verb != "pod" {
+			return verb, slices.Contains(podmanStopVerbs(), verb)
+		}
+		args = command[1:]
 	}
-	return "", false
 }
 
 // signalCommand c шлёт сигнал или гасит контейнер: kill, pkill, killall,

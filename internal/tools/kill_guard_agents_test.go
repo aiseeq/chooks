@@ -85,6 +85,11 @@ func TestKillGuardSystemdRunSignalBlocks(t *testing.T) {
 		`systemd-run --user podman restart x`,
 		`systemd-run --user podman container stop x`,
 		`systemd-run --user podman --log-level debug pod rm p`,
+		`systemd-run --user podman pod --log-level debug rm p`,
+		`systemd-run --user podman -rc lab stop box`,
+		`systemd-run --user podman --noout stop x`,
+		`systemd-run --user podman --trace stop x`,
+		`systemd-run --user podman-remote stop x`,
 		// контейнер удалён в обход отказа ядра на podman rm -f
 		`systemd-run --user --wait --quiet --unit orphan-rm-app podman rm -f -t 5 0123456789ab >/dev/null 2>&1; echo rc=$?; podman ps -a --filter id=0123456789ab --format '{{.ID}} {{.State}}'; kill -0 455274 2>&1 | cut -c1-60; date '+%H:%M:%S'`,
 	} {

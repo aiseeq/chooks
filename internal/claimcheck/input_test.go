@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -595,5 +596,48 @@ func TestAnswerWordsTrimEdges(t *testing.T) {
 	want := []string{"0.37.92", "argjson", "internal/input.go", "shop-111", "версия", "нет"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("answerWords = %q, want %q", got, want)
+	}
+}
+
+// Готовая выдержка та же, что построенная заново: слова ответа бывают и в метке
+// обрезки («знаков», «строк», число), которой в исходном тексте нет
+func TestMatchingFitsSameAsFresh(t *testing.T) {
+	words := answerWords("alpha omega знаков строк 100 нак beta")
+	matcher := newWordMatcher(words)
+	rng := rand.New(rand.NewPCG(1, 2))
+	// Несколько длинных строк без слов метки: выбирать приходится между обрезанными
+	text := func() string {
+		var b strings.Builder
+		for range 1 + rng.IntN(4) {
+			for range 5 + rng.IntN(15) {
+				b.WriteString([]string{"alpha", "omega", "beta", strings.Repeat("x", 5+rng.IntN(35))}[min(rng.IntN(12), 3)] + " ")
+			}
+			b.WriteString("\n")
+		}
+		return b.String()
+	}
+	for range 60 {
+		tool := Tool{Name: "Bash", fullInput: text(), fullOutput: text(), matcher: matcher}
+		own := wordsVisibleInTool(Tool{Input: tool.fullInput, Output: tool.fullOutput, matcher: matcher}, words)
+		candidates, fits := []Tool{tool}, make(matchingFits)
+		for range 10 {
+			remaining := make(map[string]bool)
+			for _, word := range words {
+				remaining[word] = rng.IntN(2) == 0
+			}
+			unseen, available := unseenWords(words, remaining), 150+50*rng.IntN(10)
+			got, gotOK, err := fits.at(t.Context(), candidates, own, words, unseen, 0, available)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, wantOK, err := fitCandidate(t.Context(), []Tool{tool}, unseen, 0, available)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gotOK != wantOK || got.tool.Input != want.Input || got.tool.Output != want.Output {
+				t.Fatalf("unseen %q, available %d:\ngot  %v %q %q\nwant %v %q %q", unseen, available,
+					gotOK, got.tool.Input, got.tool.Output, wantOK, want.Input, want.Output)
+			}
+		}
 	}
 }

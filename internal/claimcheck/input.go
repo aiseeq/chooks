@@ -1470,7 +1470,7 @@ func matchingCandidate(ctx context.Context, candidates []Tool, fullWords [][]str
 		selected[i] = true
 		return Tool{}, 0, 0, false, nil
 	}
-	fit, ok, err := fits.at(ctx, candidates, fullWords[i], remaining, words, unseen, i, available)
+	fit, ok, err := fits.at(ctx, candidates, fullWords[i], words, unseen, i, available)
 	if err != nil {
 		return Tool{}, 0, 0, false, err
 	}
@@ -1486,8 +1486,8 @@ func matchingCandidate(ctx context.Context, candidates []Tool, fullWords [][]str
 // заново: без памяти одни и те же выдержки строились бы десятки раз
 type matchingFits map[fitKey]matchingFit
 
-// fitKey — от чего зависит выдержка: кандидат, непоказанные слова, которые в нём
-// есть, и предел; 0 — предел её не урезал
+// fitKey — от чего зависит выдержка: кандидат, непоказанные слова, которые есть в
+// нём или в метке обрезки, и предел; 0 — предел её не урезал
 type fitKey struct {
 	candidate int
 	unseen    string
@@ -1501,14 +1501,20 @@ type matchingFit struct {
 }
 
 // at — выдержка кандидата i не больше available; false — не помещается никакая
-func (f matchingFits) at(ctx context.Context, candidates []Tool, own []string, remaining map[string]bool, words, unseen []string, i, available int) (matchingFit, bool, error) {
-	key := fitKey{candidate: i, unseen: strings.Join(unseenWords(own, remaining), "\n")}
+func (f matchingFits) at(ctx context.Context, candidates []Tool, own, words, unseen []string, i, available int) (matchingFit, bool, error) {
+	var known []string
+	for _, word := range unseen {
+		if _, has := slices.BinarySearch(own, word); has || cutMarkWord(word) {
+			known = append(known, word)
+		}
+	}
+	key := fitKey{candidate: i, unseen: strings.Join(known, "\n")}
 	for _, budget := range []int{math.MaxInt, available} {
 		if budget == available {
 			key.available = available
 		}
-		fit, known := f[key]
-		if !known {
+		fit, ready := f[key]
+		if !ready {
 			tool, ok, err := fitCandidate(ctx, candidates, unseen, i, budget)
 			if err != nil || !ok {
 				return matchingFit{}, false, err
@@ -1525,6 +1531,12 @@ func (f matchingFits) at(ctx context.Context, candidates []Tool, own []string, r
 		}
 	}
 	return matchingFit{}, false, nil
+}
+
+// cutMarkWord — слово ответа может найтись в метке обрезки, которой нет в
+// исходном тексте: «[обрезано: 12 знаков из 500]», «[… 7 строк …]»
+func cutMarkWord(word string) bool {
+	return strings.Contains("обрезано знаков строк", word) || strings.Trim(word, "0123456789") == ""
 }
 
 func fitCandidate(ctx context.Context, candidates []Tool, unseen []string, i, budget int) (Tool, bool, error) {

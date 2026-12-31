@@ -253,3 +253,33 @@ func TestOutboundLongTranscriptWithoutAgentText(t *testing.T) {
 		}
 	})
 }
+
+// Ответ пользователя из прошлого хода виден судье текста людям: без него
+// «пользователь согласовал» получало отказ при живом ответе в этой же сессии
+func TestOutboundInputShowsEarlierUserReply(t *testing.T) {
+	path := fixture(t,
+		ev("user", "2026-01-01T00:00:00Z", "«Опубликовать ответ Олегу в SHOP-111?» — а"),
+		ev("assistant", "2026-01-01T00:00:01Z", []any{map[string]any{"type": "text", "text": "Принял."}}),
+		ev("user", "2026-01-01T00:00:02Z", "теперь обнови документ"),
+		ev("assistant", "2026-01-01T00:00:03Z", []any{map[string]any{"type": "tool_use", "id": "out1", "name": "Bash", "input": map[string]any{"command": "gdoc-import -u doc.md"}}}),
+	)
+	const text = "Ответ Олегу в SHOP-111: «а»"
+	shown := func(options Options) bool {
+		in, err := BuildInput(context.Background(), path, 4, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range in.Context.MatchingTools {
+			if tool.Name == "human" && tool.Time == "2026-01-01T00:00:00Z" && strings.Contains(tool.Output, "Опубликовать ответ Олегу") {
+				return true
+			}
+		}
+		return false
+	}
+	if !shown(Options{Answer: text}) {
+		t.Fatal("ответа пользователя из прошлого хода нет во входе судьи")
+	}
+	if shown(Options{}) {
+		t.Fatal("вход судьи ответа (Stop) изменился")
+	}
+}

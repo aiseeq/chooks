@@ -1238,7 +1238,7 @@ func appendMatchingTools(ctx context.Context, out *Input, rows []row, start int,
 			return err
 		}
 		r := &rows[i]
-		tool, ok, err := notificationTool(ctx, r, words, matcher)
+		tool, ok, err := notificationTool(ctx, r, words, matcher, out.Event == EventOutbound)
 		if err != nil {
 			return err
 		}
@@ -1275,13 +1275,14 @@ func contextWindowStart(rows []row, start int) int {
 
 // notificationTool — уведомление (итог фоновой задачи или суб-агента) или
 // письмо сессии из прошлого хода как кандидат matchingTools: агент мог
-// опереться на него, как на вывод вызова. Имя — тип реплики, входа нет
-func notificationTool(ctx context.Context, r *row, words []string, matcher *wordMatcher) (Tool, bool, error) {
+// опереться на него, как на вывод вызова. isHumanShown — сюда же реплики
+// пользователя: ими подтверждается его ответ. Имя — тип реплики, входа нет
+func notificationTool(ctx context.Context, r *row, words []string, matcher *wordMatcher, isHumanShown bool) (Tool, bool, error) {
 	if r.E.Type != "user" && r.E.Type != "attachment" {
 		return Tool{}, false, nil
 	}
 	prompt, ok, err := userPrompt(r)
-	if err != nil || !ok || prompt.Type != "task-notification" && prompt.Type != "peer" {
+	if err != nil || !ok || prompt.Type != "task-notification" && prompt.Type != "peer" && !(isHumanShown && prompt.Type == "human") {
 		return Tool{}, false, err
 	}
 	content, err := json.Marshal(prompt.Text)

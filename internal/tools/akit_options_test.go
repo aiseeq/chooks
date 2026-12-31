@@ -153,6 +153,11 @@ func TestJqArgJSONHookOff(t *testing.T) {
 		"--argjson v false .disableAllHooks=$v s.json": false,
 		"--arg v true .disableAllHooks=$v s.json":      false,
 		"--argjson w true .disableAllHooks=$v s.json":  false,
+		// имя файла программы - не её текст
+		"-n --argjson v true -f .disableAllHooks=$v": false,
+		// из повторных jq берёт первое значение
+		"--argjson v true --argjson v false .disableAllHooks=$v": true,
+		"--argjson v false --argjson v true .disableAllHooks=$v": false,
 	} {
 		if got := jqArgJSONHookOff(strings.Fields(command)); got != want {
 			t.Errorf("jqArgJSONHookOff(%q) = %v, want %v", command, got, want)

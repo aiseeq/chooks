@@ -532,9 +532,12 @@ var jqHookAssignment = sync.OnceValue(func() *regexp.Regexp { return regexp.Must
 func jqArgJSONHookOff(args []string) bool {
 	jq := shellcmd.ParseJq(args)
 	match := jqHookAssignment().FindStringSubmatch(jq.Filter)
-	return match != nil && slices.ContainsFunc(jq.Values, func(v shellcmd.JqValue) bool {
-		return v.Option == "argjson" && v.Name == match[1] && v.Value == "true"
-	})
+	if jq.FromFile || match == nil {
+		return false
+	}
+	// Из повторных значений одной переменной jq берёт первое
+	at := slices.IndexFunc(jq.Values, func(v shellcmd.JqValue) bool { return v.Name == match[1] })
+	return at >= 0 && jq.Values[at].Option == "argjson" && jq.Values[at].Value == "true"
 }
 
 // writtenHookSettingsCandidates — команда пишет файл настроек claude

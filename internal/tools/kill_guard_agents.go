@@ -145,10 +145,14 @@ func podmanStop(args []string) (string, bool) {
 		if len(command) == 0 {
 			return "", false
 		}
-		if verb := command[0]; verb != "container" && verb != "pod" {
+		switch verb := command[0]; {
+		case strings.HasPrefix(verb, "-"): // опции за --: podman читает и их
+			args = command
+		case verb == "container" || verb == "pod":
+			args = command[1:]
+		default:
 			return verb, slices.Contains(podmanStopVerbs(), verb)
 		}
-		args = command[1:]
 	}
 }
 

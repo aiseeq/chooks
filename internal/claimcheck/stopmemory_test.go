@@ -184,6 +184,37 @@ func TestStopJudgeSeesReviewerReports(t *testing.T) {
 	}
 }
 
+// Начало номера суб-агента сверка строк и судья понимают одинаково: годится, пока
+// суб-агент с ним один
+func TestShortSubagentIDIsOneForBothChecks(t *testing.T) {
+	const short = "a1234567"
+	for name, want := range map[string]int{"": 1, "a1234567fedcba098": 0} {
+		path := fixture(t, map[string]any{"type": "attachment", "timestamp": "2026-01-01T00:00:10Z", "attachment": map[string]any{
+			"type": "queued_command", "commandMode": "task-notification", "prompt": "<task-id>" + reviewID + "</task-id> Отправлять как есть."}})
+		for session, id := range map[string]string{"s0": reviewID, "s1": reviewID, "s2": name} {
+			if id == "" {
+				continue
+			}
+			file := filepath.Join(filepath.Dir(path), session, "subagents", "agent-"+id+".jsonl")
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(`{"text":"Привет, форма готова"}`+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h, found := stopHook(t, firstOf()), FindDraft(strings.Replace(ready("Маша", "Привет, форма готова"), reviewID, short, 1))
+		unseen, missing, err := h.UnseenLines(context.Background(), path, found)
+		if err != nil || len(unseen) != 0 || len(missing) != 1-want {
+			t.Errorf("another %q: unseen %q, missing %q, err %v", name, unseen, missing, err)
+		}
+		got, err := h.reviewReports(context.Background(), path, found, nil)
+		if err != nil || len(got) != want {
+			t.Errorf("another %q: reports %+v, err %v, want %d", name, got, err, want)
+		}
+	}
+}
+
 // Рамку «ТЕКСТ ПРОВЕРЕН» после возврата зеленит пометка, и возврат её просит;
 // черновик ещё проверяют, и у него возврат просит только источник
 func TestStopReturnAsksForGreenMark(t *testing.T) {

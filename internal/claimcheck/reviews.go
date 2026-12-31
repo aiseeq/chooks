@@ -52,8 +52,16 @@ func (h Hook) reviewReports(ctx context.Context, path string, found Draft, words
 	for i, t := range found.texts {
 		texts[i] = longWords(answerWords(t.text))
 	}
-	reviews, err := agentReports(ctx, path, ids, texts)
-	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
+	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
+	agents := make([]string, len(ids))
+	var unread error
+	for i, id := range ids {
+		full, _, err := subagentRecords(path, id)
+		agents[i], unread = full, errors.Join(unread, err)
+	}
+	reviews, err := agentReports(ctx, path, agents, texts)
+	err = errors.Join(unread, err)
+	for _, id := range ids {
 		reports, workerErr := h.workerReports(ctx, id)
 		reviews, err = append(reviews, reports...), errors.Join(err, workerErr)
 	}
@@ -88,6 +96,28 @@ func isAbout(report string, words []string) bool {
 		}
 	}
 	return same*sameTextShare >= len(words)
+}
+
+// subagentRecords — полный номер суб-агента id и файлы с его записью в любой сессии
+// проекта. Под текстом бывает и начало номера: оно годится, когда суб-агент с ним
+// один. Записи нет — номер остаётся как есть
+func subagentRecords(transcriptPath, id string) (full string, paths []string, err error) {
+	const prefix, suffix = "agent-", ".jsonl"
+	found, err := filepath.Glob(filepath.Join(filepath.Dir(transcriptPath), "*", "subagents", prefix+id+"*"+suffix))
+	if err != nil {
+		return id, nil, fmt.Errorf("find subagent %s: %w", id, err)
+	}
+	records := map[string][]string{}
+	for _, path := range found {
+		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), prefix), suffix)
+		records[name] = append(records[name], path)
+	}
+	for name, files := range records {
+		if name == id || len(records) == 1 {
+			return name, files, nil
+		}
+	}
+	return id, nil, nil
 }
 
 // taskID — номер суб-агента в уведомлении о его конце

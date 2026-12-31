@@ -206,19 +206,16 @@ func (h Hook) reviewRecords(transcriptPath, id string) ([]string, error) {
 	if id != filepath.Base(id) || strings.ContainsAny(id, `*?[\`) {
 		return nil, fmt.Errorf("bad review id %q", id)
 	}
-	patterns := []string{filepath.Join(filepath.Dir(transcriptPath), "*", "subagents", "agent-"+id+"*.jsonl")}
-	task, err := h.workerTask(id)
+	_, paths, err := subagentRecords(transcriptPath, id)
 	if err != nil {
 		return nil, err
 	}
-	if task != "" {
-		for _, name := range []string{"*.jsonl", "*.md", "*.txt"} {
-			patterns = append(patterns, filepath.Join(task, name))
-		}
+	task, err := h.workerTask(id)
+	if err != nil || task == "" {
+		return paths, err
 	}
-	var paths []string
-	for _, pattern := range patterns {
-		found, err := filepath.Glob(pattern)
+	for _, name := range []string{"*.jsonl", "*.md", "*.txt"} {
+		found, err := filepath.Glob(filepath.Join(task, name))
 		if err != nil {
 			return nil, fmt.Errorf("find records of review %s: %w", id, err)
 		}

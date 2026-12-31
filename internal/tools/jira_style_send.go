@@ -704,7 +704,7 @@ func (p *commandPlan) argFiles(index int) []payloadSource {
 			}
 		}
 	case name == "jq":
-		for _, ai := range parseJq(c.Args).files {
+		for _, ai := range jqFiles(c.Args) {
 			add(ai, true, true)
 		}
 	case strings.HasPrefix(name, "python"):
@@ -727,53 +727,26 @@ func (p *commandPlan) argFiles(index int) []payloadSource {
 	return files
 }
 
-// jqCall — слова вызова jq. Свой разбор: сторожам нужны место файла среди
-// слов (по нему видна тильда) и значения --argjson, akit их не отдаёт
-type jqCall struct {
-	filter  string            // программа; "" — её нет или она в файле (-f)
-	files   []int             // места файлов: после программы, у --rawfile, --slurpfile и -f
-	argJSON map[string]string // переменные --argjson
-}
-
-// parseJq: значения --arg и --argjson и слова после --args и --jsonargs — не
-// файлы; программа бывает и после --args
-func parseJq(args []string) jqCall {
-	call := jqCall{argJSON: map[string]string{}}
-	filter, positional := false, false
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; a {
-		case "--arg", "--argjson":
-			if a == "--argjson" && i+2 < len(args) {
-				call.argJSON[args[i+1]] = args[i+2]
-			}
-			i += 2
-		case "--rawfile", "--slurpfile":
-			if i+2 < len(args) {
-				call.files = append(call.files, i+2)
-			}
-			i += 2
-		case "-f", "--from-file":
-			if i+1 < len(args) {
-				call.files = append(call.files, i+1)
-			}
-			filter = true
-			i++
-		case "--indent", "-L":
-			i++
-		case "--args", "--jsonargs":
-			positional = true
-		default:
-			switch {
-			case strings.HasPrefix(a, "-"):
-			case !filter:
-				filter = true
-				call.filter = a
-			case !positional:
-				call.files = append(call.files, i)
-			}
+// jqFiles — места файлов, которые читает вызов jq: программы из -f, входа и
+// переменных --rawfile, --slurpfile. По месту видна тильда слова
+func jqFiles(args []string) []int {
+	jq := shellcmd.ParseJq(args)
+	var files []int
+	if jq.FromFile && jq.FilterAt >= 0 {
+		files = append(files, jq.FilterAt)
+	}
+	for _, at := range jq.FilesAt {
+		if args[at] != "-" {
+			files = append(files, at)
 		}
 	}
-	return call
+	for _, value := range jq.Values {
+		if value.Option != "arg" && value.Option != "argjson" {
+			files = append(files, value.At)
+		}
+	}
+	slices.Sort(files)
+	return files
 }
 
 // pythonArgs индекс скрипта (-1 - код из -c или модуль -m) и индексы

@@ -530,9 +530,11 @@ var jqHookAssignment = sync.OnceValue(func() *regexp.Regexp { return regexp.Must
 // jqArgJSONHookOff — программа jq присваивает disableAllHooks переменную
 // --argjson со значением true
 func jqArgJSONHookOff(args []string) bool {
-	jq := parseJq(args)
-	match := jqHookAssignment().FindStringSubmatch(jq.filter)
-	return match != nil && jq.argJSON[match[1]] == "true"
+	jq := shellcmd.ParseJq(args)
+	match := jqHookAssignment().FindStringSubmatch(jq.Filter)
+	return match != nil && slices.ContainsFunc(jq.Values, func(v shellcmd.JqValue) bool {
+		return v.Option == "argjson" && v.Name == match[1] && v.Value == "true"
+	})
 }
 
 // writtenHookSettingsCandidates — команда пишет файл настроек claude

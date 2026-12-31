@@ -130,12 +130,32 @@ func TestRedirectWrites(t *testing.T) {
 	}
 }
 
-func TestParseJq(t *testing.T) {
-	jq := parseJq(strings.Fields("-L lib --argjson v true --arg a b .x=$v in.json --slurpfile s side.json --args rest"))
-	if jq.filter != ".x=$v" || !slices.Equal(jq.files, []int{9, 12}) || jq.argJSON["v"] != "true" {
-		t.Errorf("= %+v", jq)
+func TestJqFiles(t *testing.T) {
+	for command, want := range map[string][]int{
+		"-L lib --argjson v true --arg a b .x=$v in.json --slurpfile s side.json --args rest": {9, 12},
+		"--args .x rest":                  nil,
+		"-1 data.json":                    {1},
+		"-n -f prog.jq data.json":         {2, 3},
+		"--from-file prog.jq data.json":   {1, 2},
+		"--rawfile r raw.txt . data.json": {2, 4},
+		". -":                             nil,
+	} {
+		if got := jqFiles(strings.Fields(command)); !slices.Equal(got, want) {
+			t.Errorf("jqFiles(%q) = %v, want %v", command, got, want)
+		}
 	}
-	if jq := parseJq([]string{"--args", ".x", "rest"}); jq.filter != ".x" || len(jq.files) != 0 {
-		t.Errorf("программа после --args: %+v", jq)
+}
+
+func TestJqArgJSONHookOff(t *testing.T) {
+	for command, want := range map[string]bool{
+		"--argjson v true .disableAllHooks=$v s.json":  true,
+		".disableAllHooks=$v s.json --argjson v true":  true,
+		"--argjson v false .disableAllHooks=$v s.json": false,
+		"--arg v true .disableAllHooks=$v s.json":      false,
+		"--argjson w true .disableAllHooks=$v s.json":  false,
+	} {
+		if got := jqArgJSONHookOff(strings.Fields(command)); got != want {
+			t.Errorf("jqArgJSONHookOff(%q) = %v, want %v", command, got, want)
+		}
 	}
 }

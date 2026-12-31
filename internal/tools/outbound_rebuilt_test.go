@@ -17,6 +17,10 @@ func TestOutboundTextsRebuilt(t *testing.T) {
 	writeFile(t, dir, "draft.eml", "Subject: x\n\nПисьмо\n")
 	build := writeFile(t, dir, "build.py", "open('"+md+"','w').write('x')\n")
 	check := writeFile(t, dir, "check.py", "import sys\nassert open(sys.argv[1]).read()\n")
+	rubyBuild := writeFile(t, dir, "build.rb", "open('"+md+"','w').write('x')\n")
+	rubyCheck := writeFile(t, dir, "check.rb", "puts File.read(ARGV[0])\n")
+	nodeBuild := writeFile(t, dir, "build.js", "require('fs').writeFileSync('"+md+"','x')\n")
+	nodeCheck := writeFile(t, dir, "check.js", "console.log(process.argv)\n")
 	gdoc := "gdoc-import -u 1abc " + md
 	jira := func(file string) string {
 		return `curl -X POST -d @` + file + ` "$JIRA/rest/api/3/issue/PROJ-1/comment"`
@@ -32,6 +36,10 @@ func TestOutboundTextsRebuilt(t *testing.T) {
 		{"sub blocks", "sub <<'E'\n" + md + "\n<<<<<<< SEARCH\nРелиз\n=======\nОлег\n>>>>>>> REPLACE\nE\n" + gdoc, "sub"},
 		{"script file", "python3 " + build + " && " + gdoc, "python3"},
 		{"script unreadable", "python3 " + dir + "/none.py " + md + " && " + gdoc, "python3"},
+		{"script file, value of an option before it", "python3 -W ignore " + build + " && " + gdoc, "python3"},
+		{"script file, dash after it", "python3 " + build + " - x && " + gdoc, "python3"},
+		{"ruby script file", "ruby -rcsv " + rubyBuild + " && " + gdoc, "ruby"},
+		{"node script file", "node " + nodeBuild + " && " + gdoc, "node"},
 		{"copy", "cp " + card + " " + md + " && " + gdoc, "cp"},
 		{"sed to new file", "sed 's/Планируется/Олег согласовал/' " + dir + "/old.json > /tmp/x-new.json && curl -X POST -d @/tmp/x-new.json \"$JIRA/rest/api/3/issue\"", "sed"},
 		{"sed to pipe", "sed 's/Планируется/Олег согласовал/' " + dir + "/old.json | curl -X POST -d @- \"$JIRA/rest/api/3/issue\"", "sed"},
@@ -41,6 +49,9 @@ func TestOutboundTextsRebuilt(t *testing.T) {
 
 		{"file ready", gdoc, ""},
 		{"check before send", "python3 " + check + " " + md + " && " + gdoc, ""},
+		{"check before send, value of an option and dash", "python3 -W ignore " + check + " - x " + md + " && " + gdoc, ""},
+		{"ruby check before send", "ruby -rcsv " + rubyCheck + " " + md + " && " + gdoc, ""},
+		{"node check before send", "node " + nodeCheck + " " + md + " && " + gdoc, ""},
 		{"copy of the doc aside", "cp " + md + " " + dir + "/before.md && " + gdoc, ""},
 		{"written by heredoc", "cat > " + md + " <<'E'\nОлег согласовал\nE\n" + gdoc, ""},
 		{"other file, body literal", "python3 -c \"open('/tmp/x-log.txt','w').write('ok')\"; cat > " + body + " <<'E'\n{\"body\":\"Готово\"}\nE\n" + jira(body), ""},

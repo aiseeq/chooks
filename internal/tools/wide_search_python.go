@@ -31,6 +31,7 @@ func pythonGlobRoots(codexRoots []string) []pythonGlobRoot {
 const pythonBase = "\x00"
 
 var (
+	// pythonName — интерпретатор: python, python3, python3.12
 	pythonName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^python[0-9.]*$`) })
 	// pythonToken — комментарий или строка с префиксом (f, r, b); группы 1-4 —
 	// текст строки
@@ -69,34 +70,16 @@ func unquoteScript(word string) string {
 // команде нет
 func pythonScript(calls []shellcmd.Call, i int) string {
 	c := &calls[i]
-	for j := 0; j < len(c.Args); j++ {
-		a := c.Args[j]
-		switch {
-		case a == "-":
-			return inputText(c)
-		case !strings.HasPrefix(a, "-"):
-			return writtenText(calls[:i], a)
-		case strings.HasPrefix(a, "--"):
-			continue
-		}
-		// Связка коротких: -c берёт скрипт, -m — модуль, -W и -X — значение
-		k := strings.IndexAny(a, "cmWX")
-		if k < 0 {
-			continue
-		}
-		rest := a[k+1:]
-		if rest == "" && j+1 < len(c.Args) {
-			j++
-			rest = c.Args[j]
-		}
-		switch a[k] {
-		case 'c':
-			return unquoteScript(rest)
-		case 'm':
-			return ""
-		}
+	switch source, _, script := shellcmd.PythonProgram(c.Args); source {
+	case shellcmd.ScriptText:
+		return unquoteScript(script)
+	case shellcmd.ScriptFile:
+		return writtenText(calls[:i], script)
+	case shellcmd.ScriptStdin:
+		return inputText(c)
+	case shellcmd.NoScript, shellcmd.ScriptModule:
 	}
-	return inputText(c)
+	return ""
 }
 
 // inputText — текст, поданный вызову на stdin в самой команде

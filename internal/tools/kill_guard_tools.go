@@ -68,7 +68,7 @@ func (s *killScan) toolReason(c shellcmd.Call, args []word, via string) (reason,
 		reason, hint = qdbusReason(args), kdeHint
 	case c.Name == "tmux":
 		reason = tmuxReason(args)
-	case pythonNameRe().MatchString(c.Name):
+	case pythonName().MatchString(c.Name):
 		if err := s.loadProcs(); err != nil {
 			return "", "", false, err
 		}
@@ -846,9 +846,6 @@ func qdbusReason(args []word) string {
 	return ""
 }
 
-// pythonNameRe интерпретатор python: python, python3, python3.12
-var pythonNameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^python[0-9.]*$`) })
-
 // pyKillRe вызов os.kill или os.killpg с двумя аргументами (один уровень скобок в каждом)
 var pyKillRe = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`\bos\s*\.\s*(kill|killpg)\s*\(\s*((?:[^,()]|\([^()]*\))*?)\s*,\s*((?:[^,()]|\([^()]*\))*?)\s*\)`)
@@ -887,35 +884,29 @@ func (t *KillGuardTool) pythonReason(c shellcmd.Call, args []word, procs []procI
 	return "", false
 }
 
-// pythonScripts тексты, которые python исполнит как скрипт: значение -c,
-// а без файла скрипта и модуля (-m) — тело here-doc и here-string на вход
+// pythonScripts тексты, которые python исполнит как скрипт: код из -c и тело
+// here-doc и here-string на вход, если программа не файл и не модуль (-m):
+// код из -c может исполнить и свой вход
 func pythonScripts(c shellcmd.Call, args []word) []string {
-	var scripts []string
-	file := false
-	for i := 0; i < len(args); i++ {
-		switch a := args[i].text; {
-		case a == "-c":
-			scripts = append(scripts, optionValue(args, &i, "").text)
-			i = len(args)
-		case a == "-m" || a == "-W" || a == "-X":
-			// модуль или файл запускает свой код, а у -W, -X значение
-			i++
-			file = file || a == "-m"
-		case a == "-":
-		case strings.HasPrefix(a, "-"):
-		default:
-			file = true
-			i = len(args)
-		}
+	texts := make([]string, len(args))
+	for i, a := range args {
+		texts[i] = a.text
 	}
-	if !file {
-		for _, r := range c.Redirs {
-			switch {
-			case r.Op == "<<" || r.Op == "<<-":
-				scripts = append(scripts, r.Body)
-			case r.Op == "<<<":
-				scripts = append(scripts, r.Target)
-			}
+	var scripts []string
+	source, _, code := shellcmd.PythonProgram(texts)
+	switch source {
+	case shellcmd.ScriptText:
+		scripts = append(scripts, code)
+	case shellcmd.ScriptStdin:
+	case shellcmd.NoScript, shellcmd.ScriptFile, shellcmd.ScriptModule:
+		return nil
+	}
+	for _, r := range c.Redirs {
+		switch r.Op {
+		case "<<", "<<-":
+			scripts = append(scripts, r.Body)
+		case "<<<":
+			scripts = append(scripts, r.Target)
 		}
 	}
 	return scripts

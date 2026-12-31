@@ -652,6 +652,7 @@ func TestJiraStyleGeneratorVarPath(t *testing.T) {
 		}
 	}
 	const url = ` "$JIRA_BASE_URL/rest/api/3/issue/PROJ-1/comment/5"`
+	const stdinScript = "\nimport json,sys\nprint(json.dumps({'body': open(sys.argv[1]).read()}))\nE"
 	cases := []struct {
 		name  string
 		cmd   string
@@ -687,6 +688,9 @@ func TestJiraStyleGeneratorVarPath(t *testing.T) {
 		{"python3 -W и файл через переменную", `dir=$(pwd) && python3 -W ignore -c 'import json,sys;print(json.dumps({"body":open(sys.argv[1]).read()}))' "$dir/clean.md" | curl -s -X PUT -d @-` + url, false},
 		{"python3 -W и скрипт через переменную", `dir=$(pwd) && python3 -W ignore "$dir/build.py" "$KEY" | curl -s -X PUT -d @-` + url, true},
 		{"python3 -c и файл через переменную", `dir=$(pwd) && python3 -c 'import json,sys; print(json.dumps({"body": open(sys.argv[1]).read()}))' "$dir/clean.md" | curl -s -X PUT -d @-` + url, false},
+		{"python3 - и файл через переменную", `dir=$(pwd) && python3 - "$dir/clean.md" <<'E' | curl -s -X PUT -d @-` + url + stdinScript, false},
+		{"python3 - и файл с раскрытым путём", `python3 - "$HOME/clean.md" <<'E' | curl -s -X PUT -d @-` + url + stdinScript, true},
+		{"python3 - и ключ", `python3 - "$KEY" <<'E' | curl -s -X PUT -d @-` + url + stdinScript, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -109,6 +109,10 @@ func TestKillGuardGaps3Blocks(t *testing.T) {
 		"python3 <<'E'\nimport os, sys\nos.kill(int(sys.argv[1]),\n  9)\nE",
 		`python3 <<< 'import os; os.kill(-1, 9)'`,
 		`sudo python3 -c 'import os; os.kill(1, 9)'`,
+		`python3 -Ic 'import os; os.kill(-1, 9)'`,
+		"python3 - 2100 <<'E'\nimport os, sys\nos.kill(int(sys.argv[1]), 9)\nE",
+		// код из -c может исполнить и свой вход
+		`python3 -c 'exec(open(0).read())' <<< 'import os; os.kill(-1, 9)'`,
 		// tmux: весь сервер, текущая или все, кроме текущей, цель из переменной
 		`tmux kill-server`,
 		`tmux kill-session`,

@@ -708,13 +708,16 @@ func (p *commandPlan) argFiles(index int) []payloadSource {
 			add(ai, true, true)
 		}
 	case strings.HasPrefix(name, "python"):
-		script, args := pythonArgs(c.Args)
-		if script >= 0 {
-			add(script, true, false)
+		source, at, _ := shellcmd.PythonProgram(c.Args)
+		if source == shellcmd.ScriptFile {
+			add(at, true, false)
+		}
+		if source != shellcmd.ScriptStdin {
+			at++ // за входом программы слова начинаются с at, иначе at - она сама
 		}
 		// sys.argv скрипта - чаще ключ, текст, ссылка, чем файл: файлом
 		// считается только слово с расширением ("$dir/c.md")
-		for _, ai := range args {
+		for ai := at; ai < len(c.Args); ai++ {
 			add(ai, true, fileNamed().MatchString(normalizeShellPath(c.Args[ai])))
 		}
 	default:
@@ -749,38 +752,11 @@ func jqFiles(args []string) []int {
 	return files
 }
 
-// pythonArgs индекс скрипта (-1 - код из -c или модуль -m) и индексы
-// аргументов после него
-func pythonArgs(args []string) (script int, rest []int) {
-	script = -1
-	optionValue := false
-	for i, a := range args {
-		switch {
-		case optionValue:
-			optionValue = false
-		case a == "-W" || a == "-X":
-			optionValue = true
-		case a == "-c" || a == "-m":
-			return -1, indexesFrom(i+2, len(args))
-		case strings.HasPrefix(a, "-"):
-		default:
-			return i, indexesFrom(i+1, len(args))
-		}
-	}
-	return -1, nil
-}
-
 // fileNamed слово - имя файла с расширением, без пробелов и кода
 var fileNamed = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[^\s'"{}()|;,]*\.[A-Za-z0-9]{1,5}$`) })
 
-// indexesFrom индексы from..n-1
-func indexesFrom(from, n int) []int {
-	var out []int
-	for j := from; j < n; j++ {
-		out = append(out, j)
-	}
-	return out
-}
+// quotedHeredoc heredoc с меткой в кавычках, но не here-string <<<
+var quotedHeredoc = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(^|[^<])<<-?[ \t]*(?:'\w+'|"\w+")`) })
 
 // pipedFrom вызов, чей вывод идёт на вход отправки через |: между его
 // текстом и именем curl только перенаправления и |; -1 - такого нет
@@ -795,7 +771,8 @@ func (p *commandPlan) pipedFrom(index int) int {
 		if c.Offset < 0 || end > to.Offset || !strings.HasPrefix(p.command[c.Offset:], c.Raw) {
 			continue
 		}
-		gap := strings.TrimSpace(p.command[end:to.Offset])
+		// кавычки метки <<'E' - часть перенаправления, а не другой команды
+		gap := strings.TrimSpace(quotedHeredoc().ReplaceAllString(p.command[end:to.Offset], "$1"))
 		if !strings.HasSuffix(gap, "|") || strings.HasSuffix(gap, "||") ||
 			strings.ContainsAny(gap, ";\n'\"()`") || strings.Contains(gap, "&&") {
 			return -1

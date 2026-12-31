@@ -177,12 +177,23 @@ func (p *commandPlan) inlineText(i int) string {
 	return strings.Join(parts, "\n")
 }
 
+// programFile — место файла программы среди слов вызова c. false — программа
+// стоит в самой команде или приходит на вход: python3 - f.md <<EOF, слова после
+// «-» — её аргументы. У node и ruby файл — первое слово не опция
+func programFile(c *shellcmd.Call) (int, bool) {
+	if strings.HasPrefix(filepath.Base(c.Name), "python") {
+		source, at, _ := shellcmd.PythonProgram(c.Args)
+		return at, source == shellcmd.ScriptFile
+	}
+	at := slices.IndexFunc(c.Args, func(a string) bool { return a == "-" || !strings.HasPrefix(a, "-") })
+	return at, at >= 0 && c.Args[at] != "-"
+}
+
 // programText — текст программы вызова i: из команды или из её файла
 // (python3 build.py). false — файл не прочитать
 func (p *commandPlan) programText(i int) (string, bool) {
-	at, _ := pythonArgs(p.calls[i].Args)
-	// python3 - f.md <<EOF: программа на входе, слова после «-» — её аргументы
-	if stdin := slices.Index(p.calls[i].Args, "-"); at < 0 || stdin >= 0 && stdin < at {
+	at, ok := programFile(&p.calls[i])
+	if !ok {
 		return p.inlineText(i), true
 	}
 	path := absPath(p.words(i)[at], p.cwds[i])

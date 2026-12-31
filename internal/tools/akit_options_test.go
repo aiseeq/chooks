@@ -163,4 +163,8 @@ func TestJqArgJSONHookOff(t *testing.T) {
 			t.Errorf("jqArgJSONHookOff(%q) = %v, want %v", command, got, want)
 		}
 	}
+	// Значение - JSON: пробелы вокруг него смысла не меняют
+	if !jqArgJSONHookOff([]string{"--argjson", "v", " true\n", ".disableAllHooks=$v"}) {
+		t.Error("true с пробелами вокруг не найдено")
+	}
 }

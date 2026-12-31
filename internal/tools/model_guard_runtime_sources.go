@@ -537,7 +537,7 @@ func jqArgJSONHookOff(args []string) bool {
 	}
 	// Из повторных значений одной переменной jq берёт первое
 	at := slices.IndexFunc(jq.Values, func(v shellcmd.JqValue) bool { return v.Name == match[1] })
-	return at >= 0 && jq.Values[at].Option == "argjson" && jq.Values[at].Value == "true"
+	return at >= 0 && jq.Values[at].Option == "argjson" && strings.TrimSpace(jq.Values[at].Value) == "true"
 }
 
 // writtenHookSettingsCandidates — команда пишет файл настроек claude

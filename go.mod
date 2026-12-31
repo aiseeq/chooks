@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/aiseeq/akit/v2 v2.50.0
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/pmezard/go-difflib v1.0.0
 	github.com/spf13/cobra v1.10.2

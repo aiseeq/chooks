@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/aiseeq/akit/v2/session"
 	"github.com/spf13/cobra"
 
 	"github.com/aiseeq/chooks/internal/accounts"
@@ -147,20 +148,10 @@ func sentNow(ctx context.Context, request hookctx.Context) (sent []unsentcheck.S
 
 // sessionTranscript — транскрипт сессии: папку проекта команда не знает, её каталог
 // бывает другим
-func sessionTranscript(request hookctx.Context, session string) (string, error) {
+func sessionTranscript(request hookctx.Context, id string) (string, error) {
 	paths, err := accounts.DefaultPaths(request)
 	if err != nil {
 		return "", err
 	}
-	if session != filepath.Base(session) {
-		return "", fmt.Errorf("bad session id %q", session)
-	}
-	found, err := filepath.Glob(filepath.Join(paths.ClaudeDir, "projects", "*", session+".jsonl"))
-	if err != nil {
-		return "", fmt.Errorf("find session transcript: %w", err)
-	}
-	if len(found) != 1 {
-		return "", fmt.Errorf("транскриптов сессии %s: %d, нужен один", session, len(found))
-	}
-	return found[0], nil
+	return session.TranscriptPath(filepath.Join(paths.ClaudeDir, "projects"), id)
 }

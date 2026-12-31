@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aiseeq/akit/v2/oneshot"
 	"github.com/aiseeq/akit/v2/transcript"
 )
 
@@ -129,23 +129,39 @@ func agentReports(ctx context.Context, path string, ids []string, texts [][]stri
 // shortWorkerID — «дата-время», начало номера бойца
 var shortWorkerID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d{4}-\d{4}$`) })
 
-// workerReports — итог каждого захода бойца worker: последнее его сообщение в
-// att<N>.jsonl. Под текстом бывает и короткий номер, «дата-время»: он годится,
-// когда боец с ним один
-func (h Hook) workerReports(ctx context.Context, id string) ([]Review, error) {
+// workerTask — папка бойца worker с номером id; пусто — такого нет. Под текстом
+// бывает и короткий номер, «дата-время»: он годится, когда боец с ним один
+func (h Hook) workerTask(id string) (string, error) {
 	if h.WorkerDir == "" || !strings.Contains(id, "-") {
-		return nil, nil
+		return "", nil
 	}
 	dir := filepath.Join(h.WorkerDir, id)
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) && shortWorkerID().MatchString(id) {
-		longer, err := filepath.Glob(dir + "-*")
-		if err != nil {
-			return nil, fmt.Errorf("find worker %s: %w", id, err)
-		}
-		if len(longer) != 1 {
-			return nil, nil
-		}
-		dir = longer[0]
+	_, err := os.Stat(dir)
+	if err == nil {
+		return dir, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("find worker %s: %w", id, err)
+	}
+	if !shortWorkerID().MatchString(id) {
+		return "", nil
+	}
+	longer, err := filepath.Glob(dir + "-*")
+	if err != nil {
+		return "", fmt.Errorf("find worker %s: %w", id, err)
+	}
+	if len(longer) != 1 {
+		return "", nil
+	}
+	return longer[0], nil
+}
+
+// workerReports — итог каждого захода бойца worker: последнее его сообщение в
+// att<N>.jsonl
+func (h Hook) workerReports(ctx context.Context, id string) ([]Review, error) {
+	dir, err := h.workerTask(id)
+	if err != nil || dir == "" {
+		return nil, err
 	}
 	rounds, err := filepath.Glob(filepath.Join(dir, "att*.jsonl"))
 	if err != nil {
@@ -159,11 +175,10 @@ func (h Hook) workerReports(ctx context.Context, id string) ([]Review, error) {
 		}
 		last := ""
 		err = eachTailLine(ctx, path, reviewsTail, func(line []byte) {
-			var event struct {
-				Item struct{ Type, Phase, Text string }
+			if !bytes.Contains(line, []byte(`"agent_message"`)) { // вывод команд бывает большим, разбирать его незачем
+				return
 			}
-			if bytes.Contains(line, []byte(`"agent_message"`)) && json.Unmarshal(line, &event) == nil &&
-				event.Item.Type == "agent_message" && event.Item.Phase != "commentary" {
+			if event, ok := oneshot.ParseCodexEvent(line); ok && oneshot.IsCodexAnswer(event) {
 				last = event.Item.Text
 			}
 		})

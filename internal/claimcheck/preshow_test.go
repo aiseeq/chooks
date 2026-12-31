@@ -221,3 +221,46 @@ func TestUnseenLines(t *testing.T) {
 		t.Fatalf("no record: %q %q", unseen, missing)
 	}
 }
+
+// Боец из «Проверил» — тот же, чей отчёт видит судья: запись другого, чей номер
+// продолжает названный, текста не подтверждает
+func TestUnseenLinesTakeOnlyTheNamedWorker(t *testing.T) {
+	const text = "Форма готова, глянь её на тестовой среде."
+	h := stopHook(t, firstOf())
+	h.WorkerDir = t.TempDir()
+	for path, data := range map[string]string{
+		"1111-1600-ask-one/att1.jsonl": `{"type":"item.completed","item":{"type":"agent_message","text":"` + text + `"}}`,
+		"1230-1010-foo/brief.md":       "Проверь другое письмо.",
+		"1230-1010-foo-extra/brief.md": text,
+		"1230-1100-only/brief.md":      text,
+		"1230-1200-first/brief.md":     text,
+		"1230-1200-second/brief.md":    text,
+		"1230-1300-named/brief.md":     "Проверь другое письмо.",
+		"1230-1300-named/att1.jsonl":   `{"type":"item.completed","item":{"type":"agent_message","text":"` + text + `"}}`,
+		"1230-1300-named-2/att1.jsonl": `{"type":"item.completed","item":{"type":"agent_message","text":"Чужой отчёт."}}`,
+	} {
+		full := filepath.Join(h.WorkerDir, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(data+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]struct{ unseen, missing int }{
+		"1111-1600-ask":   {missing: 1},
+		"1230-1010-foo":   {unseen: 1},
+		"1230-1100":       {},
+		"1230-1200":       {missing: 1}, // два бойца в одну минуту
+		"1230-1300-named": {},
+	} {
+		answer := strings.Replace(ready("Маша", text), reviewID, id, 1)
+		unseen, missing, err := h.UnseenLines(context.Background(), filepath.Join(t.TempDir(), "s1.jsonl"), FindDraft(answer))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(unseen) != want.unseen || len(missing) != want.missing {
+			t.Errorf("%s: unseen %q, missing %q, want %+v", id, unseen, missing, want)
+		}
+	}
+}

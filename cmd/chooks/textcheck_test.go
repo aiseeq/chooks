@@ -60,6 +60,11 @@ func TestTextCheckThenStop(t *testing.T) {
 	project := filepath.Join(home, ".claude", "projects", "p")
 	user := `{"type":"user","uuid":"u1","timestamp":"2026-12-01T10:00:00Z","origin":{"kind":"human"},"message":{"content":"напиши Ане"}}` + "\n"
 	transcript := write(filepath.Join(project, "s1.jsonl"), user, 0o600)
+	// Сессию продолжили из другой папки: её транскрипт — последний
+	moved := write(filepath.Join(home, ".claude", "projects", "old", "s1.jsonl"), user, 0o600)
+	if past := time.Now().Add(-time.Hour); os.Chtimes(moved, past, past) != nil {
+		t.Fatal("old transcript keeps its time")
+	}
 	record, err := json.Marshal(map[string]any{"message": map[string]any{"content": text}})
 	if err != nil {
 		t.Fatal(err)

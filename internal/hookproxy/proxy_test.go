@@ -160,6 +160,11 @@ func runProxy(t *testing.T, socket string, stub cliStub, stdin []byte, args ...s
 
 func runProxyWithEnv(t *testing.T, socket string, stub cliStub, stdin []byte, extraEnv []string, args ...string) result {
 	t.Helper()
+	return runProxyFrom(t, socket, stub, bytes.NewReader(stdin), extraEnv, args...)
+}
+
+func runProxyFrom(t *testing.T, socket string, stub cliStub, stdin io.Reader, extraEnv []string, args ...string) result {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +172,7 @@ func runProxyWithEnv(t *testing.T, socket string, stub cliStub, stdin []byte, ex
 	cmd := exec.Command(exe, args...)
 	cmd.Env = append(os.Environ(), proxyHelper+"=1", EnvSocket+"="+socket, EnvCLI+"="+stub.path, "PROXY_TEST_MARK=1")
 	cmd.Env = append(cmd.Env, extraEnv...)
-	cmd.Stdin = bytes.NewReader(stdin)
+	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	start := time.Now()
@@ -292,6 +297,39 @@ func TestNoAckFallsBackWithoutCommit(t *testing.T) {
 	}
 	if r.elapsed > 5*time.Second {
 		t.Fatalf("fallback after %s", r.elapsed)
+	}
+}
+
+// Чтение stdin оборвалось после первых данных — CLI получает прочитанное и
+// причину. Сокет, чей другой конец закрыт с непрочитанным байтом, отдаёт
+// данные, затем ECONNRESET
+func TestStdinErrorPassesReadBytes(t *testing.T) {
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin := os.NewFile(uintptr(pair[0]), "stdin")
+	defer stdin.Close()
+	_, writeErr := syscall.Write(pair[1], []byte(`{"first":1`))
+	_, unreadErr := syscall.Write(pair[0], []byte("x"))
+	if err := errors.Join(writeErr, unreadErr, syscall.Close(pair[1])); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "d.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	stub := newCLIStub(t)
+	r := runProxyFrom(t, listener.Addr().String(), stub, stdin, nil, "stop")
+	if r.code != 7 {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	if calls := stub.calls(t); len(calls) != 1 || calls[0] != "stdin: read hook stdin: connection reset by peer|stop" {
+		t.Fatalf("CLI calls %q", calls)
+	}
+	if data, _ := os.ReadFile(stub.stdin); string(data) != `{"first":1` {
+		t.Fatalf("CLI stdin %q", data)
 	}
 }
 

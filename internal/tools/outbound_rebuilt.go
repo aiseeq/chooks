@@ -179,14 +179,15 @@ func (p *commandPlan) inlineText(i int) string {
 
 // programFile — место файла программы среди слов вызова c. false — программа
 // стоит в самой команде или приходит на вход: python3 - f.md <<EOF, слова после
-// «-» — её аргументы. У node и ruby файл — первое слово не опция
+// «-» — её аргументы
 func programFile(c *shellcmd.Call) (int, bool) {
-	if strings.HasPrefix(filepath.Base(c.Name), "python") {
+	name := filepath.Base(c.Name)
+	if strings.HasPrefix(name, "python") {
 		source, at, _ := shellcmd.PythonProgram(c.Args)
 		return at, source == shellcmd.ScriptFile
 	}
-	at := slices.IndexFunc(c.Args, func(a string) bool { return a == "-" || !strings.HasPrefix(a, "-") })
-	return at, at >= 0 && c.Args[at] != "-"
+	source, at, _ := shellcmd.InterpreterProgram(name, c.Args)
+	return at, source == shellcmd.ScriptFile
 }
 
 // programText — текст программы вызова i: из команды или из её файла

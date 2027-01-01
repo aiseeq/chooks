@@ -1,7 +1,7 @@
 // Package hookproxy — прокси хука chooks-hook: пересылает вызов хука демону
 // chooks serve по unix-сокету и отдаёт его stdout, stderr и код. Демона нет
 // или «принято» не пришло в срок — execve нынешнего CLI chooks с тем же stdin.
-// Импорты — только os, os/signal, sync, syscall, x/sys/unix, time и hookwire:
+// Импорты — только os, os/signal, sync, syscall, x/sys/unix, time, sysread и hookwire:
 // запуск прокси — часть времени каждого хука.
 package hookproxy
 
@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aiseeq/akit/v2/sysread"
 	"golang.org/x/sys/unix"
 
 	"github.com/aiseeq/chooks/internal/hookwire"
@@ -153,10 +154,10 @@ func (p *proxy) run() int {
 	p.term.mu.Lock()
 	p.term.fd = fd
 	p.term.mu.Unlock()
-	stdin, err := readAll(0)
+	stdin, err := sysread.Read(0, 16<<10)
 	if err != nil {
 		p.close()
-		return p.fallback(stdin, true, "stdin: "+err.Error())
+		return p.fallback(stdin, true, "stdin: read hook stdin: "+err.Error())
 	}
 	if len(stdin) > hookwire.MaxStdin {
 		p.close()
@@ -406,26 +407,6 @@ func replaceStdin(data []byte) error {
 		return err //nolint:error-wrap // ошибка выводится CLI пользователю без изменения исходного текста
 	}
 	return syscall.Dup3(fd, 0, 0)
-}
-
-func readAll(fd int) ([]byte, error) {
-	buf := make([]byte, 0, 16<<10)
-	for {
-		if len(buf) == cap(buf) {
-			buf = append(buf, 0)[:len(buf)]
-		}
-		n, err := syscall.Read(fd, buf[len(buf):cap(buf)])
-		if err == syscall.EINTR {
-			continue
-		}
-		if err != nil {
-			return buf, fmt.Errorf("read hook stdin: %w", err)
-		}
-		if n == 0 {
-			return buf, nil
-		}
-		buf = buf[:len(buf)+n]
-	}
 }
 
 // dial — connect к unix-сокету со сроком: при полной очереди приёма connect

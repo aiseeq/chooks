@@ -21,6 +21,7 @@ func TestOutboundTextsRebuilt(t *testing.T) {
 	rubyCheck := writeFile(t, dir, "check.rb", "puts File.read(ARGV[0])\n")
 	nodeBuild := writeFile(t, dir, "build.js", "require('fs').writeFileSync('"+md+"','x')\n")
 	nodeCheck := writeFile(t, dir, "check.js", "console.log(process.argv)\n")
+	nodeMod := writeFile(t, dir, "mod.js", "module.exports = {}\n")
 	gdoc := "gdoc-import -u 1abc " + md
 	jira := func(file string) string {
 		return `curl -X POST -d @` + file + ` "$JIRA/rest/api/3/issue/PROJ-1/comment"`
@@ -40,6 +41,7 @@ func TestOutboundTextsRebuilt(t *testing.T) {
 		{"script file, dash after it", "python3 " + build + " - x && " + gdoc, "python3"},
 		{"ruby script file", "ruby -rcsv " + rubyBuild + " && " + gdoc, "ruby"},
 		{"node script file", "node " + nodeBuild + " && " + gdoc, "node"},
+		{"node script file, module before it", "node -r " + nodeMod + " " + nodeBuild + " && " + gdoc, "node"},
 		{"copy", "cp " + card + " " + md + " && " + gdoc, "cp"},
 		{"sed to new file", "sed 's/Планируется/Олег согласовал/' " + dir + "/old.json > /tmp/x-new.json && curl -X POST -d @/tmp/x-new.json \"$JIRA/rest/api/3/issue\"", "sed"},
 		{"sed to pipe", "sed 's/Планируется/Олег согласовал/' " + dir + "/old.json | curl -X POST -d @- \"$JIRA/rest/api/3/issue\"", "sed"},
@@ -52,6 +54,8 @@ func TestOutboundTextsRebuilt(t *testing.T) {
 		{"check before send, value of an option and dash", "python3 -W ignore " + check + " - x " + md + " && " + gdoc, ""},
 		{"ruby check before send", "ruby -rcsv " + rubyCheck + " " + md + " && " + gdoc, ""},
 		{"node check before send", "node " + nodeCheck + " " + md + " && " + gdoc, ""},
+		{"node text in the command", "node -e '0' && " + gdoc, ""},
+		{"ruby text in the command", "ruby -e '0' && " + gdoc, ""},
 		{"copy of the doc aside", "cp " + md + " " + dir + "/before.md && " + gdoc, ""},
 		{"written by heredoc", "cat > " + md + " <<'E'\nОлег согласовал\nE\n" + gdoc, ""},
 		{"other file, body literal", "python3 -c \"open('/tmp/x-log.txt','w').write('ok')\"; cat > " + body + " <<'E'\n{\"body\":\"Готово\"}\nE\n" + jira(body), ""},
